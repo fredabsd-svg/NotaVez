@@ -7,6 +7,7 @@ import { ir, estado } from '../app.js';
 import { partesDaLinha, resumoDaBusca } from './historico.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
+import { trocaRecebidas } from './nfe-recebidas.js';
 
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const mesAtual = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
@@ -110,6 +111,8 @@ export async function lista(_, query) {
   return {
     titulo: 'Notas tomadas', aba: 'tomadas',
     node: h('div', {},
+      // NFS-e (serviços) e NF-e (mercadorias) recebidas ficam na mesma aba.
+      trocaRecebidas('nfse'),
       h('p', { class: 'suave' }, 'Notas de serviço que fornecedores emitiram para esta empresa, baixadas do Ambiente de Dados Nacional da NFS-e.'),
       dados.temCertificado
         ? h('div', {}, buscar, s.recusadaEm ? h('p', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a busca de ${dataHora(s.recusadaEm)}${s.recusaMotivo ? `: ${s.recusaMotivo}` : '.'}${dados.porProcuracao ? ' Confira a procuração desta empresa.' : ''}`) : null,

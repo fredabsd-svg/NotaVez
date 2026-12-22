@@ -15,7 +15,8 @@ import { ErroApp } from '../util/erros.js';
 import { canonico } from './formato.js';
 
 // 2: e-mail das notas (configuração de envio da conta e histórico de envios de cada nota).
-export const ESQUEMA = 2;
+// 3: NF-e recebidas (configuração da busca pela ACBr, documentos lidos com o XML e manifestações do destinatário).
+export const ESQUEMA = 3;
 const T = 'texto'; const I = 'inteiro'; const C = 'cifrado'; const CJ = 'cifrado-json'; const CB = 'cifrado-binario';
 const col = (nome, tipo = T, obrigatoria = false, padrao = null) => ({ nome, tipo, obrigatoria, padrao });
 const texto = (v) => (v === null || v === undefined || v === '' ? null : typeof v === 'string' ? v : Buffer.from(v.$b64, 'base64').toString('utf8'));
@@ -59,6 +60,24 @@ export const TABELAS = [
   { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice'],
     colunas: [col('prestador_id', T, true), col('ambiente', T, true), col('documento_consulta'), col('indice_original'), col('ultimo_nsu', I, true, 0),
       col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C)] },
+  // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup.
+  { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate'],
+    colunas: [col('prestador_id', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'producao'), col('ciencia_automatica', I, true, 0),
+      col('intervalo_horas', I, true, 24), col('cadastro_cifrado', CJ), col('empresa_cadastrada_em'), col('certificado_enviado_id'), col('certificado_enviado_em'),
+      col('configurada_em'), col('ultima_sincronizacao_em'), col('ultimo_nsu', I, true, 0), col('cursor'), col('ultimo_erro_cifrado', C), col('ultimo_erro_em'),
+      col('criado_em', T, true), col('atualizado_em', T, true)] },
+  { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice'],
+    colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('acbr_id', T, true), col('nsu', I), col('esquema', T, true),
+      col('tipo_documento', T, true), col('resumo', I, true, 0), col('chave_cifrada', C), col('tipo_evento'), col('numero_sequencial', I), col('data_evento'),
+      col('data_autorizacao'), col('data_emissao'), col('tipo_nfe', I), col('valor'), col('dados_cifrados', CJ), col('xml_cifrado', C), col('xml_sha256'),
+      col('xml_baixado_em'), col('recebido_em'), col('criado_em', T, true)],
+    indices: { chave_indice: (l) => (texto(l.chave_cifrada) ? indiceCego(texto(l.chave_cifrada)) : null) } },
+  // Quem registrou (usuário) é identidade: não vai no backup.
+  { nome: 'nfe_manifestacoes', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice', 'criado_por'],
+    colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('chave_cifrada', C, true), col('tipo_evento', T, true),
+      col('justificativa_cifrada', C), col('situacao', T, true), col('acbr_id'), col('codigo_status', I), col('motivo_status'), col('numero_protocolo'),
+      col('data_registro'), col('automatica', I, true, 0), col('criado_em', T, true), col('atualizado_em', T, true)],
+    indices: { chave_indice: (l) => indiceCego(texto(l.chave_cifrada)) } },
   { nome: 'certificados_procurador', escopo: 'conta', ordem: 'id', ignorar: ['usuario_id'],
     colunas: [col('id', T, true), col('pfx_cifrado', CB, true), col('senha_cifrada', C, true), col('titular'), col('tipo_documento'),
       col('documento_cifrado', C), col('emissor'), col('valido_de'), col('valido_ate'), col('criado_em', T, true), col('removido_em')] },
@@ -139,7 +158,7 @@ export async function exportarConta(db, usuarioId, { app = '0', agora = new Date
       let linhas;
       if (t.nome === 'prestadores') linhas = prestadoresBrutos;
       else if (t.escopo === 'conta') linhas = await db.all(`SELECT * FROM ${t.nome} WHERE usuario_id = ? ORDER BY ${t.ordem}`, usuarioId);
-      else linhas = await db.all(`SELECT * FROM ${t.nome} WHERE ${empresaDe} ORDER BY ${t.ordem}${t.nome === 'distribuicao_dfe' ? ', ambiente, documento_indice' : t.ordem === 'id' ? '' : ', id'}`, usuarioId);
+      else linhas = await db.all(`SELECT * FROM ${t.nome} WHERE ${empresaDe} ORDER BY ${t.ordem}${t.nome === 'distribuicao_dfe' ? ', ambiente, documento_indice' : t.ordem === 'id' || t.nome === 'nfe_distribuicao' ? '' : ', id'}`, usuarioId);
       tabelas[t.nome] = linhas.map((bruta) => {
         const l = {};
         for (const c of t.colunas) {

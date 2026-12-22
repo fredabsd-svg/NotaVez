@@ -22,6 +22,9 @@ import { rotasTomadas } from './routes/tomadas.js';
 import { rotasIa } from './routes/ia.js';
 import { rotasBackup } from './routes/backup.js';
 import { rotasEmail } from './routes/email.js';
+import { rotasNfe } from './routes/nfe.js';
+import { criarAcbr } from './nfe/acbr.js';
+import { criarNfeRecebidas } from './nfe/recebidas.js';
 import { criarServicoIa } from './ia/servico.js';
 import { criarServicoEmail } from './email/servico.js';
 import { criarOAuthEmail } from './email/oauth.js';
@@ -36,7 +39,7 @@ import { criarEntregaRecuperacao } from './security/recuperacao-entrega.js';
 export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = criarClienteSefin, logger = !config.dev, servirWeb = config.servirWeb,
   entregarRecuperacao = criarEntregaRecuperacao(), contaPublica = config.contaPublica, proxiesConfiaveis = config.proxiesConfiaveis,
   assetlinksArquivo = config.assetlinksArquivo, consultarCnpj = criarConsultaCnpj(), consultarCep = criarConsultaCep(), govbr = config.govbr, pausaEntreEmpresasMs, intervaloSincronizacaoMs, chamarIa, listarModelosIa, sondasBackup,
-  enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth } = {}) {
+  enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr } = {}) {
   const db = await abrirBanco(banco);
   const repo = criarRepositorio(db);
   const auth = criarAutenticacao(db, { entregarRecuperacao });
@@ -53,6 +56,9 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   app.ctx.ia = criarServicoIa(app.ctx, { ...(chamarIa ? { chamar: chamarIa } : {}), ...(listarModelosIa ? { listar: listarModelosIa } : {}), log: app.log });
   // E-mail das notas: conta Google/Microsoft conectada (OAuth) ou SMTP com usuário e senha.
   app.ctx.emailOAuth = criarOAuthEmail({ db, credenciais: emailOAuth, ...(fetchEmailOAuth ? { fetch: fetchEmailOAuth } : {}) });
+  // NF-e recebidas (mercadorias) pela ACBr API: busca na SEFAZ, XML, DANFE e manifestação do destinatário.
+  app.ctx.acbr = criarAcbr({ db, ...(fetchAcbr ? { fetch: fetchAcbr } : {}) });
+  app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, consultarCnpj });
   app.ctx.email = criarServicoEmail(app.ctx, { ...(enviarEmail ? { enviar: enviarEmail } : {}), permitirRedeLocal: emailRedeLocal ?? (config.dev || config.demo), oauth: app.ctx.emailOAuth });
 
   // Decide pela rota que o roteador escolheu, não pelo texto da URL: o roteador
@@ -162,10 +168,13 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
     // Para antes do tempo máximo da função; as empresas que faltarem ficam para a próxima rodada (rodízio).
     // Empresa consultada há menos de 30 min fica para a próxima: a Vercel dispara em qualquer minuto da hora marcada.
-    const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000, recenteMs: 30 * 60_000 });
+    const fim = Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
+    // NFS-e (Receita) primeiro, com até 3/4 do tempo; depois as NF-e recebidas (leitura na ACBr, sem consumir créditos).
+    const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + (fim - Date.now()) * 0.75, recenteMs: 30 * 60_000 });
+    const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: fim }).catch((e) => ({ erro: e.message }));
     // Só contagens no log (nada de CNPJ ou nome).
-    console.log(`[sincronização automática] ${JSON.stringify(r)}`);
-    return { ok: true, ...r };
+    console.log(`[sincronização automática] ${JSON.stringify({ ...r, nfe })}`);
+    return { ok: true, ...r, nfe };
   });
   // Endereço pelo CEP (ex.: endereço da obra). Só com login, com teto por conta: não vira um repassador aberto.
   app.get('/api/cep/:cep', async (req) => {
@@ -183,6 +192,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   await app.register(rotasIa, { prefix: '/api/ia' });
   await app.register(rotasEmail, { prefix: '/api' });
   await app.register(rotasBackup, { prefix: '/api/backup', sondasBackup });
+  await app.register(rotasNfe, { prefix: '/api/nfe' });
 
   if (servirWeb) {
     // Carregado só aqui: na Vercel o PWA é estático e a função não precisa (nem consegue) carregar este plugin.
