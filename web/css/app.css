@@ -523,6 +523,7 @@ body.pagina-publica .cartao h2 { margin-top: 0; font-size: var(--fs-18); }
   .empresa-ativa .ctx-cnpj { flex: 1 0 100%; }
   .empresa-ativa .ctx-proc::before { content: none; }
   body:has(#empresa-ativa .ctx-proc:not([hidden])), body:has(#empresa-ativa .ctx-ambiente:not([hidden])) { --bloco-empresa: 88px; }
+  body:has(#empresa-ativa .ctx-proc:not([hidden])):has(#empresa-ativa .ctx-ambiente:not([hidden])) { --bloco-empresa: 104px; }
   .faixa-demo { grid-area: demo; } .faixa-offline { grid-area: offline; } .faixa-versao { grid-area: versao; }
   /* Conteúdo centralizado e largo: a tela inteira é usada, sem uma faixa vazia à direita. */
   main { grid-area: main; max-width: 1280px; width: 100%; margin: 0 auto; padding: var(--esp-6) var(--esp-8) var(--esp-8); }

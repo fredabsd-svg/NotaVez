@@ -316,6 +316,19 @@ try {
   await page.getByRole('button', { name: /11%/ }).click();
   await page.getByText('Salvo na sua conta').waitFor();
   assert.deepEqual((({ irrf, cp }) => ({ irrf, cp }))((await app.ctx.repo.notaPorId(page.url().split('/nota/')[1])).rascunho.retencoesFederais), { irrf: '1150.00', cp: '1100.00' });
+  // O que o app não consegue ler não vira outro valor em silêncio: a revisão não segue, e o campo diz o que corrigir.
+  const revisarNota = () => page.getByRole('button', { name: 'Revisar nota' }).click();
+  await page.getByLabel(/^Competência/).fill('30/11/202');
+  await revisarNota(); await page.getByText('Confira a data (dd/mm/aaaa, não futura)').waitFor();
+  await page.getByLabel(/^Competência/).fill('01/12/2026');
+  await page.getByLabel(/^Alíquota do ISS/).fill('375');
+  await revisarNota(); await page.getByText('Não entendi este percentual.').waitFor();
+  await page.getByLabel(/^Alíquota do ISS/).fill('');
+  await page.getByLabel(/^IRRF retido/).fill('1.1500,00');
+  await revisarNota(); await page.getByText('Não entendi este valor.').waitFor();
+  assert.match(page.url(), /#\/nota\/[\w-]+$/, 'continua no rascunho');
+  await page.getByLabel(/^IRRF retido/).fill('1.150,00');
+  await page.getByText('Não entendi este valor.').waitFor({ state: 'hidden' });
   // Fechar o painel no meio da troca cancela a troca; uma busca que termina por trás não o fecha.
   await page.goto(`${base}/#/notas`); await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
   await page.route('**/api/conta?empresa=*', async (r) => { await new Promise((ok) => { setTimeout(ok, 900); }); await r.continue(); });
@@ -325,6 +338,10 @@ try {
   await troca.getByRole('option', { name: /EMPRESA FICTICIA SMOKE MEI/ }).click();
   await troca.getByText(/^Abrindo/).waitFor();
   await troca.getByRole('button', { name: 'Fechar' }).click();
+  // Pelo teclado, com texto na busca: Esc também cancela (e não só limpa a busca).
+  await page.keyboard.press('Control+k'); await troca.waitFor();
+  await troca.getByRole('combobox').fill('smoke'); await page.keyboard.press('Enter');
+  await troca.getByText(/^Abrindo/).waitFor(); await page.keyboard.press('Escape'); await troca.waitFor({ state: 'detached' });
   await page.waitForTimeout(1300);
   assert.equal(await page.evaluate(async () => (await import('/js/app.js')).estado.conta.prestadorId), ids['CONSULTORIA FICTICIA LTDA'], 'troca cancelada não acontece depois');
   await page.unroute('**/api/conta?empresa=*');

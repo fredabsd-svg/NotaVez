@@ -121,11 +121,13 @@ export async function comTomadorAtual(repo, prestadorId, r) {
 }
 
 // Serviço salvo → preenche código e (se vazia) a descrição.
-export async function comServico(repo, prestadorId, r) {
+// `daTela`: a tela já aplicou o serviço, e a pessoa pode ter mudado o código municipal ou a NBS em seguida: valem os dela.
+export async function comServico(repo, prestadorId, r, { daTela = false } = {}) {
   if (!r.servicoId) return r;
   const s = await repo.servico(prestadorId, r.servicoId);
   if (!s) return { ...r, servicoId: null };
-  return { ...r, cTribNac: s.cTribNac, cTribMun: s.cTribMun, cNBS: s.cNBS, descricao: r.descricao || s.descricao, valor: r.valor || s.valorPadrao || '' };
+  const jaAplicado = daTela && r.cTribNac === s.cTribNac;
+  return { ...r, cTribNac: s.cTribNac, cTribMun: jaAplicado ? r.cTribMun : s.cTribMun, cNBS: jaAplicado ? r.cNBS : s.cNBS, descricao: r.descricao || s.descricao, valor: r.valor || s.valorPadrao || '' };
 }
 
 // Clonar: novo rascunho com cliente, serviço e local; NUNCA copia número,
@@ -209,7 +211,7 @@ export async function rotasNotas(app) {
       if (!existente) throw new ErroApp(409, 'Identificador de rascunho em uso.');
       return { nota: await resumoNota(repo, p, existente, true) };
     }
-    const r = await comTomadorAtual(repo, p.id, await comServico(repo, p.id, lerRascunho(req.body?.rascunho)));
+    const r = await comTomadorAtual(repo, p.id, await comServico(repo, p.id, lerRascunho(req.body?.rascunho), { daTela: true }));
     if (!r.competencia) r.competencia = hojeBrasilia();
     const novo = await repo.criarNota(p.id, r, { id });
     await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'rascunho.criado', entidade: 'nota', entidadeId: novo, ip: req.ip });
@@ -227,7 +229,7 @@ export async function rotasNotas(app) {
     // O vínculo com a NFS-e substituída nasce em "Substituir" e não se desfaz numa edição: sem ele, a nota sairia
     // como uma segunda NFS-e válida e a original continuaria valendo.
     if (anterior.substituicao && !r.substituicao) r.substituicao = anterior.substituicao;
-    if (r.servicoId && r.servicoId !== anterior.servicoId) r = await comServico(repo, p.id, r);
+    if (r.servicoId && r.servicoId !== anterior.servicoId) r = await comServico(repo, p.id, r, { daTela: true });
     r = await comTomadorAtual(repo, p.id, r);
     if (!await repo.atualizarRascunho(p.id, atual.id, r, req.body?.versao)) {
       throw new ErroApp(409, 'Este rascunho foi alterado em outro aparelho. Recarregue para ver a versão mais recente.');

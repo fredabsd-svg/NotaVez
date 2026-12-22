@@ -62,7 +62,8 @@ export const ATALHO = teclaMac ? '⌘ K' : 'Ctrl K';
 let aberto = null;
 
 export function abrirTroca() {
-  if (!estado.conta || aberto) return;
+  if (!estado.conta || aberto?.open) return;
+  aberto?.remove(); // fechado agora mesmo: o evento "close" dele ainda não chegou
   // Uma nota a caminho da Receita: trocar agora esconderia o resultado dela.
   if (estado.emitindo) { aviso('Aguarde a resposta da Receita para trocar de empresa.'); return; }
   const comPonteiro = matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -159,6 +160,8 @@ export function abrirTroca() {
   entrada.addEventListener('input', mostrar);
   dialogo.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
+    // Com texto na busca, o primeiro Esc do navegador só limparia o campo: no meio da troca, Esc é cancelar.
+    if (e.key === 'Escape' && trocando) { e.preventDefault(); dialogo.close(); return; }
     const passo = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
     if (passo && opcoes.length) {
       e.preventDefault();
@@ -167,7 +170,7 @@ export function abrirTroca() {
   });
   // Toque ou clique fora do painel fecha.
   dialogo.addEventListener('click', (e) => { if (e.target === dialogo) dialogo.close(); });
-  dialogo.addEventListener('close', () => { if (trocando) cancelarTroca(); aberto = null; dialogo.remove(); });
+  dialogo.addEventListener('close', () => { if (trocando) cancelarTroca(); if (aberto === dialogo) aberto = null; dialogo.remove(); });
 
   aberto = dialogo;
   document.body.append(dialogo);
@@ -195,6 +198,6 @@ export const fecharTroca = () => aberto?.close();
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && estado.conta?.usuarioId) {
     e.preventDefault();
-    if (aberto) aberto.close(); else abrirTroca();
+    if (aberto?.open) aberto.close(); else abrirTroca();
   }
 });

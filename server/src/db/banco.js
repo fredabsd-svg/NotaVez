@@ -126,7 +126,16 @@ export async function aplicarEsquema(motor, modo = 'sempre') {
 // Usado no build da Vercel: aplica o esquema no banco de DATABASE_URL e fecha a conexão.
 export async function migrar(url = process.env.DATABASE_URL) {
   const motor = await abrirPostgres(url);
-  try { return await aplicarEsquema(motor, 'sempre'); } finally { await motor.fechar(); }
+  try {
+    for (let tentativa = 0; ; tentativa++) {
+      // O app está no ar enquanto o esquema muda. Se uma tabela estiver ocupada, desiste em 5 s e tenta de novo, em vez
+      // de ficar na fila segurando quem chega depois. (O script inteiro é uma transação: ou entra tudo, ou nada.)
+      try { await motor.executarScript(`SET LOCAL lock_timeout = '5s';\n${ESQUEMA()}`); return true; } catch (e) {
+        if (e?.code !== '55P03' || tentativa >= 5) throw e;
+        await new Promise((ok) => { setTimeout(ok, 1000 * (tentativa + 1)); });
+      }
+    }
+  } finally { await motor.fechar(); }
 }
 
 export async function abrirBanco(arquivo, { url = process.env.DATABASE_URL, esquema = process.env.VERCEL ? 'se-faltar' : 'sempre' } = {}) {

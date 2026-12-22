@@ -159,6 +159,17 @@ test('emissão assistida: o XML de uma nota já sincronizada encerra o rascunho,
   assert.equal((await u.ok('GET', '/api/notas')).notas.length, 1);
 });
 
+test('código municipal e NBS digitados depois de escolher o serviço salvo não voltam para os do serviço', async () => {
+  const m = await montar(); const u = await m.conta('codigos@x.com', PRESUMIDO);
+  const { servico } = await u.ok('POST', '/api/servicos', { apelido: 'Software', cTribNac: '010101', cTribMun: '111', cNBS: '115021000', descricao: 'Desenvolvimento' });
+  // Rede lenta: a escolha do serviço e as edições seguintes chegam juntas, no mesmo pedido.
+  const n = await u.rascunho({ servicoId: servico.id, cTribMun: '456', cNBS: '115022000' });
+  assert.deepEqual([n.rascunho.cTribMun, n.rascunho.cNBS], ['456', '115022000']);
+  // Só o serviço (assistente, importação): continuam vindo do cadastro dele.
+  const s = await u.rascunho({ servicoId: servico.id, cTribNac: '' });
+  assert.deepEqual([s.rascunho.cTribNac, s.rascunho.cTribMun, s.rascunho.cNBS], ['010101', '111', '115021000']);
+});
+
 test('XML de outra nota, escolhido por engano, não apaga um rascunho que ainda não foi emitido', async () => {
   const m = await montar(); const u = await m.conta('engano@x.com'); const outro = await m.conta('site2@x.com');
   const pendente = await u.rascunho({ valor: '9999.00' });

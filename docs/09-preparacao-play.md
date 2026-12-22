@@ -28,6 +28,6 @@ O ambiente local usou Node 24 e Chromium 153. O gerador Android produziu um proj
 | 5 | Preparação do Console | Data safety coerente com o backend, acesso do revisor, classificação, textos e screenshots atuais; definir monetização |
 | 6 | Teste fechado e produção | Confirmar data da conta pessoal e exigências aplicáveis no Console; concluir teste e solicitar acesso à produção |
 
-A produção fiscal permanece bloqueada por configuração até homologar. Competências de 2027 exigem pacote fiscal próprio; cancelamento e substituição ainda não estão implementados. Não anunciar esses recursos como disponíveis.
+A produção fiscal permanece bloqueada por configuração até homologar. Competências de março de 2027 em diante exigem pacote fiscal próprio; cancelamento e substituição ainda não estão implementados. Não anunciar esses recursos como disponíveis.
 
 Detalhes: [operação e liberação](07-operacao-e-release.md), [conta e privacidade](08-conta-e-privacidade.md), [Android](../android-twa/README.md) e [homologação](05-testes-homologacao.md).

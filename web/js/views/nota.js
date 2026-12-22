@@ -69,6 +69,19 @@ export async function tela({ id }, query = {}) {
     marcadores[campoNome]?.remove();
     persistir();
   };
+  // Texto que o app não conseguiu ler (data pela metade, "1.1500,00", alíquota 375): a nota não segue com outro valor no
+  // lugar. O campo avisa ao sair dele, e "Revisar nota" leva até ele.
+  const conferencias = [];
+  const exigir = (c, vale, mensagem) => {
+    const problema = () => (c.isConnected && !c.hidden && !vale(c.entrada.value) ? { campo: c, mensagem } : null);
+    conferencias.push(problema);
+    c.entrada.addEventListener('blur', () => { if (problema()) c.erro(mensagem); });
+    c.entrada.addEventListener('input', () => { if (!problema()) c.erro(''); });
+    return c;
+  };
+  const vazioOu = (ler) => (texto) => !texto.trim() || ler(texto) !== null;
+  const valorLegivel = vazioOu((t) => lerValor(t) || null);
+  const NAO_ENTENDI = 'Não entendi este valor. Use, por exemplo, 1.500,00.';
   const marcadores = {};
   const marcador = (campoNome) => {
     if (!r.revisar.includes(campoNome)) return null;
@@ -83,11 +96,12 @@ export async function tela({ id }, query = {}) {
     atributos: { inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off' },
     oninput: (e) => {
       r.valor = lerValor(e.target.value);
-      previa.textContent = r.valor ? moeda(r.valor) : e.target.value.trim() ? 'Não entendi este valor. Use, por exemplo, 1.500,00.' : '';
+      previa.textContent = r.valor ? moeda(r.valor) : '';
       revisado('valor'); persistir();
     },
   });
   const previa = h('p', { class: 'suave', 'aria-live': 'polite' }, r.valor ? moeda(r.valor) : '');
+  exigir(valor, valorLegivel, NAO_ENTENDI);
   const cliente = meta.cliente || (r.tomador && r.tomador.nome ? { nome: r.tomador.nome, documentoExibicao: '', tipo: r.tomador.tipo } : null);
   const blocoCliente = h('section', { 'aria-labelledby': 'h-cliente', dataset: { campo: 'cliente' } },
     h('h3', { id: 'h-cliente' }, '1. Cliente e valor'),
@@ -106,6 +120,7 @@ export async function tela({ id }, query = {}) {
     atributos: { maxlength: 1000 },
     oninput: (e) => { r.descricao = e.target.value; revisado('descricao'); persistir(); },
   });
+  let mostrarCodigos = () => {}; // código municipal e NBS na tela (campos criados mais abaixo)
   let atualizarIbs = null; // definido na seção de tributação (Lucro Presumido/Real)
   let blocoObra = null; // dados da obra (construção civil) ou do imóvel (IBS/CBS de serviço sobre imóvel), definido mais abaixo
   let imovelNoIbs = false; // Presumido/Real: o indicador da operação do IBS/CBS é de imóvel fora da construção civil (E0932)
@@ -132,6 +147,7 @@ export async function tela({ id }, query = {}) {
     for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(!!r.servicoId && b.dataset.id === r.servicoId));
     sugestao.replaceChildren();
     meta.servicoApelido = s.apelido || null;
+    mostrarCodigos();
     persistir();
     const nac = await servicoNacionalPorCodigo(s.cTribNac);
     if (r.cTribNac !== s.cTribNac) return; // já escolheu outro
@@ -154,6 +170,7 @@ export async function tela({ id }, query = {}) {
       if (!r.descricao) { r.descricao = x.descricao; descricao.entrada.value = x.descricao; }
       for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', 'false');
       sugestao.replaceChildren();
+      mostrarCodigos();
       mostrarNacional(); persistir();
     },
   });
@@ -192,7 +209,7 @@ export async function tela({ id }, query = {}) {
     oninput: (e) => {
       const d = e.target.value.replace(/\D/g, '').slice(0, 8);
       e.target.value = [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join('/');
-      if (d.length < 8) { competencia.erro(''); return; }
+      if (d.length < 8) return;
       const iso = `${d.slice(4)}-${d.slice(2, 4)}-${d.slice(0, 2)}`;
       const valida = !Number.isNaN(Date.parse(`${iso}T12:00:00Z`)) && new Date(`${iso}T12:00:00Z`).toISOString().slice(0, 10) === iso;
       if (!valida) { competencia.erro('Data inválida.'); return; }
@@ -201,6 +218,7 @@ export async function tela({ id }, query = {}) {
       r.competencia = iso; revisado('competencia'); persistir();
     },
   });
+  exigir(competencia, (texto) => texto === dataBr(r.competencia), 'Confira a data (dd/mm/aaaa, não futura): a nota só segue com ela completa.');
   const blocoQuando = h('section', { 'aria-labelledby': 'h-quando' }, h('h3', { id: 'h-quando' }, '3. Competência'),
     competencia, marcador('competencia'));
 
@@ -209,8 +227,9 @@ export async function tela({ id }, query = {}) {
   const pctTexto = (v) => (v ? Number(v).toFixed(2).replace('.', ',') : '');
   const lerPct = (v) => {
     const n = Number(String(v).replace('%', '').replace(',', '.'));
-    return String(v).trim() && Number.isFinite(n) ? n.toFixed(2) : null;
+    return String(v).trim() && Number.isFinite(n) && n >= 0 && n < 100 ? n.toFixed(2) : null;
   };
+  const exigirPct = (c) => exigir(c, vazioOu(lerPct), 'Não entendi este percentual. Use, por exemplo, 2,50.');
   // Retenções federais feitas pelo cliente empresa (NT 007: PIS, COFINS e CSLL retidos vão SOMADOS em um só valor).
   // Vale para o Lucro Presumido/Real e para a ME/EPP do Simples (ex.: INSS de 11% na construção civil).
   function blocoRetencoesFederais() {
@@ -227,7 +246,7 @@ export async function tela({ id }, query = {}) {
       onclick: () => {
         if (!r.valor) return aviso('Informe o valor do serviço primeiro.');
         const v = (Number(r.valor) * 4.65 / 100).toFixed(2);
-        vContrib.entrada.value = v.replace('.', ','); rf.valorContribuicoes = v; rf.pis = rf.cofins = rf.csll = true;
+        vContrib.entrada.value = v.replace('.', ','); vContrib.erro(''); rf.valorContribuicoes = v; rf.pis = rf.cofins = rf.csll = true;
         for (const cx of bloco.querySelectorAll('.ret-contrib input[type=checkbox]')) cx.checked = true;
         salvarRf();
       },
@@ -240,12 +259,14 @@ export async function tela({ id }, query = {}) {
     const calc11 = h('button', {
       class: 'btn btn-pequeno btn-texto', type: 'button',
       onclick: () => {
+        if (!valorLegivel(baseInss.entrada.value)) { baseInss.erro(NAO_ENTENDI); baseInss.entrada.focus(); return undefined; }
         const base = lerRetido(baseInss.entrada.value) || r.valor;
         if (!base) return aviso('Informe o valor do serviço primeiro.');
         const v = (Number(base) * 11 / 100).toFixed(2);
-        vCp.entrada.value = v.replace('.', ','); rf.cp = v; salvarRf();
+        vCp.entrada.value = v.replace('.', ','); vCp.erro(''); rf.cp = v; salvarRf();
       },
     }, 'Calcular INSS de 11%');
+    for (const c of [vContrib, vIrrf, vCp, baseInss]) exigir(c, valorLegivel, NAO_ENTENDI);
     const obra = meta.servicoNacional?.grupoExigido === 'obra';
     const bloco = h('details', { open: !!(rf.pis || rf.cofins || rf.csll || rf.irrf || rf.cp) || obra },
       h('summary', {}, 'Retenções federais (cliente empresa)'),
@@ -290,6 +311,7 @@ export async function tela({ id }, query = {}) {
       valor: pctTexto(r.pTotTribSN), atributos: { inputmode: 'decimal', placeholder: pctTexto(perfil.pTotTribSN) || 'Ex.: 6,00' },
       oninput: (e) => { r.pTotTribSN = lerPct(e.target.value); revisado('tributacao'); persistir(); },
     });
+    exigirPct(aliq); exigirPct(pTot);
     anexar(blocoTrib,
       h('div', { class: 'cartao' }, h('p', { style: 'margin:0' }, h('strong', {}, 'ME/EPP: '), explicacao)),
       h('label', { class: 'caixa', for: 'iss-retido' }, retido, h('span', {}, h('strong', {}, 'O cliente vai reter o ISS'), h('span', { class: 'ajuda' }, 'Marque se o cliente desconta o ISS e recolhe ao município.'))),
@@ -304,6 +326,7 @@ export async function tela({ id }, query = {}) {
       valor: pctTexto(r.pAliq), atributos: { inputmode: 'decimal', placeholder: pctTexto(perfil.aliqIss) || 'Ex.: 5,00' },
       oninput: (e) => { r.pAliq = lerPct(e.target.value); revisado('tributacao'); persistir(); },
     });
+    exigirPct(aliqIss);
 
     const blocoRet = blocoRetencoesFederais();
 
@@ -385,11 +408,15 @@ export async function tela({ id }, query = {}) {
   });
   // Vale a cidade escolhida na lista: ao digitar outra, a anterior deixa de valer (é ela que define onde o ISS é devido).
   local.entrada.addEventListener('input', () => { local.erro(''); if (r.localPrestacaoIbge) { r.localPrestacaoIbge = null; persistir(); } });
-  const cidadeSemEscolha = () => !!local.entrada.value.trim() && !r.localPrestacaoIbge;
-  local.entrada.addEventListener('blur', () => setTimeout(() => { if (cidadeSemEscolha() && !local.contains(document.activeElement)) local.erro('Escolha a cidade na lista que aparece ao digitar.'); }, 150));
-  const blocoLocal = h('details', {}, h('summary', {}, 'Local da prestação e outras opções'), avisoLocal, local,
-    campo({ rotulo: 'Código de tributação municipal', ajuda: 'Só se a prefeitura exigir (3 dígitos).', valor: r.cTribMun || '', atributos: { inputmode: 'numeric', maxlength: 3 }, oninput: (e) => { r.cTribMun = e.target.value.replace(/\D/g, '') || null; persistir(); } }),
-    campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: r.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 9 }, oninput: (e) => { r.cNBS = e.target.value.replace(/\D/g, '') || null; persistir(); } }));
+  conferencias.push(() => (local.entrada.value.trim() && !r.localPrestacaoIbge ? { campo: local, mensagem: 'Escolha a cidade na lista, ou apague para usar a do seu perfil.' } : null));
+  local.entrada.addEventListener('blur', () => setTimeout(() => {
+    if (local.entrada.value.trim() && !r.localPrestacaoIbge && !local.contains(document.activeElement)) local.erro('Escolha a cidade na lista que aparece ao digitar.');
+  }, 150));
+  // Os dois acompanham o serviço escolhido (ver usarServico).
+  const cMun = campo({ rotulo: 'Código de tributação municipal', ajuda: 'Só se a prefeitura exigir (3 dígitos).', valor: r.cTribMun || '', atributos: { inputmode: 'numeric', maxlength: 3 }, oninput: (e) => { r.cTribMun = e.target.value.replace(/\D/g, '') || null; persistir(); } });
+  const cNbs = campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: r.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 9 }, oninput: (e) => { r.cNBS = e.target.value.replace(/\D/g, '') || null; persistir(); } });
+  mostrarCodigos = () => { cMun.entrada.value = r.cTribMun || ''; cNbs.entrada.value = r.cNBS || ''; };
+  const blocoLocal = h('details', {}, h('summary', {}, 'Local da prestação e outras opções'), avisoLocal, local, cMun, cNbs);
 
   // ----- Dados da obra (construção civil: exigidos pela Receita, regra E0370) ou do imóvel -----
   // Endereço no Brasil (o mais comum), CIB ou CNO/CEI (só obra), e a inscrição imobiliária (opcional). Nos serviços
@@ -547,7 +574,8 @@ export async function tela({ id }, query = {}) {
         h('button', {
           class: 'btn btn-primario', type: 'button',
           onclick: async () => {
-            if (cidadeSemEscolha()) { blocoLocal.open = true; local.erro('Escolha a cidade na lista, ou apague para usar a do seu perfil.'); local.entrada.focus(); return; }
+            const p = conferencias.map((f) => f()).find(Boolean);
+            if (p) { const dobra = p.campo.closest('details'); if (dobra) dobra.open = true; p.campo.erro(p.mensagem); p.campo.entrada.focus(); return; }
             try { conferirContexto(ctx); await salvarAgora(id); } catch (e) { if (e.status !== 0) { aviso(e.message); window.dispatchEvent(new HashChangeEvent('hashchange')); return; } }
             ir(`/nota/${id}/revisao`);
           },

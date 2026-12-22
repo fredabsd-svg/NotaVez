@@ -9,5 +9,5 @@ export const FIM_REGRAS_2026 = '2027-02-28';
 // para o Simples e o MEI, 01/01/2027 na maior parte dos serviços. O app ainda não os envia para eles: a parte do Simples
 // da NT 009 (release 4) está "em desenvolvimento" no cronograma oficial (gov.br/nfse, 18/12/2026). A nota sai sem o grupo,
 // e a revisão avisa. Se a Receita recusar, nenhuma nota é gerada.
-export const AVISO_SIMPLES_SEM_IBSCBS = 'Esta nota vai sem os campos de IBS e CBS. O calendário oficial os prevê para o Simples e o MEI nesta competência, '
-  + 'mas o app ainda não os envia para esses regimes. Se a Receita recusar por isso, nada é emitido e o motivo aparece aqui.';
+export const AVISO_SIMPLES_SEM_IBSCBS = 'Esta nota vai sem os campos de IBS e CBS, previstos para o Simples e o MEI nesta competência: o app ainda não os envia. '
+  + 'Se a Receita recusar por isso, nada é emitido.';
