@@ -245,12 +245,14 @@ function montar(n, { detalhe = false } = {}) {
     if (n.situacao !== 'pendente' && n.situacao !== 'enviando') {
       extras.push(h('button', {
         class: 'btn', type: 'button',
-        onclick: async () => {
+        onclick: async (ev) => {
+          const botao = ev.currentTarget;
+          botao.disabled = true; // dois toques criariam dois rascunhos
           try {
             const { nota } = await api('POST', `/api/notas/${n.id}/clonar`, {});
             aviso('Nova nota criada. Confira os campos destacados.');
             ir(`/nota/${nota.id}`);
-          } catch (e) { aviso(e.message); }
+          } catch (e) { aviso(e.message); botao.disabled = false; }
         },
       }, icone(ICONES.clonar), 'Clonar esta nota'));
     }

@@ -1,16 +1,17 @@
 import { lerValor, h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico } from '../ui.js';
 import { api, ErroApi } from '../api.js';
-import { salvarLocal, removerLocal, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
-import { carregar, salvar, salvarAgora, rascunhoVazio, aplicar } from '../rascunho.js';
-import { usarNaNota } from './servicos.js';
+import { salvarLocal, removerLocal, rascunhoLocal, sincronizar, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
+import { carregar, salvar, salvarAgora, rascunhoVazio, rascunhoEmBranco } from '../rascunho.js';
+import { camposDoServico } from './servicos.js';
 import { ir, estado } from '../app.js';
 import { destinoDoErro, levarAoCampo } from '../corrigir.js';
 
+const UM_DIA = 86_400_000;
 export async function nova() {
   const id = crypto.randomUUID();
   // Só fica no aparelho até a primeira escolha: abrir "Emitir" e voltar não deixa rascunho vazio na conta.
-  // Rascunhos em branco abertos antes e abandonados saem (não se acumulam no aparelho).
-  for (const r of await rascunhosLocais()) if (r.emBranco === true && !r.noServidor) await removerLocal(r.id).catch(() => {});
+  // Rascunhos em branco abandonados saem depois de um dia (antes disso, podem estar abertos noutra aba).
+  for (const r of await rascunhosLocais()) if (r.emBranco === true && !r.noServidor && Date.now() - Date.parse(r.atualizadoEm) > UM_DIA) await removerLocal(r.id).catch(() => {});
   await salvarLocal(id, rascunhoVazio(), { meta: {}, emBranco: true });
   ir(`/nota/${id}`, { substituir: true });
   return null;
@@ -43,13 +44,16 @@ export async function tela({ id }, query = {}) {
   const r = { ...rascunhoVazio(), ...dados.rascunho };
   const meta = { ...dados.meta };
   // Perfil atual da empresa (o regime pode ter mudado); sem internet, a última cópia.
-  let perfil = null;
-  try { perfil = (await comCache('perfil', () => api('GET', '/api/perfil?leve=1'))).perfil; } catch { perfil = estado.inicio?.perfil || (await kvLer('inicio'))?.perfil; }
-  if (!meta.servicoNacional && r.cTribNac) meta.servicoNacional = await servicoNacionalPorCodigo(r.cTribNac);
-  let servicos = [];
-  try { servicos = (await comCache('servicos', () => api('GET', '/api/servicos'))).servicos; } catch { /* sem cache */ }
+  const [perfil, servicos] = await Promise.all([
+    comCache('perfil', () => api('GET', '/api/perfil?leve=1')).then((x) => x.perfil).catch(async () => estado.inicio?.perfil || (await kvLer('inicio'))?.perfil),
+    comCache('servicos', () => api('GET', '/api/servicos')).then((x) => x.servicos).catch(() => []), // sem cópia guardada
+    (async () => { if (!meta.servicoNacional && r.cTribNac) meta.servicoNacional = await servicoNacionalPorCodigo(r.cTribNac); })(),
+  ]);
 
   const status = h('p', { class: 'salvo', role: 'status', 'aria-live': 'polite' }, dados.local ? 'Salvo neste aparelho' : 'Salvo');
+  // Chegou aqui com uma escolha ainda a caminho da conta (cliente, serviço): o aviso acompanha.
+  // (O rascunho em branco não: ele só vai para a conta depois da primeira edição.)
+  if (dados.local && !dados.conflito && navigator.onLine && !rascunhoEmBranco(await rascunhoLocal(id))) sincronizar(id).then((n) => { if (n && status.textContent === 'Salvo neste aparelho') status.textContent = 'Salvo na sua conta'; }).catch(() => {});
   const persistir = () => {
     conferirContexto(ctx);
     status.textContent = 'Salvando…';
@@ -117,19 +121,27 @@ export async function tela({ id }, query = {}) {
       ? h('p', { class: 'cartao cartao-alerta' }, 'Para este serviço, o ISS é devido na cidade onde ele foi prestado. Confirme a cidade abaixo.')
       : '');
   };
+  // Escolher o serviço muda a nota na hora, aqui mesmo: a pessoa já pode estar digitando o valor, e recarregar os
+  // campos depois misturaria o que ela digitou com o que veio do serviço.
+  async function usarServico(s) {
+    conferirContexto(ctx);
+    const patch = camposDoServico(s, r, servicos);
+    Object.assign(r, patch);
+    descricao.entrada.value = r.descricao;
+    if (patch.valor) { valor.entrada.value = Number(r.valor).toFixed(2).replace('.', ','); previa.textContent = moeda(r.valor); }
+    for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(!!r.servicoId && b.dataset.id === r.servicoId));
+    sugestao.replaceChildren();
+    meta.servicoApelido = s.apelido || null;
+    persistir();
+    const nac = await servicoNacionalPorCodigo(s.cTribNac);
+    if (r.cTribNac !== s.cTribNac) return; // já escolheu outro
+    meta.servicoNacional = nac;
+    mostrarNacional();
+    persistir();
+  }
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Serviços salvos' }, servicos.map((s) => h('button', {
     class: 'chip', type: 'button', 'aria-pressed': String(r.servicoId === s.id),
-    onclick: async () => {
-      await usarNaNota(id, s, { manterDescricao: false });
-      const atual = await carregar(id);
-      Object.assign(r, atual.rascunho);
-      Object.assign(meta, atual.meta);
-      descricao.entrada.value = r.descricao;
-      valor.entrada.value = r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '';
-      for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(b === chips.querySelector(`[data-id="${s.id}"]`)));
-      sugestao.replaceChildren();
-      mostrarNacional();
-    },
+    onclick: () => usarServico(s).catch((e) => aviso(e.message)),
     dataset: { id: s.id },
   }, s.apelido)));
   const buscaNacional = buscaComSugestoes({
@@ -156,27 +168,9 @@ export async function tela({ id }, query = {}) {
     const nome = s.apelido || (nac ? `${codigoServico(nac.codigo)} — ${nac.descricao}` : codigoServico(s.cTribNac));
     const usar = h('button', {
       class: 'btn btn-pequeno', type: 'button',
-      onclick: async () => {
-        conferirContexto(ctx);
-        usar.disabled = true;
-        try {
-          await salvarAgora(id).catch(() => {}); // o valor recém-digitado não se perde
-          await aplicar(id, {
-            servicoId: s.servicoId, cTribNac: s.cTribNac, cTribMun: s.cTribMun, cNBS: s.cNBS, cIndOp: s.cIndOp, cClassTrib: s.cClassTrib,
-            descricao: s.descricao || nac?.descricao || '', ...(!r.valor && s.valor ? { valor: Number(s.valor).toFixed(2) } : {}),
-          }, { servicoNacional: nac, servicoApelido: s.apelido });
-          const atual = await carregar(id);
-          Object.assign(r, atual.rascunho);
-          Object.assign(meta, atual.meta);
-          descricao.entrada.value = r.descricao;
-          valor.entrada.value = r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '';
-          previa.textContent = r.valor ? moeda(r.valor) : '';
-          for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(!!s.servicoId && b.dataset.id === s.servicoId));
-          sugestao.replaceChildren();
-          mostrarNacional();
-          aviso('Serviço preenchido como na última nota deste cliente. Confira a descrição.');
-        } catch (e) { usar.disabled = false; aviso(e.message); }
-      },
+      onclick: () => usarServico({ id: s.servicoId, apelido: s.apelido, cTribNac: s.cTribNac, cTribMun: s.cTribMun, cNBS: s.cNBS, cIndOp: s.cIndOp, cClassTrib: s.cClassTrib,
+        descricao: s.descricao || nac?.descricao || '', valorPadrao: s.valor })
+        .then(() => aviso('Serviço preenchido como na última nota deste cliente. Confira a descrição.')).catch((e) => aviso(e.message)),
     }, 'Usar este serviço');
     sugestao.replaceChildren(h('div', { class: 'cartao sugestao-servico' },
       h('p', { style: 'margin:0' }, h('strong', {}, 'Sugestão: '), `o serviço da última nota para este cliente${s.nNfse ? ` (nº ${s.nNfse}` : ''}${s.nNfse && s.valor ? `, ${moeda(s.valor)})` : s.nNfse ? ')' : ''}.`),
@@ -392,7 +386,10 @@ export async function tela({ id }, query = {}) {
     buscar: buscarMunicipio, formatar: (m) => `${m.nome} - ${m.uf}`,
     aoEscolher: (m, c) => { r.localPrestacaoIbge = m.ibge; c.entrada.value = `${m.nome} - ${m.uf}`; persistir(); },
   });
-  local.entrada.addEventListener('input', (e) => { if (!e.target.value) { r.localPrestacaoIbge = null; persistir(); } });
+  // Vale a cidade escolhida na lista: ao digitar outra, a anterior deixa de valer (é ela que define onde o ISS é devido).
+  local.entrada.addEventListener('input', () => { local.erro(''); if (r.localPrestacaoIbge) { r.localPrestacaoIbge = null; persistir(); } });
+  const cidadeSemEscolha = () => !!local.entrada.value.trim() && !r.localPrestacaoIbge;
+  local.entrada.addEventListener('blur', () => setTimeout(() => { if (cidadeSemEscolha() && !local.contains(document.activeElement)) local.erro('Escolha a cidade na lista que aparece ao digitar.'); }, 150));
   const blocoLocal = h('details', {}, h('summary', {}, 'Local da prestação e outras opções'), avisoLocal, local,
     campo({ rotulo: 'Código de tributação municipal', ajuda: 'Só se a prefeitura exigir (3 dígitos).', valor: r.cTribMun || '', atributos: { inputmode: 'numeric', maxlength: 3 }, oninput: (e) => { r.cTribMun = e.target.value.replace(/\D/g, '') || null; persistir(); } }),
     campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: r.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 9 }, oninput: (e) => { r.cNBS = e.target.value.replace(/\D/g, '') || null; persistir(); } }));
@@ -553,6 +550,7 @@ export async function tela({ id }, query = {}) {
         h('button', {
           class: 'btn btn-primario', type: 'button',
           onclick: async () => {
+            if (cidadeSemEscolha()) { blocoLocal.open = true; local.erro('Escolha a cidade na lista, ou apague para usar a do seu perfil.'); local.entrada.focus(); return; }
             try { conferirContexto(ctx); await salvarAgora(id); } catch (e) { if (e.status !== 0) { aviso(e.message); window.dispatchEvent(new HashChangeEvent('hashchange')); return; } }
             ir(`/nota/${id}/revisao`);
           },
@@ -562,8 +560,12 @@ export async function tela({ id }, query = {}) {
         onclick: async () => {
           conferirContexto(ctx);
           if (!confirm('Descartar este rascunho?')) return;
+          // Primeiro na conta: se ela não confirmar, o rascunho continua aqui (e não volta sozinho depois).
+          try { await api('DELETE', `/api/notas/${id}`); } catch (e) {
+            const local = await rascunhoLocal(id);
+            if (!(local && !local.noServidor)) { aviso(e.status === 0 ? 'Sem internet: para descartar um rascunho que já está na conta, conecte-se.' : e.message, 7000); return; }
+          }
           await removerLocal(id);
-          try { await api('DELETE', `/api/notas/${id}`); } catch { /* pode não existir no servidor */ }
           aviso('Rascunho descartado.');
           ir('/', { substituir: true });
         },

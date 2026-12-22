@@ -1,6 +1,6 @@
 // Certificado do escritório (procurador): um A1 para emitir e baixar notas
 // tomadas de todas as empresas que concederam procuração eletrônica NFS-e.
-import { h, aviso, data, copiarTexto, plural } from '../ui.js';
+import { h, aviso, data, copiarTexto, plural, recarregarTela } from '../ui.js';
 import { api } from '../api.js';
 import { formularioCertificado } from './perfil.js';
 import { ir } from '../app.js';
@@ -34,7 +34,7 @@ function empresasPorProcuracaoEmLote(lista) {
       if (ligar.length) await api('PUT', '/api/procurador/empresas', { empresas: ligar, ativa: true });
       if (desligar.length) await api('PUT', '/api/procurador/empresas', { empresas: desligar, ativa: false });
       aviso(`Procuração atualizada em ${plural(ligar.length + desligar.length, 'empresa', 'empresas')}.`);
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      recarregarTela(salvar);
     } catch (e) { aviso(e.message, 7000); salvar.disabled = false; }
   } }, 'Salvar empresas por procuração');
   return h('section', { 'aria-labelledby': 'h-lote' },
@@ -66,8 +66,7 @@ export async function tela() {
         h('p', { class: 'suave' }, `${empresasPorProcuracao} de ${plural(empresas, 'empresa usa', 'empresas usam')} este certificado.`),
         h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {
           if (!confirm('Remover o certificado do escritório? As empresas por procuração param de emitir até você enviar outro.')) return;
-          await api('DELETE', '/api/procurador/certificado', {});
-          location.reload();
+          try { await api('DELETE', '/api/procurador/certificado'); location.reload(); } catch (e) { aviso(e.message, 7000); }
         } }, 'Remover certificado do escritório'))
         // Sem certificado ainda: enviar é a primeira coisa da tela.
         : h('div', {}, h('h3', {}, 'Enviar o certificado do escritório'), form),

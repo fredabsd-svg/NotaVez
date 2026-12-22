@@ -93,6 +93,7 @@ function lembrarEmpresa(id) {
 
 // Telas que funcionam sem uma empresa escolhida.
 const SEM_EMPRESA = new Set(['/entrar', '/conta', '/instalar', '/empresas', '/empresas/nova', '/empresas/lote', '/backup', '/email', '/onedrive', '/procurador', '/assistente', '/assistente/configurar']);
+const semEmpresa = (caminho) => SEM_EMPRESA.has(caminho) || caminho.startsWith('/assistente/'); // conversas são da conta
 
 // `emitindo`: há uma nota a caminho da Receita nesta aba (não é hora de trocar de empresa).
 export const estado = { conta: null, inicio: null, emitindo: false };
@@ -137,7 +138,7 @@ async function renderizar() {
   const query = Object.fromEntries(new URLSearchParams(qs || ''));
   const main = document.getElementById('conteudo');
   if (!estado.conta && caminho !== '/entrar' && caminho !== '/instalar') return ir('/entrar', { substituir: true });
-  if (estado.conta && !estado.conta.prestadorId && !SEM_EMPRESA.has(caminho)) return ir(estado.conta.empresas ? '/empresas' : '/empresas/nova', { substituir: true });
+  if (estado.conta && !estado.conta.prestadorId && !semEmpresa(caminho)) return ir(estado.conta.empresas ? '/empresas' : '/empresas/nova', { substituir: true });
   // "Voltar" para um registro aberto quando a empresa era outra: mostra a mesma área da empresa de agora,
   // em vez de "não encontrado". (Só entradas já visitadas têm a empresa anotada no histórico.)
   const empresaAgora = estado.conta?.prestadorId || null;
@@ -150,6 +151,8 @@ async function renderizar() {
   if (barraDe !== `${empresaAgora}`) mostrarEmpresa();
 
   const rota = casar(caminho) || casar('/');
+  // Filtro mudado pelo teclado: depois de redesenhar, o foco volta ao mesmo filtro (e não ao começo da tela).
+  const focoAntes = main.contains(document.activeElement) ? document.activeElement.dataset.foco : null;
   // O esqueleto entra escondido e só aparece se a tela demorar: telas rápidas não piscam.
   // (Por tempo, não por animação: vale também para quem pediu "reduzir movimento".)
   const espera = esqueleto();
@@ -181,7 +184,7 @@ async function renderizar() {
   document.title = `${tela.titulo ? `${tela.titulo} · ` : ''}Nota Sem Stress`;
   document.getElementById('voltar').hidden = !tela.voltar;
   // Telas de conta/escritório não são de uma empresa; telas de tarefa (nova nota, revisão…) escondem as abas no celular.
-  const naEmpresa = !!estado.conta?.prestadorId && !SEM_EMPRESA.has(caminho) && !tela.semAbas;
+  const naEmpresa = !!estado.conta?.prestadorId && !semEmpresa(caminho) && !tela.semAbas;
   document.getElementById('abas').hidden = !estado.conta || !estado.conta.prestadorId || tela.semAbas;
   document.body.classList.toggle('sem-abas', !!tela.tarefa || !!tela.semAbas);
   document.body.dataset.tela = caminho.split('/')[1] || 'inicio';
@@ -196,7 +199,8 @@ async function renderizar() {
     if (a.dataset.aba && a.dataset.aba === tela.aba) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   main.replaceChildren(tela.node);
-  main.focus({ preventScroll: true });
+  const mesmoFiltro = focoAntes ? [...main.querySelectorAll('[data-foco]')].find((x) => x.dataset.foco === focoAntes) : null;
+  (mesmoFiltro || main).focus({ preventScroll: true });
   window.scrollTo(0, rolagem);
   enderecoNaTela = location.hash;
 }
@@ -375,16 +379,36 @@ let pedidoInstalacao = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedidoInstalacao = e; });
 export const pedirInstalacao = () => pedidoInstalacao;
 
+// ----- versão nova do app -----
+// O app abre da cópia guardada (rápido, e com todos os arquivos da mesma versão). Quando uma versão nova termina de
+// ser guardada: se a pessoa acabou de abrir e ainda não tocou em nada, recarrega; senão, oferece.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const aberto = performance.now();
+  let mexeu = false;
+  for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { mexeu = true; }, { once: true, capture: true });
+  const jaControlada = !!navigator.serviceWorker.controller; // primeira visita: não é versão nova
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!jaControlada) return;
+    if (!mexeu && performance.now() - aberto < 15_000) { location.reload(); return; }
+    document.getElementById('faixa-versao').hidden = false;
+  });
+  document.getElementById('atualizar-versao').addEventListener('click', () => location.reload());
+  navigator.serviceWorker.register('/sw.js').then((reg) => {
+    // App instalado fica dias aberto: confere ao voltar para ele, no máximo uma vez por hora.
+    let conferido = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || Date.now() - conferido < 3600_000) return;
+      conferido = Date.now();
+      reg.update().catch(() => {});
+    });
+  }).catch(() => {});
 }
 
 document.getElementById('faixa-offline').hidden = navigator.onLine;
-// Situação do servidor e conta são pedidas ao mesmo tempo: a primeira tela chega uma ida e volta antes.
-const saude = fetch('/api/saude').then((r) => r.json()).catch(() => null); // sem internet: segue sem a faixa
+// Só para a faixa de demonstração: a primeira tela não espera por ela.
+fetch('/api/saude').then((r) => r.json()).then((s) => { estado.demo = !!s?.demo; document.getElementById('faixa-demo').hidden = !estado.demo; }).catch(() => {});
 if (!(await sessaoEncerrada())) await carregarConta();
-estado.demo = !!(await saude)?.demo;
-document.getElementById('faixa-demo').hidden = !estado.demo;
 if (estado.conta && navigator.onLine) sincronizarTodos().catch(() => {});
-if (await temLegadoEmQuarentena()) aviso('Há rascunhos antigos sem titular identificado. Eles foram preservados separadamente e não serão exibidos nem enviados por outra conta.');
 renderizar();
+temLegadoEmQuarentena().then((ha) => { if (ha) aviso('Há rascunhos antigos sem titular identificado. Eles foram preservados separadamente e não serão exibidos nem enviados por outra conta.'); }).catch(() => {});
+document.documentElement.dataset.pronto = '1'; // js/arranque.js: o app abriu

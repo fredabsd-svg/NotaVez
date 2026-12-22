@@ -158,6 +158,9 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 2px;
 .faixa-demo { background: var(--amb-fundo); color: var(--amb-texto); padding: 3px var(--esp-4); font-size: var(--fs-12); text-align: center; border-bottom: 1px solid var(--amb-borda); }
 .faixa-offline { background: var(--ambar-claro); color: var(--texto); padding: 10px var(--esp-4); font-size: var(--fs-14); border-bottom: 1px solid var(--amb-borda); }
 
+.faixa-versao { display: flex; align-items: center; justify-content: center; gap: var(--esp-3); flex-wrap: wrap; background: var(--azul-claro); color: var(--texto); padding: 6px var(--esp-4); font-size: var(--fs-14); border-bottom: 1px solid var(--borda); }
+.faixa-versao button { min-height: 32px; padding: 2px 12px; border: 1px solid var(--azul); border-radius: 999px; background: var(--cartao); color: var(--azul); font: inherit; font-size: var(--fs-13); font-weight: 600; cursor: pointer; }
+
 main { max-width: 680px; margin: 0 auto; padding: var(--esp-4); outline: none; }
 
 .abas {
@@ -230,6 +233,7 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 .sugestoes { list-style: none; margin: var(--esp-1) 0 0; padding: 0; border: 1px solid var(--borda); border-radius: var(--raio-controle); background: var(--cartao); max-height: 300px; overflow: auto; box-shadow: var(--sombra-2); }
 .sugestoes button { display: block; width: 100%; text-align: left; min-height: 48px; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--borda); background: none; color: inherit; font: inherit; font-size: var(--fs-15); cursor: pointer; }
 .sugestoes li:last-child button { border-bottom: 0; }
+.sugestoes li[aria-selected="true"] button { background: var(--azul-claro); }
 
 /* Busca e filtros de uma lista: uma linha só, sem rótulos soltos. */
 .barra-lista { display: flex; gap: var(--esp-2); align-items: center; flex-wrap: wrap; margin: var(--esp-3) 0; }
@@ -361,7 +365,7 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 .marcador-ok { background: var(--verde-claro); border-color: transparent; color: var(--verde); }
 .marcador-erro { background: var(--vermelho-claro); border-color: transparent; color: var(--vermelho); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--esp-2); padding: var(--esp-1) 0 var(--esp-2); }
-.chip { flex: none; min-height: 44px; padding: var(--esp-2) var(--esp-4); border-radius: 999px; border: 1px solid var(--borda-campo); background: var(--cartao); color: var(--texto); font: inherit; font-size: var(--fs-14); font-weight: 500; cursor: pointer; transition: background-color var(--rapido), border-color var(--rapido); }
+.chip { flex: none; max-width: 100%; overflow-wrap: anywhere; min-height: 44px; padding: var(--esp-2) var(--esp-4); border-radius: 999px; border: 1px solid var(--borda-campo); background: var(--cartao); color: var(--texto); font: inherit; font-size: var(--fs-14); font-weight: 500; cursor: pointer; transition: background-color var(--rapido), border-color var(--rapido); }
 .chips-recentes { align-items: center; }
 /* Filtros numa linha só: no celular a linha rola de lado em vez de empurrar a lista para baixo. */
 @media (max-width: 699.98px) {
@@ -499,8 +503,8 @@ body.pagina-publica .cartao h2 { margin-top: 0; font-size: var(--fs-18); }
 
 /* ---------- 12. Computador (≥ 1024 px): barra lateral, cabeçalho de uma linha, colunas ---------- */
 @media (min-width: 1024px) {
-  body:not(.pagina-publica) { display: grid; grid-template-columns: var(--lateral) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr;
-    grid-template-areas: "nav topo" "nav demo" "nav offline" "nav main"; padding-bottom: 0; min-height: 100vh; }
+  body:not(.pagina-publica) { display: grid; grid-template-columns: var(--lateral) minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr;
+    grid-template-areas: "nav topo" "nav demo" "nav offline" "nav versao" "nav main"; padding-bottom: 0; min-height: 100vh; }
   body.sem-empresa { grid-template-columns: 0 minmax(0, 1fr); }
   .topo { grid-area: topo; height: 60px; padding: 0 var(--esp-8); }
   .topo:has(+ .empresa-ativa:not([hidden])) { border-bottom-color: var(--borda); }
@@ -514,7 +518,7 @@ body.pagina-publica .cartao h2 { margin-top: 0; font-size: var(--fs-18); }
   .empresa-ativa .ctx-setas { display: block; }
   .empresa-ativa .ctx-doc { flex-wrap: wrap; height: 17px; }
   .empresa-ativa .ctx-doc:has(.ctx-ambiente:not([hidden])) .ctx-proc { display: none; }
-  .faixa-demo { grid-area: demo; } .faixa-offline { grid-area: offline; }
+  .faixa-demo { grid-area: demo; } .faixa-offline { grid-area: offline; } .faixa-versao { grid-area: versao; }
   /* Conteúdo centralizado e largo: a tela inteira é usada, sem uma faixa vazia à direita. */
   main { grid-area: main; max-width: 1280px; width: 100%; margin: 0 auto; padding: var(--esp-6) var(--esp-8) var(--esp-8); }
   /* Entrar e instalar: um cartão central de leitura confortável. */

@@ -1,6 +1,6 @@
 // Notas tomadas: NFS-e que fornecedores emitiram para a empresa ativa,
 // baixadas do Ambiente de Dados Nacional com o certificado da empresa.
-import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv } from '../ui.js';
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { comCache } from '../store.js';
 import { ir, estado } from '../app.js';
@@ -9,7 +9,6 @@ import { periodoDaRota, paramsDaRota, paramsDaApi, temPeriodo, rotuloPeriodo, pe
 import { baixarEmLote } from '../lote.js';
 import { trocaRecebidas } from './nfe-recebidas.js';
 
-const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const mesAtual = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
 const selo = (t) => h('span', { class: `situacao s-${t.situacao}` }, t.situacao === 'cancelada' ? 'Cancelada' : 'Válida');
 
@@ -93,7 +92,7 @@ export async function lista(_, query) {
       const r = await api('POST', '/api/tomadas/sincronizar', {});
       // A mesma busca traz as notas tomadas e as que a empresa emitiu fora do app.
       aviso(resumoDaBusca(r), 6000);
-      window.dispatchEvent(new HashChangeEvent('hashchange')); // recarrega a lista
+      recarregarTela(buscar);
     } catch (e) {
       aviso(e instanceof ErroApi && e.status === 0 ? 'Sem internet: a busca de notas tomadas precisa de conexão.' : e.message, 7000);
     } finally { buscar.disabled = false; }

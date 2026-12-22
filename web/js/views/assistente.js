@@ -218,6 +218,8 @@ export async function tela({ id } = {}) {
     onclick: () => {
       if (ditado) { ditado.stop(); return; }
       ditado = new Reconhecimento();
+      const calar = () => ditado?.abort(); // saiu da conversa: o microfone não continua ligado
+      window.addEventListener('hashchange', calar);
       ditado.lang = 'pt-BR'; ditado.interimResults = true; ditado.continuous = true;
       const antes = entrada.value ? `${entrada.value.replace(/\s+$/, '')} ` : '';
       let final = '';
@@ -232,7 +234,7 @@ export async function tela({ id } = {}) {
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') aviso('Permita o uso do microfone para este site nas configurações do navegador.', 6000);
         else if (ev.error !== 'aborted' && ev.error !== 'no-speech') aviso('O ditado parou. Toque no microfone para falar de novo.');
       };
-      ditado.onend = () => { ditado = null; microfone.classList.remove('gravando'); microfone.setAttribute('aria-pressed', 'false'); entrada.focus(); };
+      ditado.onend = () => { ditado = null; microfone.classList.remove('gravando'); microfone.setAttribute('aria-pressed', 'false'); window.removeEventListener('hashchange', calar); if (document.body.contains(entrada)) entrada.focus(); };
       try { ditado.start(); microfone.classList.add('gravando'); microfone.setAttribute('aria-pressed', 'true'); } catch { ditado = null; }
     } }, icone(ICONE_MICROFONE));
 

@@ -54,7 +54,7 @@ export function filtroPeriodo({ meses = [], periodo, aoMudar, todas = 'Todas as 
   const atual = periodo.mes || (atalho ? atalho[0] : digitado ? 'datas' : '');
   const todosMeses = periodo.mes && !meses.includes(periodo.mes) ? [periodo.mes, ...meses] : meses;
 
-  const seletor = campo({ rotulo: 'Competência', rotuloOculto: true, opcoes: [['', todas]], valor: '' });
+  const seletor = campo({ rotulo: 'Competência', rotuloOculto: true, opcoes: [['', todas]], valor: '', atributos: { dataset: { foco: 'periodo' } } });
   seletor.classList.add('campo-mes');
   // Lista simples, sem <optgroup>: no Android os grupos viram cabeçalhos grandes e recuos desalinhados.
   seletor.entrada.append(

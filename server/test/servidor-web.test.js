@@ -39,9 +39,11 @@ test('módulos do app: pré-carregados no index.html, guardados pelo service wor
   // conta-publica.js é só das páginas públicas (recuperar senha, excluir conta): fica fora da casca do app.
   const arquivos = [...readdirSync(new URL('js/', web)).filter((f) => f.endsWith('.js') && f !== 'conta-publica.js').map((f) => `/js/${f}`),
     ...readdirSync(new URL('js/views/', web)).filter((f) => f.endsWith('.js')).map((f) => `/js/views/${f}`)].sort();
+  // arranque.js é um script comum (avisa quando os módulos não abrem): está na casca, mas não se pré-carrega como módulo.
+  const modulos = arquivos.filter((a) => a !== '/js/arranque.js');
   const precarregados = [...readFileSync(new URL('index.html', web), 'utf8').matchAll(/rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]).sort();
   const casca = [...readFileSync(new URL('sw.js', web), 'utf8').matchAll(/'(\/js\/[^']+\.js)'/g)].map((m) => m[1]).sort();
-  assert.deepEqual(precarregados, arquivos, 'index.html: um modulepreload para cada módulo de web/js (tela nova ou renomeada entra aqui)');
+  assert.deepEqual(precarregados, modulos, 'index.html: um modulepreload para cada módulo de web/js (tela nova ou renomeada entra aqui)');
   assert.deepEqual(casca, arquivos, 'sw.js: a casca guarda os mesmos módulos');
   for (const url of arquivos) {
     const r = await get(url);
@@ -68,4 +70,10 @@ test('caminhos codificados não escapam de web/ nem pulam o login e o anti-CSRF'
   // Rotas públicas continuam públicas.
   assert.equal((await get('/api/saude')).statusCode, 200);
   assert.equal((await get('/api/tabelas/municipios?q=campinas')).statusCode, 200);
+});
+
+test('service worker: a versão da casca acompanha o conteúdo dela', async () => {
+  const { versaoEsperada, versaoAtual } = await import('../scripts/versao-sw.mjs');
+  // O app abre da cópia guardada: arquivo novo com a versão antiga nunca chegaria a quem já usa o app.
+  assert.equal(versaoAtual(), versaoEsperada(), 'algum arquivo de web/ mudou: rode "npm run versao-web" em server/');
 });

@@ -1,6 +1,6 @@
 // Salvar no OneDrive: de hora em hora, os XML e PDF das notas de todas as empresas da conta vão para o OneDrive,
 // separados por empresa, tipo de nota e mês.
-import { h, campo, aviso, dataHora, plural } from '../ui.js';
+import { h, campo, aviso, dataHora, plural, recarregarTela } from '../ui.js';
 import { api } from '../api.js';
 
 const ERROS_CONEXAO = {
@@ -11,7 +11,8 @@ const ERROS_CONEXAO = {
 
 export async function tela(_, query) {
   const { estado: e } = await api('GET', '/api/onedrive');
-  const reabrir = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  const daTela = h('span', { hidden: true }); // marca esta tela: ação que termina depois de a pessoa sair não recarrega outra
+  const reabrir = () => recarregarTela(daTela);
   if (query.conexao === 'ok') { aviso('OneDrive conectado. A primeira cópia começa na próxima rodada (ou toque em "Enviar agora").', 7000); history.replaceState(null, '', '#/onedrive'); }
   const erroConexao = query.conexao === 'erro' || query.conexao === 'cancelada'
     ? h('p', { class: 'cartao cartao-erro', role: 'alert' }, query.conexao === 'cancelada' ? 'Conexão cancelada: nada foi alterado.' : ERROS_CONEXAO[query.motivo] || 'Não foi possível conectar o OneDrive agora.')
@@ -32,7 +33,7 @@ export async function tela(_, query) {
       h('li', {}, `"${e.pastas.nfe_saida}" começa a ser preenchida quando a emissão de NF-e estiver no app.`)));
 
   if (!e.disponivel) {
-    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, erroConexao, explicacao,
+    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, daTela, erroConexao, explicacao,
       h('p', { class: 'cartao cartao-alerta' }, 'O botão ainda não foi ativado neste servidor. É o mesmo cadastro do app na Microsoft usado no "Entrar com a Microsoft" do e-mail das notas (passo a passo no guia "Entrar com Google e Microsoft").')) };
   }
 
@@ -42,7 +43,7 @@ export async function tela(_, query) {
   } }, e.conectado ? 'Conectar de novo' : 'Conectar o OneDrive');
 
   if (!e.conectado) {
-    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, erroConexao, explicacao,
+    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, daTela, erroConexao, explicacao,
       h('section', { class: 'cartao' }, h('p', {}, 'Entre com a conta Microsoft do escritório (pessoal ou Microsoft 365) e aceite a permissão de gravar arquivos.'), conectar)) };
   }
 
@@ -71,7 +72,7 @@ export async function tela(_, query) {
 
   return {
     titulo: 'OneDrive', voltar: true,
-    node: h('div', { class: 'form-estreito' }, erroConexao,
+    node: h('div', { class: 'form-estreito' }, daTela, erroConexao,
       h('section', { class: 'cartao cartao-ok' },
         h('p', { style: 'margin-top:0' }, h('strong', {}, 'Conectado: '), e.nome ? `${e.nome} (${e.conta})` : e.conta),
         h('p', { class: 'suave' }, e.ultimaExportacaoEm ? `Última cópia: ${dataHora(e.ultimaExportacaoEm)} · ${plural(total, 'arquivo copiado', 'arquivos copiados')} até agora.` : 'A primeira cópia acontece na próxima rodada de hora em hora.'),

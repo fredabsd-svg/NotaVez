@@ -1,4 +1,4 @@
-import { h, campo, mostrarErros, aviso, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio } from '../ui.js';
+import { h, campo, mostrarErros, aviso, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
@@ -20,7 +20,6 @@ async function escolherParaNota(notaId, c) {
 export async function lista(_, query) {
   const para = query.para;
   const { clientes } = await comCache('clientes', () => api('GET', '/api/clientes'));
-  const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const ul = h('ul', { class: 'lista', 'aria-live': 'polite' });
   const semItens = h('div', {});
   const contador = h('p', { class: 'suave', role: 'status' });
@@ -53,7 +52,7 @@ export async function lista(_, query) {
     const digitos = t.replace(/[^0-9a-z]/g, '');
     if (/\d{3}/.test(t.replace(/\D/g, '')) && navigator.onLine) {
       espera = setTimeout(async () => {
-        try { exibir((await api('GET', `/api/clientes?q=${encodeURIComponent(q)}`)).clientes, true); } catch { /* mantém a lista */ }
+        try { const r = await api('GET', `/api/clientes?q=${encodeURIComponent(q)}`); if (busca.entrada.value === q) exibir(r.clientes, true); } catch { /* mantém a lista */ }
       }, 300);
       return;
     }
@@ -199,9 +198,7 @@ export async function formulario({ id }, query) {
     class: 'btn btn-texto btn-perigo', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o cliente "${c.nome}"? As notas já emitidas não são afetadas.`)) return;
-      await api('DELETE', `/api/clientes/${id}`);
-      aviso('Cliente excluído.');
-      history.back();
+      try { await api('DELETE', `/api/clientes/${id}`); aviso('Cliente excluído.'); history.back(); } catch (e) { aviso(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message, 7000); }
     },
   }, 'Excluir cliente') : null;
 

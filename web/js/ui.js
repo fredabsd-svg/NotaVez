@@ -193,20 +193,46 @@ export function baixarArquivo(nome, conteudo, tipo) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-// Busca com sugestões (usada para município e serviço nacional).
+// Desenha de novo a tela atual (ex.: depois de uma busca). `no`: algo da tela que pediu; se a pessoa já saiu dela,
+// nada acontece, para não apagar o que ela está digitando em outra.
+export function recarregarTela(no) {
+  if (!no || document.body.contains(no)) window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+// Busca com sugestões (usada para município e serviço nacional): setas escolhem, Enter confirma, Esc fecha.
 export function buscaComSugestoes({ rotulo, ajuda, placeholder, buscar, formatar, aoEscolher, valorInicial = '' }) {
-  const lista = h('ul', { class: 'sugestoes', role: 'listbox', hidden: true });
+  const idLista = `sug${++seq}`;
+  const lista = h('ul', { class: 'sugestoes', role: 'listbox', id: idLista, hidden: true });
+  let itens = [];
+  let ativo = -1;
+  let pedido = 0;
+  const abrir = (sim) => {
+    lista.hidden = !sim;
+    c.entrada.setAttribute('aria-expanded', String(sim));
+    if (!sim) marcar(-1);
+  };
+  const marcar = (i) => {
+    ativo = i;
+    [...lista.children].forEach((li, n) => li.setAttribute('aria-selected', String(n === i)));
+    if (i >= 0) { c.entrada.setAttribute('aria-activedescendant', lista.children[i].id); lista.children[i].scrollIntoView({ block: 'nearest' }); } else c.entrada.removeAttribute('aria-activedescendant');
+  };
+  const escolher = (i) => { const it = itens[i]; pedido++; abrir(false); c.erro(''); c.entrada.focus(); aoEscolher(it, c); };
   const c = campo({
     rotulo, ajuda, valor: valorInicial,
-    atributos: { placeholder, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list' },
+    atributos: { placeholder, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-controls': idLista },
     oninput: async (e) => {
-      const itens = await buscar(e.target.value);
-      lista.replaceChildren(...itens.map((it) => h('li', { role: 'option' }, h('button', {
-        type: 'button', onclick: () => { lista.hidden = true; c.entrada.setAttribute('aria-expanded', 'false'); aoEscolher(it, c); },
-      }, formatar(it)))));
-      lista.hidden = itens.length === 0;
-      c.entrada.setAttribute('aria-expanded', String(itens.length > 0));
+      const meu = ++pedido; // a resposta de uma busca antiga não troca a lista da mais nova
+      const achados = await buscar(e.target.value);
+      if (meu !== pedido) return;
+      itens = achados;
+      lista.replaceChildren(...itens.map((it, i) => h('li', { role: 'option', id: `${idLista}-${i}`, 'aria-selected': 'false' },
+        h('button', { type: 'button', tabIndex: -1, onclick: () => escolher(i) }, formatar(it)))));
+      abrir(itens.length > 0);
     },
+  });
+  c.entrada.addEventListener('keydown', (e) => {
+    if (lista.hidden || e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const passo = e.key === 'ArrowDown' ? 1 : -1; marcar(ativo < 0 && passo < 0 ? itens.length - 1 : (ativo + passo + itens.length) % itens.length); } else if (e.key === 'Enter' && ativo >= 0) { e.preventDefault(); escolher(ativo); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); abrir(false); }
   });
   c.append(lista);
   return c;

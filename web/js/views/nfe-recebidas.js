@@ -1,7 +1,7 @@
 // NF-e recebidas (mercadorias): notas que fornecedores emitiram contra o CNPJ da empresa ativa, trazidas da SEFAZ pela
 // ACBr API. Mostra o prazo de manifestação (90 dias da autorização; Ciência em 10) com contagem regressiva e cor,
 // e permite manifestar uma a uma ou em lote. Fica na aba "Tomadas", ao lado das NFS-e tomadas.
-import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, vazio, copiarTexto } from '../ui.js';
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, vazio, copiarTexto, recarregarTela, semAcento } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { ir } from '../app.js';
 
@@ -102,11 +102,12 @@ export async function lista(_, query) {
   const qs = new URLSearchParams({ situacao, porPagina: '500', ...(vence ? { vence } : {}) });
   const dados = await api('GET', `/api/nfe/recebidas?${qs}`);
   const estado = dados.estado;
-  const reabrir = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  const daTela = h('span', { hidden: true }); // marca esta tela: ação que termina depois de a pessoa sair não recarrega outra
+  const reabrir = () => recarregarTela(daTela);
   const rota = (mudar = {}) => { const p = new URLSearchParams({ situacao, ...(vence ? { vence } : {}), ...(termo ? { q: termo } : {}), ...mudar }); for (const [k, v] of [...p]) if (!v) p.delete(k); return `/nfe-recebidas?${p}`; };
 
   if (!estado.ativa) {
-    return { titulo: 'Tomadas', aba: 'tomadas', node: h('div', {}, trocaRecebidas('nfe'), telaAtivacao(estado, { reabrir })) };
+    return { titulo: 'Tomadas', aba: 'tomadas', node: h('div', {}, daTela, trocaRecebidas('nfe'), telaAtivacao(estado, { reabrir })) };
   }
 
   // Leitura do que a ACBr já trouxe (não consome créditos) e busca imediata na SEFAZ (consome).
@@ -129,9 +130,9 @@ export async function lista(_, query) {
   } }, 'Buscar na SEFAZ agora');
 
   const abas = h('div', { class: 'filtro-abas', role: 'group', 'aria-label': 'Filtrar por situação' },
-    FILTROS.map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(v === situacao), onclick: () => ir(rota({ situacao: v }), { substituir: true }) },
+    FILTROS.map(([v, t]) => h('button', { type: 'button', dataset: { foco: `situacao:${v}` }, 'aria-pressed': String(v === situacao), onclick: () => ir(rota({ situacao: v }), { substituir: true }) },
       t, dados.totais?.[v] ? h('span', { class: 'contagem' }, ` ${dados.totais[v]}`) : null)));
-  const filtroPrazo = campo({ rotulo: 'Prazo', rotuloOculto: true, valor: vence, opcoes: PRAZOS, onchange: (e) => ir(rota({ vence: e.target.value }), { substituir: true }) });
+  const filtroPrazo = campo({ rotulo: 'Prazo', rotuloOculto: true, valor: vence, opcoes: PRAZOS, atributos: { dataset: { foco: 'prazo' } }, onchange: (e) => ir(rota({ vence: e.target.value }), { substituir: true }) });
   const busca = campo({ rotulo: 'Pesquisar NF-e', rotuloOculto: true, valor: termo,
     atributos: { type: 'search', autocomplete: 'off', placeholder: 'Buscar fornecedor, CNPJ, número ou chave' },
     oninput: (e) => { termo = e.target.value; mostrar(); } });
@@ -143,7 +144,6 @@ export async function lista(_, query) {
   const ul = h('ul', { class: 'lista lista-nfe', 'aria-live': 'polite' });
   const semItens = h('div');
   let visiveis = [];
-  const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
   const barra = h('div', { class: 'barra-lote rodape-fixo', hidden: true });
   const progresso = h('p', { class: 'suave', role: 'status', 'aria-live': 'polite' });
@@ -216,7 +216,7 @@ export async function lista(_, query) {
 
   return {
     titulo: 'Tomadas', aba: 'tomadas',
-    node: h('div', {},
+    node: h('div', {}, daTela,
       trocaRecebidas('nfe'),
       h('p', { class: 'resumo-lista' }, h('span', {}, estado.ultimaSincronizacaoEm ? `Lido da ACBr em ${dataHora(estado.ultimaSincronizacaoEm)} · a ACBr consulta a SEFAZ a cada ${plural(estado.intervaloHoras, 'hora', 'horas')}.` : 'Ainda não lido da ACBr.'),
         atualizar, buscarSefaz),
@@ -242,7 +242,8 @@ export async function lista(_, query) {
 export async function detalhe({ id }) {
   const { detalhe: d } = await api('GET', `/api/nfe/recebidas/${encodeURIComponent(id)}`);
   const n = d.nota;
-  const reabrir = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  const daTela = h('span', { hidden: true }); // marca esta tela: ação que termina depois de a pessoa sair não recarrega outra
+  const reabrir = () => recarregarTela(daTela);
   const linha = (rotulo, ...valor) => h('div', {}, h('dt', {}, rotulo), h('dd', {}, ...valor));
 
   const alertaPrazo = n.diasRestantes === null ? null : h('div', { class: `cartao ${n.diasRestantes < 0 ? 'cartao-erro' : n.faixaPrazo === 'normal' ? '' : 'cartao-alerta'}`, role: n.faixaPrazo === 'normal' ? null : 'alert' },
@@ -290,7 +291,7 @@ export async function detalhe({ id }) {
 
   return {
     titulo: n.numero ? `NF-e nº ${n.numero}` : 'NF-e recebida', aba: 'tomadas', voltar: true,
-    node: h('div', { class: 'form-estreito' },
+    node: h('div', { class: 'form-estreito' }, daTela,
       h('div', { class: 'marcadores', style: 'margin:0 0 var(--esp-3)' }, seloNota(n), seloManifestacao(n), seloPrazo(n), d.ambiente === 'homologacao' ? h('span', { class: 'marcador' }, 'Homologação') : null),
       n.cancelada ? h('p', { class: 'cartao cartao-erro' }, 'O emitente cancelou esta nota. Não há manifestação a fazer. Se ela já foi lançada, estorne o lançamento.') : null,
       alertaPrazo,

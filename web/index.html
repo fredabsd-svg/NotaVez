@@ -71,7 +71,13 @@
   <div id="faixa-offline" class="faixa-offline" role="status" hidden>
     Sem internet. Você pode preparar notas: elas ficam salvas como <strong>rascunho</strong> e <strong>ainda não foram emitidas</strong>.
   </div>
-  <main id="conteudo" tabindex="-1"></main>
+  <div id="faixa-versao" class="faixa-versao" role="status" hidden>
+    Há uma versão nova do app. <button type="button" id="atualizar-versao">Atualizar agora</button>
+  </div>
+  <main id="conteudo" tabindex="-1">
+    <!-- Antes do primeiro desenho: a tela nunca abre em branco. js/arranque.js troca por uma explicação se o app não abrir. -->
+    <div class="esqueleto" role="status" aria-label="Abrindo o Nota Sem Stress…"><div class="esq esq-titulo"></div><div class="esq esq-bloco"></div><div class="esq esq-bloco"></div></div>
+  </main>
   <nav class="abas" id="abas" aria-label="Navegação principal" hidden>
     <a href="#/" class="nav-marca" aria-label="Nota Sem Stress: ir para o início"><img class="marca-clara" src="/icons/logo.svg" alt="" width="172" height="26"><img class="marca-escura" src="/icons/logo-escuro.svg" alt="" width="172" height="26"></a>
     <a href="#/nova" data-aba="emitir" class="aba-nova-topo so-computador"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nova nota</span></a>
@@ -89,6 +95,7 @@
   <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
   <div id="anuncio" class="visualmente-oculto" role="status" aria-live="polite"></div>
   <noscript>O Nota Sem Stress precisa de JavaScript ativado.</noscript>
+  <script src="/js/arranque.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

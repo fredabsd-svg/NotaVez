@@ -171,6 +171,36 @@ try {
   assert.equal(soCompetencia?.rascunho?.competencia, '2026-08-15', 'rascunho só com a competência chega à conta');
   assert.ok(!await app.ctx.repo.notaPorId(idVazio), 'rascunho em branco abandonado não vai para a conta');
 
+  // Serviço escolhido com a rede lenta, enquanto a pessoa digita o valor: vale o que ela digitou, e o serviço fica.
+  await page.route('**/api/**', async (r) => { await new Promise((ok) => { setTimeout(ok, 150); }); await r.continue(); });
+  await page.goto(`${base}/#/nova`); await page.getByLabel(/^Competência/).waitFor();
+  await page.getByRole('button', { name: 'Teste', exact: true }).click();
+  const campoValor = page.getByLabel(/^Valor do serviço/);
+  assert.equal(await campoValor.inputValue(), '150,00', 'sem valor digitado, entra o de costume do serviço');
+  await campoValor.fill('');
+  await campoValor.pressSequentially('1.300', { delay: 60 });
+  await page.getByText('R$ 1.300,00').waitFor();
+  await page.getByRole('button', { name: 'Teste', exact: true }).click(); // tocar de novo no serviço não troca o valor digitado
+  assert.equal(await campoValor.inputValue(), '1.300');
+  const idValor = page.url().split('/nota/')[1];
+  await page.getByText('Salvo na sua conta').waitFor();
+  const comValor = await app.ctx.repo.notaPorId(idValor);
+  assert.deepEqual([comValor.rascunho.valor, comValor.rascunho.servicoId], ['1300.00', servico.id]);
+  // Cidade digitada e não escolhida na lista: a revisão não segue com a cidade errada.
+  await page.getByText('Local da prestação e outras opções').click();
+  await page.getByRole('combobox', { name: /Cidade onde o serviço foi prestado/ }).fill('Rio de Janeiro');
+  await page.getByRole('button', { name: 'Revisar nota' }).click();
+  await page.getByText('Escolha a cidade na lista, ou apague para usar a do seu perfil.').waitFor();
+  await page.getByRole('option', { name: 'Rio de Janeiro - RJ', exact: true }).waitFor();
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /^Rio de Janeiro - RJ$/.test(document.activeElement.value));
+  await page.unroute('**/api/**');
+  // "Descartar rascunho" apaga na conta, e não só na tela.
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Descartar rascunho' }).click();
+  await page.getByText('Rascunho descartado.').waitFor();
+  assert.ok(!await app.ctx.repo.notaPorId(idValor), 'o rascunho descartado sai da conta');
+
   // Emissão assistida: roteiro para o Emissor Nacional, copiar campo e trazer o XML emitido lá.
   const assistida = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id, valor: '275,00' } })).nota;
   await page.goto(`${base}/#/nota/${assistida.id}/revisao`);
@@ -269,6 +299,16 @@ try {
     return { r, aberta: a.estado.conta.prestadorId };
   }, [ids['EMPRESA FICTICIA SMOKE MEI'], ids['CONSULTORIA FICTICIA LTDA']]);
   assert.deepEqual(primeiraTroca, { r: [false, true], aberta: ids['CONSULTORIA FICTICIA LTDA'] }, 'a troca mais nova prevalece');
+  // Duas abas, cada uma na sua empresa: recarregar uma não a leva para a empresa da outra.
+  const aba2 = await ctx.newPage();
+  await aba2.goto(`${base}/#/`);
+  await aba2.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
+  await aba2.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id); }, ids['EMPRESA FICTICIA SMOKE MEI']);
+  await page.reload();
+  await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
+  await aba2.reload();
+  await aba2.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
+  await aba2.close();
   // Com uma nota a caminho da Receita, o app não troca de empresa.
   const recusa = await page.evaluate(async (id) => { const a = await import('/js/app.js'); a.estado.emitindo = true; try { await a.entrarNaEmpresa(id); return null; } catch (e) { return e.message; } finally { a.estado.emitindo = false; } }, ids['EMPRESA FICTICIA SMOKE MEI']);
   assert.match(recusa, /Aguarde a resposta da Receita/);

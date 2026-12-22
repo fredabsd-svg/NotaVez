@@ -23,6 +23,9 @@ export function cabecalhosIdentidade() {
 export const comEmpresa = (url) => (identidade?.prestadorId ? `${url}${url.includes('?') ? '&' : '?'}empresa=${encodeURIComponent(identidade.prestadorId)}` : url);
 export const urlConta = (empresa) => (empresa ? `/api/conta?empresa=${encodeURIComponent(empresa)}` : '/api/conta');
 
+// Leitura sem resposta não prende a tela no esqueleto: depois disto vale como falta de conexão (cópia guardada ou "Tentar de novo").
+const PRAZO_LEITURA_MS = 45_000;
+
 export async function api(metodo, url, corpo) {
   if (!navigator.onLine) throw new ErroApi(0);
   const identidadePedido = identidade;
@@ -33,11 +36,14 @@ export async function api(metodo, url, corpo) {
     r = await fetch(url, {
       method: metodo,
       credentials: 'same-origin',
-      headers: { Accept: 'application/json', ...(!descoberta && identidadePedido ? { 'X-NotaVez-Usuario': identidadePedido.usuarioId, 'X-NotaVez-Prestador': identidadePedido.prestadorId || '' } : {}), ...(metodo !== 'GET' ? { 'Content-Type': 'application/json', 'X-NotaVez': '1' } : {}) },
+      headers: { Accept: 'application/json', ...(!descoberta && identidadePedido ? { 'X-NotaVez-Usuario': identidadePedido.usuarioId, 'X-NotaVez-Prestador': identidadePedido.prestadorId || '' } : {}), ...(metodo !== 'GET' ? { 'X-NotaVez': '1' } : {}),
+        // Só com corpo: o servidor recusa (400) um pedido que se diz JSON e vem vazio, e era o caso de todo "excluir".
+        ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      ...(metodo === 'GET' && AbortSignal.timeout ? { signal: AbortSignal.timeout(PRAZO_LEITURA_MS) } : {}),
     });
-  } catch {
-    throw new ErroApi(0);
+  } catch (e) {
+    throw new ErroApi(0, e?.name === 'TimeoutError' ? { erro: 'O servidor demorou demais para responder. Tente de novo.' } : undefined);
   }
   const tipo = r.headers.get('content-type') || '';
   const dados = tipo.includes('json') ? await r.json() : null;

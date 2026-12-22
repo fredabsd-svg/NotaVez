@@ -1,4 +1,4 @@
-import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv } from '../ui.js';
+import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela } from '../ui.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, dentroDoPeriodo, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
 import { api } from '../api.js';
@@ -141,7 +141,7 @@ export async function tela(_, query) {
     buscarNaReceita.textContent = 'Consultando a Receita…';
     try {
       aviso(resumoDaBusca(await api('POST', '/api/notas/sincronizar', {})), 6000);
-      window.dispatchEvent(new HashChangeEvent('hashchange')); // recarrega a lista
+      recarregarTela(buscarNaReceita);
     } catch (e) {
       aviso(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message, 7000);
       buscarNaReceita.disabled = false;
@@ -161,7 +161,7 @@ export async function tela(_, query) {
   // "Canceladas" só aparece para quem tem nota cancelada (vinda da Receita).
   const abas = h('div', { class: 'filtro-abas', role: 'group', 'aria-label': 'Filtrar por situação' },
     [...FILTROS, ...(canceladas || filtro === 'cancelada' ? [['cancelada', 'Canceladas']] : [])].map(([v, t]) => h('button', {
-      type: 'button', 'aria-pressed': String(v === filtro), onclick: () => ir(rota(v, periodo), { substituir: true }),
+      type: 'button', dataset: { foco: `situacao:${v}` }, 'aria-pressed': String(v === filtro), onclick: () => ir(rota(v, periodo), { substituir: true }),
     }, t)));
   // No celular as abas rolam de lado: a escolhida fica à vista.
   requestAnimationFrame(() => {

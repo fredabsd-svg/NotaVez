@@ -81,6 +81,11 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     return payload;
   });
 
+  // "Excluir" sem corpo, mas anunciado como JSON (versões do app ainda guardadas nos aparelhos): sem isto, 400.
+  app.addHook('onRequest', async (req) => {
+    if (req.method === 'DELETE' && !Number(req.headers['content-length'] || 0) && !req.headers['transfer-encoding']) delete req.headers['content-type'];
+  });
+
   // Proteção CSRF: toda alteração exige cabeçalho próprio (bloqueado entre origens pelo CORS).
   app.addHook('onRequest', async (req) => {
     if (rotaApi(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-notavez'] !== '1') {

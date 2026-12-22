@@ -168,7 +168,7 @@ export async function lista(_, query) {
       h('span', { class: 'suave' }, 'Abertas há pouco:'),
       recentes.map((e) => h('button', { class: 'chip', type: 'button', title: `${e.nome || ''} · ${e.documentoFormatado || ''}`, onclick: () => abrir(e) }, nomeCurto(e.nome)))) : null,
     empresas.length > 1 ? h('div', { class: 'chips chips-linha', role: 'group', 'aria-label': 'Filtrar empresas' }, FILTROS.map(([v, t]) => h('button', {
-      class: 'chip', type: 'button', 'aria-pressed': String(v === filtro),
+      class: 'chip', type: 'button', dataset: { foco: `filtro:${v}` }, 'aria-pressed': String(v === filtro),
       onclick: () => { location.replace(endereco(v)); },
     }, v === 'atencao' ? `${t} (${atencao})` : t))) : null,
     comCertificado > 1 ? h('div', { class: 'cabecalho-acoes' }, andamento, botaoLote) : null,
