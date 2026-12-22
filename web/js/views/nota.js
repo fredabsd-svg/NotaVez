@@ -560,7 +560,9 @@ export async function tela({ id }, query = {}) {
           // Primeiro na conta: se ela não confirmar, o rascunho continua aqui (e não volta sozinho depois).
           try { await api('DELETE', `/api/notas/${id}`); } catch (e) {
             const local = await rascunhoLocal(id);
-            if (!(local && !local.noServidor)) { aviso(e.status === 0 ? 'Sem internet: para descartar um rascunho que já está na conta, conecte-se.' : e.message, 7000); return; }
+            // Já descartado em outro aparelho: a conta não o tem mais, e a cópia daqui também pode sair.
+            const naConta = e.status === 409 && await api('GET', `/api/notas/${id}`).then(() => true).catch((x) => x.status !== 404);
+            if (!(local && !local.noServidor) && (e.status !== 409 || naConta)) { aviso(e.status === 0 ? 'Sem internet: para descartar um rascunho que já está na conta, conecte-se.' : e.message, 7000); return; }
           }
           await removerLocal(id);
           aviso('Rascunho descartado.');

@@ -4,7 +4,7 @@
 import { h, aviso, data, icone, iniciais, plural, semAcento } from './ui.js';
 import { api } from './api.js';
 import { comCache } from './store.js';
-import { estado, entrarNaEmpresa, empresasRecentes, destinoDaTroca, ir } from './app.js';
+import { estado, entrarNaEmpresa, cancelarTroca, empresasRecentes, destinoDaTroca } from './app.js';
 
 // ----- identidade visual: a mesma empresa tem sempre a mesma cor (ajuda a notar que se está na errada) -----
 const corDa = (id) => { let n = 0; for (const c of String(id || '')) n = (n * 31 + c.charCodeAt(0)) >>> 0; return (n % 8) + 1; };
@@ -107,6 +107,7 @@ export function abrirTroca() {
     estadoLista.textContent = `Abrindo ${o.empresa.nome || 'a empresa'}…`;
     try {
       const abriu = await entrarNaEmpresa(o.empresa.id, destino, { substituir: true });
+      trocando = false;
       dialogo.close();
       if (abriu) confirmarTroca(o.empresa);
     } catch (e) {
@@ -166,7 +167,7 @@ export function abrirTroca() {
   });
   // Toque ou clique fora do painel fecha.
   dialogo.addEventListener('click', (e) => { if (e.target === dialogo) dialogo.close(); });
-  dialogo.addEventListener('close', () => { aberto = null; dialogo.remove(); });
+  dialogo.addEventListener('close', () => { if (trocando) cancelarTroca(); aberto = null; dialogo.remove(); });
 
   aberto = dialogo;
   document.body.append(dialogo);

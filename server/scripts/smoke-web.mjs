@@ -309,6 +309,25 @@ try {
   await aba2.reload();
   await aba2.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
   await aba2.close();
+  // Retenção digitada na tela chega ao rascunho (e à nota): INSS calculado, IRRF digitado com ponto de milhar.
+  await page.goto(`${base}/#/nova`); await page.getByLabel(/^Valor do serviço/).fill('10.000,00');
+  await page.getByText('Retenções federais').first().click();
+  await page.getByLabel(/^IRRF retido/).fill('1.150,00');
+  await page.getByRole('button', { name: /11%/ }).click();
+  await page.getByText('Salvo na sua conta').waitFor();
+  assert.deepEqual((({ irrf, cp }) => ({ irrf, cp }))((await app.ctx.repo.notaPorId(page.url().split('/nota/')[1])).rascunho.retencoesFederais), { irrf: '1150.00', cp: '1100.00' });
+  // Fechar o painel no meio da troca cancela a troca; uma busca que termina por trás não o fecha.
+  await page.goto(`${base}/#/notas`); await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.route('**/api/conta?empresa=*', async (r) => { await new Promise((ok) => { setTimeout(ok, 900); }); await r.continue(); });
+  await page.keyboard.press('Control+k'); await troca.waitFor();
+  await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+  assert.ok(await troca.isVisible(), 'redesenhar a tela por trás não fecha o painel');
+  await troca.getByRole('option', { name: /EMPRESA FICTICIA SMOKE MEI/ }).click();
+  await troca.getByText(/^Abrindo/).waitFor();
+  await troca.getByRole('button', { name: 'Fechar' }).click();
+  await page.waitForTimeout(1300);
+  assert.equal(await page.evaluate(async () => (await import('/js/app.js')).estado.conta.prestadorId), ids['CONSULTORIA FICTICIA LTDA'], 'troca cancelada não acontece depois');
+  await page.unroute('**/api/conta?empresa=*');
   // Com uma nota a caminho da Receita, o app não troca de empresa.
   const recusa = await page.evaluate(async (id) => { const a = await import('/js/app.js'); a.estado.emitindo = true; try { await a.entrarNaEmpresa(id); return null; } catch (e) { return e.message; } finally { a.estado.emitindo = false; } }, ids['EMPRESA FICTICIA SMOKE MEI']);
   assert.match(recusa, /Aguarde a resposta da Receita/);

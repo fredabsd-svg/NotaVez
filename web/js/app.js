@@ -244,7 +244,8 @@ export async function atualizarSelo() {
 // Vale sempre o último pedido: uma resposta atrasada (da empresa anterior) não desfaz a troca mais nova.
 let ordemConta = 0;
 let empresaPedida = null; // troca em andamento: quem recarregar a conta no meio dela pede a mesma empresa
-export async function carregarConta({ permitirOffline = true, substituirTitular = false, usuarioEsperado, empresa } = {}) {
+// `aceitar(conta)`: última conferência antes de valer; se ela lançar, nada muda nesta aba.
+export async function carregarConta({ permitirOffline = true, substituirTitular = false, usuarioEsperado, empresa, aceitar } = {}) {
   const ordem = ++ordemConta;
   try {
     const desejada = empresa !== undefined ? empresa : empresaPedida ?? estado.conta?.prestadorId ?? (await contaGuardada())?.prestadorId ?? null;
@@ -257,6 +258,7 @@ export async function carregarConta({ permitirOffline = true, substituirTitular 
       // Outra conta entrou noutra aba: o tratador do evento cuida desta aba sem apagar a conta guardada da outra.
       throw new ErroApi(401, { erro: 'A conta mudou em outra aba. Entre novamente.', trocaTitular: true });
     }
+    aceitar?.(conta);
     estado.inicio = null;
     estado.conta = await definirConta(conta);
   } catch (e) {
@@ -275,8 +277,11 @@ export async function carregarConta({ permitirOffline = true, substituirTitular 
 // Entra no ambiente de uma empresa: rascunhos e cópias locais são separados por empresa.
 // Devolve false quando outra troca, mais nova, tomou o lugar desta.
 let trocas = 0;
+const naoDuranteEmissao = () => { if (estado.emitindo) throw new ErroApi(409, { erro: 'Aguarde a resposta da Receita para trocar de empresa.' }); };
+// A pessoa fechou o painel antes de a empresa abrir: a resposta que ainda vem não muda mais nada.
+export function cancelarTroca() { trocas++; ordemConta++; empresaPedida = null; }
 export async function entrarNaEmpresa(id, destino = '/', { substituir = false } = {}) {
-  if (estado.emitindo) throw new ErroApi(409, { erro: 'Aguarde a resposta da Receita para trocar de empresa.' });
+  naoDuranteEmissao();
   const meu = ++trocas;
   // O que foi digitado na empresa de agora sobe para a conta antes de sair dela (sem prender a troca numa rede ruim).
   if (estado.conta?.prestadorId && estado.conta.prestadorId !== id) {
@@ -284,10 +289,14 @@ export async function entrarNaEmpresa(id, destino = '/', { substituir = false } 
     if (meu !== trocas) return false;
   }
   empresaPedida = id;
-  let conta;
-  try { conta = await carregarConta({ permitirOffline: false, empresa: id }); } finally { if (meu === trocas) empresaPedida = null; }
-  if (meu !== trocas) return false;
-  if (conta?.prestadorId !== id) throw new ErroApi(409, { erro: 'Esta empresa não está mais disponível na sua conta.' });
+  try {
+    await carregarConta({ permitirOffline: false, empresa: id, aceitar: (c) => {
+      naoDuranteEmissao(); // a pessoa pode ter tocado em "Emitir nota" enquanto a resposta vinha
+      if (c.prestadorId !== id) throw new ErroApi(409, { erro: 'Esta empresa não está mais disponível na sua conta.' });
+    } });
+  } finally { if (meu === trocas) empresaPedida = null; }
+  // Cancelada, ou trocada por outra mais nova. Se a conta já mudou (cancelamento tarde demais), a tela acompanha.
+  if (meu !== trocas && (empresaPedida || estado.conta?.prestadorId !== id)) return false;
   renderizando++; // a tela da empresa anterior, se ainda estava carregando, não aparece mais
   window.dispatchEvent(new CustomEvent('notavez:empresa-trocada')); // encerra o que era só da empresa anterior (ex.: download em lote)
   lembrarEmpresa(id);
@@ -313,7 +322,7 @@ export async function sair() {
 
 function atualizarOnline() {
   document.getElementById('faixa-offline').hidden = navigator.onLine;
-  if (!navigator.onLine || !estado.conta) return;
+  if (!navigator.onLine || !estado.conta || empresaPedida) return; // trocando de empresa: a própria troca recarrega a conta
   const antes = `${estado.conta.usuarioId}:${estado.conta.prestadorId}`;
   // Re-desenha só se a conta ou a empresa mudaram: não apaga o que a pessoa está digitando.
   carregarConta({ permitirOffline: false })
@@ -327,7 +336,8 @@ document.getElementById('voltar').addEventListener('click', () => {
   // Navegadores sem a API de navegação: o botão Voltar do app também devolve a posição da lista.
   if (history.length > 1) { marcarVolta(); history.back(); } else ir('/');
 });
-window.addEventListener('hashchange', () => { fecharTroca(); renderizar(); });
+// Navegação de verdade fecha a troca de empresa; a tela que só se redesenha (busca terminada) não mexe no painel aberto.
+window.addEventListener('hashchange', (e) => { if (e.isTrusted) fecharTroca(); renderizar(); });
 window.addEventListener('online', atualizarOnline);
 window.addEventListener('offline', atualizarOnline);
 window.addEventListener('notavez:sessao-expirada', async () => {
@@ -392,7 +402,14 @@ if ('serviceWorker' in navigator) {
     if (!mexeu && performance.now() - aberto < 15_000) { location.reload(); return; }
     document.getElementById('faixa-versao').hidden = false;
   });
-  document.getElementById('atualizar-versao').addEventListener('click', () => location.reload());
+  // O rascunho da nota se salva sozinho; os outros formulários, não.
+  let digitou = false;
+  document.getElementById('conteudo').addEventListener('input', (e) => { if (e.target.type !== 'search') digitou = true; });
+  window.addEventListener('hashchange', () => { digitou = false; });
+  document.getElementById('atualizar-versao').addEventListener('click', () => {
+    if (digitou && !/^#\/nota\//.test(location.hash) && !confirm('O que você digitou nesta tela ainda não foi salvo e vai se perder. Atualizar mesmo assim?')) return;
+    location.reload();
+  });
   navigator.serviceWorker.register('/sw.js').then((reg) => {
     // App instalado fica dias aberto: confere ao voltar para ele, no máximo uma vez por hora.
     let conferido = Date.now();

@@ -21,7 +21,7 @@
   --raio-controle: 10px; --raio: 12px;
   --sombra: 0 1px 2px rgba(16, 24, 40, .05);
   --sombra-2: 0 6px 20px rgba(16, 24, 40, .14);
-  --topo: 52px; --abas: 60px; --lateral: 248px;
+  --topo: 52px; --abas: 60px; --lateral: 248px; --bloco-empresa: 64px;
   --rapido: .12s ease; /* realce de botões, linhas e campos */
   --govbr: #1351b4;    /* cor do botão oficial "Entrar com gov.br" */
   /* Cores de identidade das empresas (fundo e letra das iniciais): a mesma empresa tem sempre a mesma. */
@@ -130,7 +130,8 @@ p { margin: var(--esp-2) 0; }
 .troca-lista { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--esp-2); }
 .troca-grupo { position: sticky; top: 0; z-index: 1; padding: var(--esp-2) var(--esp-2) var(--esp-1); font-size: var(--fs-13); font-weight: 600; color: var(--texto-2); background: var(--cartao); }
 .troca-item { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 0 var(--esp-3); align-items: center; min-height: 56px; padding: var(--esp-2); border-radius: var(--raio-controle); cursor: pointer; scroll-margin: 36px 0 4px; }
-.troca-item[aria-selected="true"] { background: var(--fundo-2); }
+/* É esta linha que o Enter abre: fundo e uma barra na cor de destaque (não depende só do tom do fundo). */
+.troca-item[aria-selected="true"] { background: var(--azul-claro); box-shadow: inset 3px 0 0 var(--azul); }
 .troca-item.abrindo { background: var(--azul-claro); }
 .troca[aria-busy="true"] .troca-item:not(.abrindo) { opacity: .45; }
 .troca-item .avatar-empresa { grid-row: 1 / span 2; }
@@ -312,7 +313,7 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 .item-corpo { flex: 1; min-width: 0; }
 .item-titulo { font-weight: 600; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .item-sub { color: var(--texto-2); font-size: var(--fs-14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 1023.98px) { .empresa-cidade { display: none; } }
+@media (max-width: 1439.98px) { .empresa-cidade { display: none; } }
 .empresa-item { align-items: flex-start; }
 .empresa-item::after { align-self: center; }
 .item-valor { font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums lining-nums; }
@@ -512,13 +513,16 @@ body.pagina-publica .cartao h2 { margin-top: 0; font-size: var(--fs-18); }
   .topo-titulo { font-size: var(--fs-20); margin: 0; }
   .topo-voltar { margin-left: -10px; }
   /* A empresa aberta abre a barra lateral: tudo o que está abaixo dela (notas, clientes, serviços) é dela. */
-  .empresa-ativa { position: fixed; top: 60px; left: var(--esp-3); z-index: 11; width: calc(var(--lateral) - 2 * var(--esp-3) - 1px); height: 64px; min-height: 0; padding: 0 10px; gap: 10px;
+  .empresa-ativa { position: fixed; top: 60px; left: var(--esp-3); z-index: 11; width: calc(var(--lateral) - 2 * var(--esp-3) - 1px); height: var(--bloco-empresa); min-height: 0; padding: 0 10px; gap: 10px;
     border: 1px solid var(--borda); border-radius: var(--raio-controle); background: var(--fundo); transition: border-color var(--rapido), background-color var(--rapido); }
   .empresa-ativa .ctx-nome { font-size: var(--fs-14); line-height: 1.25; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
   .empresa-ativa .ctx-trocar { display: none; }
   .empresa-ativa .ctx-setas { display: block; }
-  .empresa-ativa .ctx-doc { flex-wrap: wrap; height: 17px; }
-  .empresa-ativa .ctx-doc:has(.ctx-ambiente:not([hidden])) .ctx-proc { display: none; }
+  /* "Testes" e "por procuração" ganham a própria linha, e o bloco cresce para caber. */
+  .empresa-ativa .ctx-doc { flex-wrap: wrap; gap: 2px 6px; }
+  .empresa-ativa .ctx-cnpj { flex: 1 0 100%; }
+  .empresa-ativa .ctx-proc::before { content: none; }
+  body:has(#empresa-ativa .ctx-proc:not([hidden])), body:has(#empresa-ativa .ctx-ambiente:not([hidden])) { --bloco-empresa: 88px; }
   .faixa-demo { grid-area: demo; } .faixa-offline { grid-area: offline; } .faixa-versao { grid-area: versao; }
   /* Conteúdo centralizado e largo: a tela inteira é usada, sem uma faixa vazia à direita. */
   main { grid-area: main; max-width: 1280px; width: 100%; margin: 0 auto; padding: var(--esp-6) var(--esp-8) var(--esp-8); }
@@ -542,7 +546,7 @@ body.pagina-publica .cartao h2 { margin-top: 0; font-size: var(--fs-18); }
   .abas a > svg, .abas a[aria-current="page"] > svg { width: 20px; height: 20px; padding: 0; border-radius: 0; background: none; }
   .abas a[aria-current="page"] { background: var(--azul-claro); color: var(--azul); font-weight: 650; }
   /* Marca no alto da barra lateral, alinhada ao cabeçalho. */
-  .abas .nav-marca { display: flex; height: 60px; min-height: 60px; padding: 0 var(--esp-2); margin-bottom: calc(64px + var(--esp-3)); border-radius: 0; position: sticky; top: 0; background: var(--cartao); z-index: 1; }
+  .abas .nav-marca { display: flex; height: 60px; min-height: 60px; padding: 0 var(--esp-2); margin-bottom: calc(var(--bloco-empresa) + var(--esp-3)); border-radius: 0; position: sticky; top: 0; background: var(--cartao); z-index: 1; }
   .abas .nav-marca img { height: 26px; width: auto; margin: 0; }
   .abas .nav-marca .marca-escura { display: none; }
   /* Atalho fixo e em contorno: a ação cheia de cada tela é a do conteúdo. */
@@ -566,7 +570,8 @@ body.pagina-publica .cartao h2 { margin-top: 0; font-size: var(--fs-18); }
   .lista .item-titulo { -webkit-line-clamp: 1; }
   /* Empresas: nome, dados e situação em colunas; uma linha por empresa. */
   .lista .empresa-item { align-items: center; }
-  .lista .empresa-item .item-corpo { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 4fr); }
+  .lista .empresa-item .item-corpo { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr) minmax(0, 4fr); }
+  .lista .empresa-item .item-titulo { -webkit-line-clamp: 2; }
   .lista .empresa-item .item-corpo > .marcadores { grid-column: auto; margin: 0; }
   .empresa-item .item-sub { white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* Notas em colunas alinhadas. Entre 1024 e 1199 px não há lugar para o número: ele fica só no detalhe da nota. */

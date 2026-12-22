@@ -47,7 +47,10 @@ export async function api(metodo, url, corpo) {
   }
   const tipo = r.headers.get('content-type') || '';
   const dados = tipo.includes('json') ? await r.json() : null;
-  if (!descoberta && epocaPedido !== epoca) throw new ErroApi(401, { erro: 'A conta mudou durante esta operação.' });
+  if (!descoberta && epocaPedido !== epoca) {
+    throw new ErroApi(401, { erro: identidade && identidadePedido?.usuarioId === identidade.usuarioId
+      ? 'Você trocou de empresa enquanto isto terminava. O resultado está na empresa anterior.' : 'A conta mudou durante esta operação.' });
+  }
   if (!r.ok) {
     if ((r.status === 401 && !url.includes('/api/conta/')) || dados?.codigo === 'CONTA_ALTERADA') window.dispatchEvent(new CustomEvent('notavez:sessao-expirada'));
     if (dados?.codigo === 'EMPRESA_INDISPONIVEL') window.dispatchEvent(new CustomEvent('notavez:empresa-indisponivel'));
