@@ -217,14 +217,11 @@ export async function tela({ id }, query = {}) {
     const rf = { pis: false, cofins: false, csll: false, valorContribuicoes: null, irrf: null, cp: null, ...(r.retencoesFederais || {}) };
     const salvarRf = () => { r.retencoesFederais = { ...rf }; revisado('tributacao'); persistir(); };
     const valorTexto = (v) => (v ? Number(v).toFixed(2).replace('.', ',') : '');
-    const lerValor = (v) => {
-      const n = lerValor(v);
-      return Number(n) > 0 ? n : null;
-    };
+    const lerRetido = (v) => { const n = lerValor(v); return Number(n) > 0 ? n : null; };
     const caixa = (k, rotulo) => h('label', { class: 'caixa', style: 'margin:6px 0' },
       h('input', { type: 'checkbox', checked: !!rf[k], onchange: (e) => { rf[k] = e.target.checked; salvarRf(); } }), h('span', {}, rotulo));
     const vContrib = campo({ rotulo: 'Valor retido de PIS/COFINS/CSLL, somados (R$)', valor: valorTexto(rf.valorContribuicoes), atributos: { inputmode: 'decimal', placeholder: '0,00' },
-      oninput: (e) => { rf.valorContribuicoes = lerValor(e.target.value); salvarRf(); } });
+      oninput: (e) => { rf.valorContribuicoes = lerRetido(e.target.value); salvarRf(); } });
     const calc465 = h('button', {
       class: 'btn btn-pequeno btn-texto', type: 'button',
       onclick: () => {
@@ -235,15 +232,15 @@ export async function tela({ id }, query = {}) {
         salvarRf();
       },
     }, 'Preencher 4,65% (PIS 0,65% + COFINS 3% + CSLL 1%)');
-    const vIrrf = campo({ rotulo: 'IRRF retido (R$)', valor: valorTexto(rf.irrf), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.irrf = lerValor(e.target.value); salvarRf(); } });
-    const vCp = campo({ rotulo: 'INSS retido (contribuição previdenciária) (R$)', valor: valorTexto(rf.cp), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.cp = lerValor(e.target.value); salvarRf(); } });
+    const vIrrf = campo({ rotulo: 'IRRF retido (R$)', valor: valorTexto(rf.irrf), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.irrf = lerRetido(e.target.value); salvarRf(); } });
+    const vCp = campo({ rotulo: 'INSS retido (contribuição previdenciária) (R$)', valor: valorTexto(rf.cp), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.cp = lerRetido(e.target.value); salvarRf(); } });
     // INSS de 11% sobre a mão de obra (construção civil e cessão de mão de obra): base editável, padrão = valor da nota.
     const baseInss = campo({ rotulo: 'Base do INSS: valor da mão de obra (R$)', ajuda: 'Em branco = valor do serviço. Com materiais e equipamentos discriminados na nota, a base pode ser menor (IN RFB 2.110/2022).',
       valor: '', atributos: { inputmode: 'decimal', placeholder: r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '0,00' } });
     const calc11 = h('button', {
       class: 'btn btn-pequeno btn-texto', type: 'button',
       onclick: () => {
-        const base = lerValor(baseInss.entrada.value) || r.valor;
+        const base = lerRetido(baseInss.entrada.value) || r.valor;
         if (!base) return aviso('Informe o valor do serviço primeiro.');
         const v = (Number(base) * 11 / 100).toFixed(2);
         vCp.entrada.value = v.replace('.', ','); rf.cp = v; salvarRf();

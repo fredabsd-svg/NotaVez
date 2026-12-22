@@ -208,17 +208,18 @@ function camposImovel(o, de, prefixo = '') {
 }
 
 // Retenções federais, IBS/CBS e percentual do Simples que a nota já tem: a substituta e o clone partem deles.
-// tpRetPisCofins (NT 007): 3 = os três; 4 = PIS/COFINS; 5 = PIS; 6 = COFINS; 7 = COFINS/CSLL; 8 = CSLL; 9 = PIS/CSLL.
-// Nas notas anteriores à NT 007, 1 = PIS/COFINS retidos (nos próprios vPis e vCofins) e a CSLL vinha à parte.
+// tpRetPisCofins (NT 007): 3 = os três; 4 = PIS/COFINS; 5 = PIS; 6 = COFINS; 7 = COFINS/CSLL; 8 = CSLL; 9 = PIS/CSLL, sempre
+// somados em vRetCSLL. Nos códigos antigos (1 = PIS/COFINS retidos, 2 = não retidos), vRetCSLL é só a CSLL, e o retido de
+// PIS/COFINS é o próprio vPis + vCofins. Sem o tipo (opcional no leiaute), vRetCSLL maior que zero é CSLL retida.
 const RETIDOS = { 1: 'pc', 3: 'pcl', 4: 'pc', 5: 'p', 6: 'c', 7: 'cl', 8: 'l', 9: 'pl' };
 function retencoesDoXml(fed) {
   if (!fed) return null;
   const pc = fed.piscofins || {};
   const tipo = txt(pc.tpRetPisCofins);
-  const csll = Number(txt(fed.vRetCSLL)) || 0;
-  const antiga = tipo === '1' || tipo === '2';
-  const quais = `${RETIDOS[tipo] || ''}${antiga && csll > 0 ? 'l' : ''}`;
-  const contribuicoes = csll + (tipo === '1' ? (Number(txt(pc.vPis)) || 0) + (Number(txt(pc.vCofins)) || 0) : 0);
+  const vRetCSLL = Number(txt(fed.vRetCSLL)) || 0;
+  const codigoNovo = Number(tipo) >= 3;
+  const quais = `${RETIDOS[tipo] || ''}${!codigoNovo && vRetCSLL > 0 ? 'l' : ''}`;
+  const contribuicoes = vRetCSLL + (tipo === '1' ? (Number(txt(pc.vPis)) || 0) + (Number(txt(pc.vCofins)) || 0) : 0);
   const reais = (v) => (Number(v) > 0 ? Number(v).toFixed(2) : null);
   const r = { pis: quais.includes('p'), cofins: quais.includes('c'), csll: quais.includes('l'),
     valorContribuicoes: quais ? reais(contribuicoes) : null, irrf: reais(txt(fed.vRetIRRF)), cp: reais(txt(fed.vRetCP)) };
@@ -231,6 +232,7 @@ function gruposNaoReproduzidos(dps) {
   const ibs = dps.IBSCBS || {};
   const ibsTrib = ibs.valores?.trib || {};
   const tem = (o) => o !== undefined && o !== null;
+  const temValor = (o) => !!o && typeof o === 'object' && Object.values(o).some((v) => Number(txt(v)) > 0);
   return [
     [tem(dps.toma?.NIF) || tem(dps.toma?.cNaoNIF) || tem(dps.toma?.end?.endExt), 'cliente no exterior'],
     [tem(dps.interm), 'intermediário do serviço'],
@@ -238,13 +240,16 @@ function gruposNaoReproduzidos(dps) {
     [!['0', null].includes(txt(dps.prest?.regTrib?.regEspTrib)), 'regime especial de tributação'],
     [tem(dps.serv?.comExt), 'comércio exterior'],
     [tem(dps.serv?.atvEvento), 'dados de evento'],
-    [tem(dps.valores?.vDescCondIncond), 'desconto'],
-    [tem(dps.valores?.vDedRed), 'dedução ou redução da base do ISS'],
+    // Desconto zerado (alguns sistemas mandam o grupo vazio) não é desconto.
+    [temValor(dps.valores?.vDescCondIncond), 'desconto'],
+    [tem(dps.valores?.vDedRed) || tem(dps.valores?.vAjusteBC), 'dedução ou redução da base do ISS'],
+    [tem(dps.serv?.locPrest?.cPaisPrestacao), 'serviço prestado no exterior'],
     [!['1', null].includes(txt(mun.tribISSQN)), 'imunidade, exportação ou não incidência do ISS'],
     [tem(mun.exigSusp), 'exigibilidade do ISS suspensa'],
     [tem(mun.BM), 'benefício municipal'],
     [txt(mun.tpRetISSQN) === '3', 'ISS retido pelo intermediário'],
-    [tem(ibs.dest) || !['0', null].includes(txt(ibs.indDest)) || tem(ibs.valores?.gReeRepRes) || tem(ibsTrib.gIBSCBS?.gTribRegular) || tem(ibsTrib.gIBSCBS?.gDif), 'grupos especiais do IBS/CBS'],
+    [tem(ibs.dest) || !['0', null].includes(txt(ibs.indDest)) || tem(ibs.valores?.gReeRepRes) || tem(ibsTrib.gIBSCBS?.gTribRegular) || tem(ibsTrib.gIBSCBS?.gDif)
+      || tem(ibs.tpOper) || tem(ibs.gRefNFSe) || tem(ibs.tpEnteGov) || tem(ibsTrib.gIBSCBS?.cCredPres), 'grupos especiais do IBS/CBS'],
   ].filter(([ha]) => ha).map(([, nome]) => nome);
 }
 

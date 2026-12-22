@@ -17,9 +17,9 @@
     "consultaPublica": "https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=",
     "parametros": "https://adn.nfse.gov.br/parametrizacao",
     "emissorNacional": "https://www.nfse.gov.br/EmissorNacional",
-    "leiauteNt009Desde": "2026-12-01"
+    "leiauteNt009Desde": null
   },
-  "_nota_leiaute": "Leiaute da DPS preferido a partir da data (horário de Brasília): antes, o da NT 004; desde a data, o da NT 009 (produção restrita desde 20/10/2026; produção prevista para 01/12/2026, comunicado CGNFS-e de 29/10/2026). Se a Receita recusar por falha de esquema (E1235), o app reenvia a mesma DPS no outro leiaute.",
+  "_nota_leiaute": "Leiaute da DPS preferido a partir da data (horário de Brasília); null = o da NT 004. Em 08/12/2026 a NT 009 (releases 1 a 3) entrou em produção em endereços NOVOS (sefin.nfse.gov.br/v2), só para a versão 1.02; os endereços usados aqui continuam na versão 1.01 (NT 004 + NT 007) durante a transição, sem data para acabar (gov.br/nfse, notícia de 08/12/2026). Se a Receita recusar por falha de esquema (E1235), o app reenvia a mesma DPS no outro leiaute.",
   "_nota_parametros": "API de Parâmetros Municipais: rota oficial GET /parametros_municipais/{codigoMunicipio}/convenio na Sefin Nacional (Manual dos Contribuintes – API do Emissor Público Nacional, v1.2). O cliente tenta também o host de parametrização do ADN.",
   "rotasParametros": {
     "convenio": "/{municipio}/convenio",

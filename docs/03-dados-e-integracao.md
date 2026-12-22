@@ -111,7 +111,7 @@ stateDiagram-v2
   enviando --> pendente: E0014 (duplicidade) → consulta imediata
   pendente --> emitida: GET /dps/{id} encontrou → GET /nfse/{chave} traz a DPS enviada
   pendente --> rejeitada: a nota encontrada é de outro sistema (mesma série e número)
-  pendente --> pendente: não encontrada e espera < 60 s (o reenvio é sempre da mesma DPS, sem teto de tentativas)
+  pendente --> pendente: não encontrada e espera < 60 s, ou mais de 3 reenvios automáticos ("Verificar situação" reenvia sempre)
   pendente --> enviando: não encontrada → reenvia a MESMA DPS assinada
   [*] --> emitida: sincronização com o ADN (emitida fora do app, XML oficial)
   emitida --> cancelada: evento de cancelamento visto no ADN, cancelada pelo app (e101101) ou substituída (DPS com subst)

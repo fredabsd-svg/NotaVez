@@ -32,6 +32,9 @@ export function leiautesParaEnvio(ambiente, { hoje = hojeBrasilia(), preferencia
   const primeiro = leiauteAceito.get(ambiente) || (preferencia !== 'auto' ? preferencia : porData);
   return [primeiro, primeiro === 'nt009' ? 'nt004' : 'nt009'];
 }
+// Sozinho, o app reenvia uma nota pendente poucas vezes: dias depois, a pessoa pode já ter emitido o serviço por outro
+// caminho. Passado o teto, só reenvia quando ela toca em "Verificar situação" (a nota nunca fica presa).
+const MAX_REENVIOS_AUTOMATICOS = 3;
 const falhaDeEsquema = (r) => r?.tipo === 'rejeitada' && (r.erros || []).some((e) => CODIGOS_FALHA_ESQUEMA.includes(String(e.codigo || '').toUpperCase()));
 function anotarLeiaute(ambiente, leiaute, r) {
   if (r && (r.tipo === 'emitida' || r.tipo === 'duplicada' || (r.tipo === 'rejeitada' && !falhaDeEsquema(r)))) leiauteAceito.set(ambiente, leiaute);
@@ -113,14 +116,16 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
   // ---------- Parâmetros municipais (convênio), com cache de 12 h ----------
   const VALIDADE_CONVENIO_MS = 12 * 3600_000;
   const ESPERA_CONVENIO_MS = 5 * 60_000;
-  async function convenio(prestador, certificado, ibge) {
+  async function convenio(prestador, certificado, ibge, { insistir = false } = {}) {
     if (!ibge) return { situacao: 'desconhecido', motivo: 'sem_municipio' };
     // "convenio2": a primeira versão consultava uma rota que não é a oficial e guardava respostas erradas.
     const chave = `convenio2:${prestador.ambiente}:${ibge}`;
     const cache = await repo.parametroEmCache(chave, VALIDADE_CONVENIO_MS);
     if (cache) return { ...cache, cache: true };
     // A Receita acabou de não responder: a consulta é só informativa e não segura a tela de novo por alguns minutos.
-    const semResposta = await repo.parametroEmCache(`${chave}:sem-resposta`, ESPERA_CONVENIO_MS);
+    // Vale para este certificado (a falha pode ser dele) e não para a emissão, que sempre pergunta de novo.
+    const chaveFalha = `${chave}:sem-resposta:${certificado?.id || ''}`;
+    const semResposta = insistir ? null : await repo.parametroEmCache(chaveFalha, ESPERA_CONVENIO_MS);
     if (semResposta) return { ...semResposta, cache: true };
     if (!certificado) return { situacao: 'desconhecido', motivo: 'sem_certificado' };
     // Certificado vencido ou de outro CNPJ: a consulta é só informativa e não pode
@@ -135,20 +140,20 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     // Diagnóstico nos logs do servidor (só município, código HTTP e rota tentada; nada pessoal).
     if (r.situacao !== 'ativo') console.warn(`[receita] convênio ${ibge} (${prestador.ambiente}): ${r.situacao} ${r.motivo || ''} ${r.mensagem ? String(r.mensagem).slice(0, 160) : ''}`.trim());
     if (r.situacao !== 'desconhecido') await repo.guardarParametro(chave, { situacao: r.situacao, aderenteEmissorNacional: r.aderenteEmissorNacional ?? null });
-    else await repo.guardarParametro(`${chave}:sem-resposta`, { situacao: 'desconhecido', motivo: r.motivo || null });
+    else await repo.guardarParametro(chaveFalha, { situacao: 'desconhecido', motivo: r.motivo || null });
     return r;
   }
 
   // Consulta só o que o pacote de regras precisa (o MEI não precisa de nada).
-  async function parametrosPara(prestador, certificado, rascunho) {
+  async function parametrosPara(prestador, certificado, rascunho, opcoes) {
     const escolha = escolherPacote({ opSimpNac: prestador.opSimpNac, competencia: rascunho.competencia });
     if (!escolha.pacote) return {};
     const precisa = escolha.pacote.precisaParametros({ prestador, nota: rascunho });
     const p = {};
-    if (precisa.convenioEmissor) p.convenioEmissor = await convenio(prestador, certificado, prestador.municipioIbge);
+    if (precisa.convenioEmissor) p.convenioEmissor = await convenio(prestador, certificado, prestador.municipioIbge, opcoes);
     if (precisa.convenioIncidencia) {
       const ibge = municipioIncidencia(prestador, rascunho);
-      p.convenioIncidencia = ibge === prestador.municipioIbge && p.convenioEmissor ? p.convenioEmissor : await convenio(prestador, certificado, ibge);
+      p.convenioIncidencia = ibge === prestador.municipioIbge && p.convenioEmissor ? p.convenioEmissor : await convenio(prestador, certificado, ibge, opcoes);
     }
     return p;
   }
@@ -308,7 +313,7 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
       const previa = avaliarElegibilidade(prestador, certificado, {});
       const semConvenio = previa.pendencias.filter((p) => p.id !== 'convenio');
       if (semConvenio.length) throw new ErroApp(403, 'Ainda falta algo para emitir pelo Nota Sem Stress.', { pendencias: semConvenio });
-      const parametros = await parametrosPara(prestador, certificado, nota.rascunho);
+      const parametros = await parametrosPara(prestador, certificado, nota.rascunho, { insistir: true });
       const eleg = avaliarElegibilidade(prestador, certificado, { convenioEmissor: parametros.convenioEmissor });
       if (!eleg.podeEmitir) throw new ErroApp(403, 'Ainda falta algo para emitir pelo Nota Sem Stress.', { pendencias: eleg.pendencias });
 
@@ -375,7 +380,7 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     });
   }
 
-  async function reconciliar(notaId, prestador, certificado, { reenviar = true } = {}) {
+  async function reconciliar(notaId, prestador, certificado, { reenviar = true, automatica = false } = {}) {
     let nota = await repo.notaPorId(notaId);
     if (!nota || !['pendente', 'enviando'].includes(nota.situacao)) return nota;
     if (nota.processamentoAte && new Date(nota.processamentoAte).getTime() > Date.now()) return nota;
@@ -423,10 +428,9 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
         // continua pendente e a próxima verificação tenta de novo.
       } else if (c.tipo === 'nao_encontrada' && reenviar) {
         const desde = Date.now() - new Date(nota.ultimoEnvioEm).getTime();
-        if (Number.isFinite(desde) && desde >= config.esperaAntesDeReenviarMs) {
+        if (Number.isFinite(desde) && desde >= config.esperaAntesDeReenviarMs && (!automatica || nota.tentativas <= MAX_REENVIOS_AUTOMATICOS)) {
           // Reenvio apenas depois de uma resposta explícita de ausência. Nunca
-          // muda XML/identidade e nunca reenvia uma consulta inconclusiva. Sem teto de tentativas: é sempre a
-          // mesma DPS assinada (a Receita não duplica), e um teto deixaria a nota presa em "pendente" para sempre.
+          // muda XML/identidade e nunca reenvia uma consulta inconclusiva.
           // A consulta é assíncrona: validade e autorização do A1 podem mudar
           // enquanto aguardamos. O CAS protege também contra outro processo.
           await certificadoCompativel(contexto, certificado);
@@ -506,7 +510,7 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
         await repo.transicionar(nota.id, nota.situacao, 'pendente', { processamentoToken: null, processamentoAte: null, proximaVerificacaoEm: proxima(nota.verificacoes), verificacoes: nota.verificacoes + 1 }, { versao: nota.versao });
         continue;
       }
-      try { await comTrava(nota.id, () => reconciliar(nota.id, prestador, certificado)); } catch {
+      try { await comTrava(nota.id, () => reconciliar(nota.id, prestador, certificado, { automatica: true })); } catch {
         const atual = await repo.notaPorId(nota.id);
         if (atual && (!atual.processamentoAte || new Date(atual.processamentoAte).getTime() <= Date.now())) await repo.transicionar(atual.id, atual.situacao, atual.situacao, { proximaVerificacaoEm: proxima(atual.verificacoes), verificacoes: atual.verificacoes + 1 }, { versao: atual.versao });
       }

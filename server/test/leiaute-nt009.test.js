@@ -67,7 +67,8 @@ test('leiaute escolhido pela data do ambiente (produção: 01/12/2026; produçã
   esquecerLeiautesAceitos();
   const auto = { preferencia: 'auto' };
   assert.deepEqual(leiautesParaEnvio('producao', { ...auto, hoje: '2026-11-30' }), ['nt004', 'nt009']);
-  assert.deepEqual(leiautesParaEnvio('producao', { ...auto, hoje: '2026-12-01' }), ['nt009', 'nt004']);
+  // A NT 009 entrou em produção em endereços novos (/v2): os atuais seguem na versão 1.01 (NT 004 + NT 007).
+  assert.deepEqual(leiautesParaEnvio('producao', { ...auto, hoje: '2026-12-22' }), ['nt004', 'nt009']);
   assert.deepEqual(leiautesParaEnvio('producao_restrita', { ...auto, hoje: '2026-11-24' }), ['nt009', 'nt004']);
   // Configuração fixa (NOTAVEZ_LEIAUTE_DPS) muda só o primeiro: o outro continua como alternativa.
   assert.deepEqual(leiautesParaEnvio('producao', { preferencia: 'nt009', hoje: '2026-11-24' }), ['nt009', 'nt004']);

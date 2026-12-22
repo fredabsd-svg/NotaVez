@@ -299,6 +299,9 @@ export async function rotasNotas(app) {
     };
   });
 
+  // Mesmo cliente, valor e código de serviço: a nota do site é a do rascunho.
+  const mesmaPrestacao = (a, b) => !!a && !!b && (a.tomador?.documento || '') === (b.tomador?.documento || '')
+    && Number(a.valor) > 0 && Number(a.valor) === Number(b.valor) && a.cTribNac === b.cTribNac;
   // O rascunho era de uma substituta, mas a nota trazida saiu como nota comum: a original continua valendo.
   const avisoSubstituicao = (origem, dados) => (origem?.rascunho?.substituicao && !dados.rascunho.substituicao
     ? `Atenção: esta NFS-e foi emitida como nota nova, sem substituir a nº ${origem.rascunho.substituicao.nNfse || 'original'}. As duas estão valendo: cancele a original se ela não vale mais.` : null);
@@ -333,9 +336,10 @@ export async function rotasNotas(app) {
     // Já importada sem conferência e agora conferida: atualiza para a versão oficial.
     const existente = await repo.notaPorChave(p.id, dados.chaveAcesso);
     // A sincronização trouxe a nota antes de a pessoa enviar o XML: ela herda os vínculos do rascunho, que sai da
-    // lista (deixado ali, alguém o emitiria de novo).
-    const doRascunho = notaId && existente && existente.id !== notaId ? await repo.nota(p.id, notaId) : null;
-    if (doRascunho && ['rascunho', 'rejeitada'].includes(doRascunho.situacao) && (existente.canal === 'sincronizada' || existente.importadaConferida)) {
+    // lista (deixado ali, alguém o emitiria de novo). Só quando é mesmo a nota desse rascunho: um XML escolhido por
+    // engano, de outra nota já guardada, não pode apagar um rascunho que ainda não foi emitido.
+    const doRascunho = notaId && existente?.canal === 'sincronizada' && existente.situacao === 'emitida' ? await repo.nota(p.id, notaId) : null;
+    if (doRascunho && ['rascunho', 'rejeitada'].includes(doRascunho.situacao) && mesmaPrestacao(doRascunho.rascunho, existente.rascunho)) {
       const vinculos = await manterVinculos(repo, p.id, doRascunho.rascunho, existente.rascunho);
       if (await repo.concluirComExistente(p.id, existente, doRascunho.id, { ...vinculos, clienteId: vinculos.clienteId || existente.rascunho?.clienteId || null })) {
         await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'nota.importada', entidade: 'nota', entidadeId: existente.id, detalhes: { rascunho: doRascunho.id, jaSincronizada: true }, ip: req.ip });
