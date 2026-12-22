@@ -77,6 +77,9 @@ export async function tela(_, query = {}) {
           envio.config.provedorNome ? ` (conta ${envio.config.provedorNome} conectada)` : envio.config.remetenteNome ? ` (como "${envio.config.remetenteNome}")` : ' (com o nome da empresa da nota)', '.')
         : h('p', {}, 'Entre com a sua conta Google ou Microsoft (ou use usuário e senha) para o botão "Enviar ao cliente" mandar a nota com o PDF e o XML.'),
       h('a', { class: `btn ${envio.config?.configurado ? '' : 'btn-primario'}`, href: '#/email' }, envio.config?.configurado ? 'Alterar e-mail de envio' : 'Configurar e-mail de envio')),
+    h('section', { class: 'cartao' }, h('h2', { style: 'margin-top:0' }, 'Salvar no OneDrive'),
+      h('p', {}, 'De hora em hora, o XML e o PDF das notas de todas as empresas vão para o seu OneDrive, numa pasta por empresa, tipo de nota e mês.'),
+      h('a', { class: 'btn', href: '#/onedrive' }, 'Abrir Salvar no OneDrive')),
     h('section', { class: 'cartao' }, h('h2', { style: 'margin-top:0' }, 'Backup e Restauração'),
       h('p', {}, 'Baixe uma cópia completa e cifrada de tudo desta conta (empresas, certificados, notas e XML, clientes, serviços e configurações) e restaure quando precisar.'),
       h('a', { class: 'btn btn-primario', href: '#/backup' }, 'Abrir Backup e Restauração')),

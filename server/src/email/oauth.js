@@ -33,11 +33,26 @@ export const PROVEDORES_OAUTH = {
     escopoEnvio: 'mail.send',
     extras: { prompt: 'select_account', response_mode: 'query' },
   },
+  // Cópia das notas no OneDrive: mesmo app registrado na Microsoft (mesmas credenciais e o mesmo endereço de retorno),
+  // pedindo a permissão de gravar arquivos. Não envia e-mail.
+  onedrive: {
+    nome: 'Microsoft (OneDrive)',
+    credencial: 'microsoft',
+    autorizar: (c) => `https://login.microsoftonline.com/${encodeURIComponent(c.tenant || 'common')}/oauth2/v2.0/authorize`,
+    token: (c) => `https://login.microsoftonline.com/${encodeURIComponent(c.tenant || 'common')}/oauth2/v2.0/token`,
+    escopos: ['openid', 'email', 'profile', 'offline_access', 'https://graph.microsoft.com/Files.ReadWrite', 'https://graph.microsoft.com/User.Read'],
+    escopoEnvio: 'files.readwrite',
+    extras: { prompt: 'select_account', response_mode: 'query' },
+    semPermissao: 'A permissão para gravar arquivos no OneDrive não foi concedida.',
+    reconectar: 'Conecte o OneDrive de novo em Conta › Salvar no OneDrive.',
+  },
 };
+// Provedor cujas credenciais (app registrado) a conexão usa: o OneDrive usa as da Microsoft.
+const credencialDe = (p) => PROVEDORES_OAUTH[p]?.credencial || p;
 
 const erroReconectar = (provedor, detalhe = '') => new ErroApp(409,
-  `A conexão com a conta ${PROVEDORES_OAUTH[provedor]?.nome || ''} expirou ou foi desfeita. Entre de novo em Conta › E-mail para enviar notas.${detalhe ? ` (${detalhe})` : ''}`.replace('conta  ', 'conta '),
-  { codigo: 'EMAIL_RECONECTAR' });
+  `A conexão com a conta ${PROVEDORES_OAUTH[provedor]?.nome || ''} expirou ou foi desfeita. ${PROVEDORES_OAUTH[provedor]?.reconectar || 'Entre de novo em Conta › E-mail para enviar notas.'}${detalhe ? ` (${detalhe})` : ''}`.replace('conta  ', 'conta '),
+  { codigo: provedor === 'onedrive' ? 'ONEDRIVE_RECONECTAR' : 'EMAIL_RECONECTAR' });
 
 // Payload do id_token recebido direto do provedor por TLS (OpenID Connect permite usar sem conferir a assinatura).
 function claims(idToken) {
@@ -45,9 +60,10 @@ function claims(idToken) {
 }
 
 export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalThis.fetch, agoraMs = Date.now } = {}) {
-  const cred = (p) => credenciais[p] || {};
+  const cred = (p) => credenciais[credencialDe(p)] || {};
   const disponivel = (p) => !!(PROVEDORES_OAUTH[p] && cred(p).clientId && cred(p).clientSecret);
-  const disponiveis = () => Object.fromEntries(Object.keys(PROVEDORES_OAUTH).map((p) => [p, disponivel(p)]));
+  // Botões do e-mail das notas (o OneDrive tem a própria tela e usa as credenciais da Microsoft).
+  const disponiveis = () => Object.fromEntries(Object.keys(PROVEDORES_OAUTH).filter((p) => !PROVEDORES_OAUTH[p].credencial).map((p) => [p, disponivel(p)]));
   // Access tokens em memória (por refresh token), até 1 min antes de vencer.
   const cache = new Map();
 
@@ -90,14 +106,16 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
   async function concluir({ provedor, token, state, code }) {
     const fluxo = token ? await db.get('SELECT * FROM email_oauth_fluxos WHERE token_hash = ?', hash(token)) : null;
     if (fluxo) await db.run('DELETE FROM email_oauth_fluxos WHERE token_hash = ?', fluxo.token_hash);
-    if (!fluxo || fluxo.provedor !== provedor || fluxo.state !== state || fluxo.expira_em <= agora() || typeof code !== 'string' || !code) {
+    // O OneDrive volta pelo mesmo endereço de retorno da Microsoft (o app registrado é um só).
+    if (!fluxo || credencialDe(fluxo.provedor) !== provedor || fluxo.state !== state || fluxo.expira_em <= agora() || typeof code !== 'string' || !code) {
       throw new ErroApp(400, 'O pedido de conexão expirou ou não é deste navegador. Comece de novo.', { codigo: 'fluxo' });
     }
-    const r = await pedirToken(provedor, { grant_type: 'authorization_code', code, redirect_uri: fluxo.redirect_uri, code_verifier: decifrar(fluxo.verificador_cifrado) });
+    const qual = fluxo.provedor;
+    const r = await pedirToken(qual, { grant_type: 'authorization_code', code, redirect_uri: fluxo.redirect_uri, code_verifier: decifrar(fluxo.verificador_cifrado) });
     if (!r.ok || !r.corpo?.access_token) throw new ErroApp(400, 'O provedor não confirmou a conexão.', { codigo: 'token' });
     const t = r.corpo;
     const escopos = String(t.scope || '').toLowerCase();
-    if (!escopos.includes(PROVEDORES_OAUTH[provedor].escopoEnvio)) throw new ErroApp(400, 'A permissão para enviar e-mails não foi concedida.', { codigo: 'permissao' });
+    if (!escopos.includes(PROVEDORES_OAUTH[qual].escopoEnvio)) throw new ErroApp(400, PROVEDORES_OAUTH[qual].semPermissao || 'A permissão para enviar e-mails não foi concedida.', { codigo: 'permissao' });
     if (!t.refresh_token) throw new ErroApp(400, 'O provedor não devolveu a autorização duradoura.', { codigo: 'token' });
     let conta = null; let nome = null;
     if (provedor === 'google') {
@@ -112,7 +130,7 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
     conta = String(conta || '').trim().toLowerCase();
     if (!enderecoValido(conta)) throw new ErroApp(400, 'Não foi possível saber o e-mail desta conta.', { codigo: 'conta' });
     cache.set(hash(t.refresh_token), { accessToken: t.access_token, expiraEm: agoraMs() + (Number(t.expires_in) || 3600) * 1000 - 60_000 });
-    return { usuarioId: fluxo.usuario_id, voltar: fluxo.voltar, conta, nome: nome ? String(nome).slice(0, 120) : null, refreshToken: t.refresh_token };
+    return { provedor: qual, usuarioId: fluxo.usuario_id, voltar: fluxo.voltar, conta, nome: nome ? String(nome).slice(0, 120) : null, refreshToken: t.refresh_token };
   }
 
   // Access token válido; a Microsoft troca o refresh token a cada renovação (o novo volta para ser guardado).
@@ -121,7 +139,7 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
     const guardado = cache.get(chave);
     if (guardado && guardado.expiraEm > agoraMs()) return { accessToken: guardado.accessToken, refreshToken: null };
     const def = PROVEDORES_OAUTH[cfg.tipo];
-    const r = await pedirToken(cfg.tipo, { grant_type: 'refresh_token', refresh_token: cfg.refreshToken, ...(cfg.tipo === 'microsoft' ? { scope: def.escopos.join(' ') } : {}) });
+    const r = await pedirToken(cfg.tipo, { grant_type: 'refresh_token', refresh_token: cfg.refreshToken, ...(credencialDe(cfg.tipo) === 'microsoft' ? { scope: def.escopos.join(' ') } : {}) });
     if (!r.ok || !r.corpo?.access_token) {
       if (r.status === 400 || r.status === 401) throw erroReconectar(cfg.tipo, r.corpo?.error || '');
       throw new ErroApp(502, `O login da ${def.nome} não respondeu agora. Tente de novo em instantes.`, { codigo: 'EMAIL_FALHOU' });
@@ -182,5 +200,5 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
     cache.delete(hash(cfg.refreshToken));
   }
 
-  return { disponiveis, disponivel, iniciar, concluir, enviar, revogar };
+  return { disponiveis, disponivel, iniciar, concluir, enviar, revogar, acesso };
 }

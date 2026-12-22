@@ -897,3 +897,7 @@ body.sem-abas .lote-acoes-finais, body.sem-empresa .lote-acoes-finais { bottom: 
   .linha-nfe .nfe-valor, .linha-nfe .marcadores, .linha-nfe .nfe-prazo { grid-column: auto; grid-row: auto; }
   .linha-nfe:hover { background: var(--fundo-2); }
 }
+
+/* ---------- Salvar no OneDrive ---------- */
+.arvore-pastas { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--fs-13); line-height: 1.6; background: var(--fundo); border: 1px solid var(--borda);
+  border-radius: var(--raio-controle); padding: var(--esp-3); overflow-x: auto; white-space: pre; margin: var(--esp-2) 0; }

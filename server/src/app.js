@@ -25,6 +25,8 @@ import { rotasEmail } from './routes/email.js';
 import { rotasNfe } from './routes/nfe.js';
 import { criarAcbr } from './nfe/acbr.js';
 import { criarNfeRecebidas } from './nfe/recebidas.js';
+import { criarOneDrive } from './onedrive/servico.js';
+import { rotasOneDrive } from './routes/onedrive.js';
 import { criarServicoIa } from './ia/servico.js';
 import { criarServicoEmail } from './email/servico.js';
 import { criarOAuthEmail } from './email/oauth.js';
@@ -39,7 +41,7 @@ import { criarEntregaRecuperacao } from './security/recuperacao-entrega.js';
 export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = criarClienteSefin, logger = !config.dev, servirWeb = config.servirWeb,
   entregarRecuperacao = criarEntregaRecuperacao(), contaPublica = config.contaPublica, proxiesConfiaveis = config.proxiesConfiaveis,
   assetlinksArquivo = config.assetlinksArquivo, consultarCnpj = criarConsultaCnpj(), consultarCep = criarConsultaCep(), govbr = config.govbr, pausaEntreEmpresasMs, intervaloSincronizacaoMs, chamarIa, listarModelosIa, sondasBackup,
-  enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr } = {}) {
+  enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr, fetchGraph } = {}) {
   const db = await abrirBanco(banco);
   const repo = criarRepositorio(db);
   const auth = criarAutenticacao(db, { entregarRecuperacao });
@@ -59,6 +61,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   // NF-e recebidas (mercadorias) pela ACBr API: busca na SEFAZ, XML, DANFE e manifestação do destinatário.
   app.ctx.acbr = criarAcbr({ db, ...(fetchAcbr ? { fetch: fetchAcbr } : {}) });
   app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, consultarCnpj });
+  // Cópia das notas (XML e PDF) no OneDrive da conta, de hora em hora.
+  app.ctx.onedrive = criarOneDrive({ db, repo, oauth: app.ctx.emailOAuth, nfeRecebidas: app.ctx.nfeRecebidas, ...(fetchGraph ? { fetch: fetchGraph } : {}) });
   app.ctx.email = criarServicoEmail(app.ctx, { ...(enviarEmail ? { enviar: enviarEmail } : {}), permitirRedeLocal: emailRedeLocal ?? (config.dev || config.demo), oauth: app.ctx.emailOAuth });
 
   // Decide pela rota que o roteador escolheu, não pelo texto da URL: o roteador
@@ -176,6 +180,13 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     console.log(`[sincronização automática] ${JSON.stringify({ ...r, nfe })}`);
     return { ok: true, ...r, nfe };
   });
+  // Cópia das notas no OneDrive das contas conectadas (de hora em hora, em horário próprio no vercel.json).
+  app.get('/api/cron/onedrive', async (req) => {
+    if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
+    const r = await app.ctx.onedrive.exportarTodas({ ateMs: Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000 });
+    console.log(`[onedrive] ${JSON.stringify(r)}`);
+    return { ok: true, ...r };
+  });
   // Endereço pelo CEP (ex.: endereço da obra). Só com login, com teto por conta: não vira um repassador aberto.
   app.get('/api/cep/:cep', async (req) => {
     await limites.consumir(`cep:${req.usuario.id}`, 120, 3600_000);
@@ -193,6 +204,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   await app.register(rotasEmail, { prefix: '/api' });
   await app.register(rotasBackup, { prefix: '/api/backup', sondasBackup });
   await app.register(rotasNfe, { prefix: '/api/nfe' });
+  await app.register(rotasOneDrive, { prefix: '/api/onedrive' });
 
   if (servirWeb) {
     // Carregado só aqui: na Vercel o PWA é estático e a função não precisa (nem consegue) carregar este plugin.

@@ -10,6 +10,8 @@ const COOKIE_FLUXO = 'nv_email_oauth';
 const CAMINHO_FLUXO = '/api/email/oauth';
 // Para onde a tela de configuração devolve depois de conectar (só telas do próprio app).
 const VOLTAR_PERMITIDO = /^\/notas\/[\w-]{1,64}\/email$/;
+// A conexão do OneDrive volta pelo mesmo endereço da Microsoft: este cookie diz qual tela abrir no retorno.
+const COOKIE_DESTINO = 'nv_oauth_destino';
 
 export async function rotasEmail(app) {
   const { email, limites, emailOAuth } = app.ctx;
@@ -20,7 +22,8 @@ export async function rotasEmail(app) {
   };
   const provedorDe = (req) => {
     const p = String(req.params.provedor || '');
-    if (!PROVEDORES_OAUTH[p]) throw new ErroApp(404, 'Provedor de e-mail desconhecido.');
+    // Só os provedores de e-mail (o OneDrive começa em /onedrive/conectar).
+    if (!PROVEDORES_OAUTH[p] || PROVEDORES_OAUTH[p].credencial) throw new ErroApp(404, 'Provedor de e-mail desconhecido.');
     return p;
   };
 
@@ -46,16 +49,32 @@ export async function rotasEmail(app) {
     return { url };
   });
 
+  // "Conectar o OneDrive": mesmo app da Microsoft, pedindo a permissão de gravar arquivos.
+  app.post('/onedrive/conectar', async (req, reply) => {
+    await limites.consumir(`email-oauth:${req.usuario.id}`, 20, 15 * 60_000);
+    const { token, url } = await emailOAuth.iniciar({ provedor: 'onedrive', usuarioId: req.usuario.id, redirectUri: enderecoRetorno(req, 'microsoft') });
+    const opcoes = { httpOnly: true, secure: config.cookieSeguro, sameSite: 'lax', path: CAMINHO_FLUXO, maxAge: 600 };
+    reply.setCookie(COOKIE_FLUXO, token, opcoes);
+    reply.setCookie(COOKIE_DESTINO, 'onedrive', opcoes);
+    return { url };
+  });
+
   // Retorno do provedor (sem sessão: o cookie da sessão é Strict). Vale só com o cookie e o state deste fluxo.
   app.get('/email/oauth/:provedor/retorno', async (req, reply) => {
     const provedor = provedorDe(req);
     const q = req.query || {};
     const token = req.cookies[COOKIE_FLUXO];
+    const destino = req.cookies[COOKIE_DESTINO] === 'onedrive' && provedor === 'microsoft' ? 'onedrive' : 'email';
     reply.clearCookie(COOKIE_FLUXO, { path: CAMINHO_FLUXO });
-    const ir = (params) => reply.redirect(`/#/email?${new URLSearchParams(params)}`, 303);
+    reply.clearCookie(COOKIE_DESTINO, { path: CAMINHO_FLUXO });
+    const ir = (params) => reply.redirect(`/#/${destino}?${new URLSearchParams(params)}`, 303);
     if (q.error) return ir({ conexao: q.error === 'access_denied' ? 'cancelada' : 'erro', motivo: 'provedor', provedor });
     try {
       const r = await emailOAuth.concluir({ provedor, token, state: q.state, code: q.code });
+      if (r.provedor === 'onedrive') {
+        await app.ctx.onedrive.conectar(r.usuarioId, { conta: r.conta, nome: r.nome, refreshToken: r.refreshToken }, req.ip);
+        return ir({ conexao: 'ok' });
+      }
       await email.conectarOAuth(r.usuarioId, { provedor, conta: r.conta, nome: r.nome, refreshToken: r.refreshToken }, req.ip);
       return ir({ conexao: 'ok', provedor, ...(r.voltar ? { voltar: r.voltar } : {}) });
     } catch (e) {
