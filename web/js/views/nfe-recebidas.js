@@ -18,7 +18,7 @@ const TIPOS = {
 const MANIFESTACAO = {
   sem_manifestacao: ['Sem manifestação', 'marcador-alerta'], ciencia: ['Ciência (falta a conclusiva)', 'marcador-alerta'],
   confirmada: ['Confirmada', 'marcador-ok'], desconhecida: ['Desconhecida', 'marcador-erro'], nao_realizada: ['Operação não realizada', 'marcador'],
-  cancelada: ['Sem manifestação a fazer', 'marcador'],
+  cancelada: ['Sem manifestação a fazer', 'marcador'], terceiro: ['De terceiros: outro destinatário', 'marcador'],
 };
 const FILTROS = [['pendentes', 'A manifestar'], ['vencidas', 'Prazo vencido'], ['ciencia', 'Só com ciência'], ['concluidas', 'Manifestadas'], ['canceladas', 'Canceladas'], ['todas', 'Todas']];
 const PRAZOS = [['', 'Qualquer prazo'], ['5', 'Vence em até 5 dias'], ['15', 'Vence em até 15 dias'], ['30', 'Vence em até 30 dias']];
@@ -293,7 +293,8 @@ export async function detalhe({ id }) {
     titulo: n.numero ? `NF-e nº ${n.numero}` : 'NF-e recebida', aba: 'tomadas', voltar: true,
     node: h('div', { class: 'form-estreito' }, daTela,
       h('div', { class: 'marcadores', style: 'margin:0 0 var(--esp-3)' }, seloNota(n), seloManifestacao(n), seloPrazo(n), d.ambiente === 'homologacao' ? h('span', { class: 'marcador' }, 'Homologação') : null),
-      n.cancelada ? h('p', { class: 'cartao cartao-erro' }, 'O emitente cancelou esta nota. Não há manifestação a fazer. Se ela já foi lançada, estorne o lançamento.') : null,
+      n.terceiro ? h('p', { class: 'cartao' }, 'O destinatário desta NF-e é outro CNPJ ou CPF. A SEFAZ também entrega a nota à transportadora e a quem o emitente autorizou a baixar o XML (por exemplo, o escritório de contabilidade). Para esta empresa não há prazo nem manifestação a fazer.') : null,
+      n.cancelada && !n.terceiro ? h('p', { class: 'cartao cartao-erro' }, 'O emitente cancelou esta nota. Não há manifestação a fazer. Se ela já foi lançada, estorne o lançamento.') : null,
       alertaPrazo,
       h('dl', { class: 'dados cartao' },
         linha('Fornecedor (emitente)', n.emitente.nome || '—', h('br'), h('span', { class: 'suave' }, [documentoFormatado(n.emitente.documento), n.emitente.ie ? `IE ${n.emitente.ie}` : null].filter(Boolean).join(' · '))),

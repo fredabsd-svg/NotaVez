@@ -76,10 +76,11 @@ export function criarAcbrSimulada() {
     // Falhas programadas: { quando: (metodo, caminho) => bool, tipo: 'rede' | número do status }.
     const i = estado.falhas.findIndex((f) => f.quando(metodo, u.pathname));
     if (i >= 0) {
-      const [f] = estado.falhas.splice(i, 1);
+      const f = estado.falhas[i];
+      if (!f.sempre) estado.falhas.splice(i, 1);
       if (f.antes) f.antes();
       if (f.tipo === 'rede') throw new TypeError('fetch failed');
-      return json({ error: { message: `Falha simulada ${f.tipo}` } }, f.tipo, f.tipo === 429 ? { 'Retry-After': '0' } : {});
+      return json({ error: { message: `Falha simulada ${f.tipo}` } }, f.tipo, f.tipo === 429 ? { 'Retry-After': f.sempre ? '60' : '0' } : {});
     }
     if (u.href === AUTH) { estado.tokens++; return json({ access_token: `tok-${estado.tokens}`, expires_in: 2_592_000 }); }
     const auth = opcoes.headers?.Authorization || opcoes.headers?.authorization;
@@ -148,6 +149,8 @@ export function criarAcbrSimulada() {
   return {
     fetch, estado, novaNota, notaCompleta, evento,
     falhar: (quando, tipo, antes) => estado.falhas.push({ quando, tipo, antes }),
+    // Falha que se repete até ser desfeita (chame a função devolvida).
+    falharSempre: (quando, tipo) => { const f = { quando, tipo, sempre: true }; estado.falhas.push(f); return () => estado.falhas.splice(estado.falhas.indexOf(f), 1); },
     env: { ACBR_CLIENT_ID: 'cliente-teste', ACBR_CLIENT_SECRET: 'segredo-teste', ACBR_AUTH_URL: AUTH, ACBR_API_URL: API },
   };
 }

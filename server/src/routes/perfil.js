@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { resumoNota } from './notas.js';
 import { hojeBrasilia } from '../fiscal/dps.js';
 import { escolherPacote } from '../fiscal/regras/index.js';
+import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 export function exigirPrestador(req) {
   if (!req.prestador) throw new ErroApp(409, 'Escolha ou cadastre uma empresa primeiro.', { acao: 'empresas' });
@@ -202,7 +203,12 @@ export async function rotasPerfil(app) {
 
   app.delete('/certificado', async (req) => {
     const p = exigirPrestador(req);
-    await repo.removerCertificado(p.id);
+    // Sem o certificado no app, a busca automática de NF-e (feita com ele) também para na ACBr.
+    await db.transacao(async () => {
+      await agendarDesligamentoAcbr(db, { prestadorId: p.id, desativar: true });
+      await repo.removerCertificado(p.id);
+    });
+    await app.ctx.nfeRecebidas.desligarRemovidas().catch(() => {});
     emissao.fecharClientesDoPrestador(p.id);
     await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'certificado.removido', ip: req.ip });
     return { elegibilidade: avaliarElegibilidade(p, await repo.certificadoEmissao(p)) };

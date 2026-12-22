@@ -13,6 +13,7 @@ import { cifrar, decifrarBuffer, indiceCego } from '../security/cripto.js';
 import { formatarDocumento } from '../util/documentos.js';
 import { ErroApp } from '../util/erros.js';
 import { canonico } from './formato.js';
+import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 // 2: e-mail das notas (configuração de envio da conta e histórico de envios de cada nota).
 // 3: NF-e recebidas (configuração da busca pela ACBr, documentos lidos com o XML e manifestações do destinatário).
@@ -61,12 +62,13 @@ export const TABELAS = [
     colunas: [col('prestador_id', T, true), col('ambiente', T, true), col('documento_consulta'), col('indice_original'), col('ultimo_nsu', I, true, 0),
       col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C)] },
   // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup.
-  { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate'],
+  { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate', 'ultima_tentativa_em'],
     colunas: [col('prestador_id', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'producao'), col('ciencia_automatica', I, true, 0),
       col('intervalo_horas', I, true, 24), col('cadastro_cifrado', CJ), col('empresa_cadastrada_em'), col('certificado_enviado_id'), col('certificado_enviado_em'),
       col('configurada_em'), col('ultima_sincronizacao_em'), col('ultimo_nsu', I, true, 0), col('cursor'), col('ultimo_erro_cifrado', C), col('ultimo_erro_em'),
       col('criado_em', T, true), col('atualizado_em', T, true)] },
-  { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice'],
+  // Espera entre downloads e conferência do destinatário são técnicas: a leitura seguinte refaz a partir do XML.
+  { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice', 'xml_tentativas', 'xml_proxima_em', 'terceiro'],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('acbr_id', T, true), col('nsu', I), col('esquema', T, true),
       col('tipo_documento', T, true), col('resumo', I, true, 0), col('chave_cifrada', C), col('tipo_evento'), col('numero_sequencial', I), col('data_evento'),
       col('data_autorizacao'), col('data_emissao'), col('tipo_nfe', I), col('valor'), col('dados_cifrados', CJ), col('xml_cifrado', C), col('xml_sha256'),
@@ -128,8 +130,10 @@ async function colunasDoBanco(db, tabela) {
 // Tabelas da conta que ficam de fora de propósito: identidade, sessão e o próprio histórico de backups.
 // OneDrive: a conexão se refaz em um toque, e o registro do que já foi copiado é técnico (sem ele, os arquivos só são
 // enviados de novo, substituindo os mesmos).
+// Cancelamento de nota ainda desconhecida: registro técnico da leitura da fila da Receita.
+// ACBr: a fila de desligamentos é do servidor (CNPJ que já saíram do app), não da conta.
 export const FORA_DO_BACKUP = ['sessoes', 'recuperacoes_senha', 'aparelhos_confiaveis', 'govbr_fluxos', 'email_oauth_fluxos', 'backups', 'backup_operacoes',
-  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota'];
+  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota', 'acbr_desligamentos'];
 
 // Confere que o backup cobre todas as colunas do banco (coluna nova sem regra = backup incompleto: recusa) e
 // toda tabela com dados de conta ou de empresa (tabela nova esquecida aqui também recusa).
@@ -403,6 +407,9 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   await db.run('DELETE FROM ia_config WHERE usuario_id = ?', usuarioId);
   await db.run('DELETE FROM email_config WHERE usuario_id = ?', usuarioId);
   await db.run('DELETE FROM certificados_procurador WHERE usuario_id = ?', usuarioId);
+  // Empresa ativa agora que não esteja (ou não esteja ativa) no backup: a busca automática dela sai da ACBr. As que
+  // continuam ativas depois da restauração são tiradas da fila sem nada ser desligado.
+  await agendarDesligamentoAcbr(db, { usuarioId });
   await db.run('DELETE FROM prestadores WHERE usuario_id = ?', usuarioId);
   await sondas?.aposApagar?.();
   // 2) Insere o backup, das empresas para as dependentes (as notas na ordem original de criação).

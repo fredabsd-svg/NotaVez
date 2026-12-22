@@ -8,7 +8,10 @@
 //   await db.transacao(async () => { … })
 // Dentro de db.transacao, toda chamada a db.* (inclusive de outras funções) vai pela mesma
 // conexão, graças ao AsyncLocalStorage. A transação é SERIALIZABLE e repetida em conflito de
-// serialização: o mesmo isolamento que o SQLite dava com BEGIN IMMEDIATE.
+// serialização: o mesmo isolamento que o SQLite dava com BEGIN IMMEDIATE. Exceção:
+//   await db.transacao(fn, { isolamento: 'READ COMMITTED' })
+// para quem espera uma trava (pg_advisory_xact_lock) e precisa ver o que o dono anterior da trava gravou:
+// em SERIALIZABLE, a fotografia dos dados é tirada antes da espera. Só vale na transação de fora.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -79,11 +82,12 @@ async function abrirPostgres(url) {
   return {
     tipo: 'postgres',
     consulta: exec(pool),
-    async transacao(fn) {
+    async transacao(fn, { isolamento = 'SERIALIZABLE' } = {}) {
+      if (!['SERIALIZABLE', 'READ COMMITTED'].includes(isolamento)) throw new Error(`Isolamento desconhecido: ${isolamento}`);
       for (let tentativa = 0; ; tentativa++) {
         const cliente = await pool.connect();
         try {
-          await cliente.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+          await cliente.query(`BEGIN ISOLATION LEVEL ${isolamento}`);
           const r = await fn(exec(cliente));
           await cliente.query('COMMIT');
           return r;
@@ -131,7 +135,7 @@ export async function abrirBanco(arquivo, { url = process.env.DATABASE_URL, esqu
     all: async (sql, ...p) => (await consulta(sql, p)).rows,
     run: async (sql, ...p) => ({ changes: (await consulta(sql, p)).changes }),
     // Transação aninhada reaproveita a de fora (como o SQLite fazia ao chamar dentro do mesmo BEGIN).
-    transacao: (fn) => (contexto.getStore() ? fn() : motor.transacao((cliente) => contexto.run(cliente, fn))),
+    transacao: (fn, opcoes) => (contexto.getStore() ? fn() : motor.transacao((cliente) => contexto.run(cliente, fn), opcoes)),
     executarScript: (sql) => motor.executarScript(sql),
     fechar: () => motor.fechar(),
   };

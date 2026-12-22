@@ -49,6 +49,7 @@ export async function rotasConta(app) {
     const prestadores = await db.all('SELECT id FROM prestadores WHERE usuario_id = ?', req.usuario.id);
     const r = await excluirConta(db, req.usuario.id);
     for (const p of prestadores) app.ctx.emissao.fecharClientesDoPrestador(p.id);
+    await app.ctx.nfeRecebidas.desligarRemovidas().catch(() => {}); // o que falhar fica na fila da rodada automática
     reply.clearCookie(COOKIE, { path: '/' });
     return r;
   });
@@ -128,6 +129,7 @@ export async function rotasConta(app) {
           throw e;
         }
         for (const p of prestadores) app.ctx.emissao.fecharClientesDoPrestador(p.id);
+        await app.ctx.nfeRecebidas.desligarRemovidas().catch(() => {});
         reply.clearCookie(COOKIE, { path: '/' });
         return voltar(reply, `/#/entrar?govbr=excluida&u=${encodeURIComponent(r.usuarioId)}`);
       }

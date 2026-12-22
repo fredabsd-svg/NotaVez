@@ -6,6 +6,7 @@ import { lerLista, prepararEmpresa, lerCadastro, MAX_LOTE, REGIMES, AVISO_PADRAO
 import { municipio } from '../fiscal/tabelas.js';
 import { auditar } from '../security/auditoria.js';
 import { config } from '../config.js';
+import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 // Escritórios e quem cuida de várias empresas: cada empresa tem o próprio
 // ambiente (perfil fiscal, certificado, clientes, serviços e notas).
@@ -118,8 +119,13 @@ export async function rotasEmpresas(app) {
   app.get('/empresas/sincronizacao', async (req) => tomadas.situacaoLote(req.usuario.id));
 
   app.delete('/empresas/:id', async (req) => {
-    await repo.removerPrestador(req.usuario.id, req.params.id);
+    await db.transacao(async () => {
+      await agendarDesligamentoAcbr(db, { prestadorId: req.params.id });
+      await repo.removerPrestador(req.usuario.id, req.params.id);
+    });
     emissao.fecharClientesDoPrestador(req.params.id);
+    // A busca automática de NF-e desta empresa para na ACBr agora ou, se ela não responder, na rodada automática.
+    await app.ctx.nfeRecebidas.desligarRemovidas().catch(() => {});
     await auditar(db, { usuarioId: req.usuario.id, acao: 'empresa.removida', entidade: 'prestador', entidadeId: req.params.id, ip: req.ip });
     return { ok: true };
   });

@@ -92,7 +92,8 @@ export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a)
       if (salvo) { memoria.set(chave, salvo); return salvo.token; }
     }
     memoria.delete(chave);
-    // Trava no banco: só uma instância pede token de cada vez (as outras reaproveitam o que ela obtiver).
+    // Trava no banco: só uma instância pede token de cada vez (as outras reaproveitam o que ela obtiver). READ COMMITTED:
+    // quem esperou a trava precisa enxergar o token que a outra acabou de gravar.
     const resultado = await db.transacao(async () => {
       await db.get('SELECT pg_advisory_xact_lock(hashtext(?)) AS ok', `acbr-token:${chave}`);
       const atual = await db.get('SELECT * FROM acbr_tokens WHERE chave = ?', chave);
@@ -103,19 +104,18 @@ export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a)
       if (atual?.falha_em && Date.now() - Date.parse(atual.falha_em) < ESPERA_APOS_FALHA_MS) {
         return { erro: new ErroAcbr('autenticacao', atual.falha_mensagem || 'Falha recente de autenticação na ACBr API. Aguarde alguns minutos.') };
       }
-      try {
-        const novo = await pedirToken(c);
-        await db.run(`INSERT INTO acbr_tokens (chave, token_cifrado, expira_em, falha_em, falha_mensagem, atualizado_em) VALUES (?,?,?,NULL,NULL,?)
-          ON CONFLICT (chave) DO UPDATE SET token_cifrado = EXCLUDED.token_cifrado, expira_em = EXCLUDED.expira_em, falha_em = NULL, falha_mensagem = NULL,
-          atualizado_em = EXCLUDED.atualizado_em`, chave, cifrar(novo.token), new Date(novo.expiraEm).toISOString(), agora());
-        return { ok: novo };
-      } catch (e) {
+      let novo;
+      try { novo = await pedirToken(c); } catch (e) {
         await db.run(`INSERT INTO acbr_tokens (chave, falha_em, falha_mensagem, atualizado_em) VALUES (?,?,?,?)
           ON CONFLICT (chave) DO UPDATE SET falha_em = EXCLUDED.falha_em, falha_mensagem = EXCLUDED.falha_mensagem, atualizado_em = EXCLUDED.atualizado_em`,
         chave, agora(), String(e.message || 'Falha de autenticação na ACBr API.').slice(0, 500), agora());
         return { erro: e };
       }
-    });
+      await db.run(`INSERT INTO acbr_tokens (chave, token_cifrado, expira_em, falha_em, falha_mensagem, atualizado_em) VALUES (?,?,?,NULL,NULL,?)
+        ON CONFLICT (chave) DO UPDATE SET token_cifrado = EXCLUDED.token_cifrado, expira_em = EXCLUDED.expira_em, falha_em = NULL, falha_mensagem = NULL,
+        atualizado_em = EXCLUDED.atualizado_em`, chave, cifrar(novo.token), new Date(novo.expiraEm).toISOString(), agora());
+      return { ok: novo };
+    }, { isolamento: 'READ COMMITTED' });
     if (resultado.erro) throw resultado.erro;
     memoria.set(chave, resultado.ok);
     return resultado.ok.token;

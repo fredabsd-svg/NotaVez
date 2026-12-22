@@ -408,6 +408,13 @@ CREATE TABLE IF NOT EXISTS nfe_documentos (
   recebido_em TEXT,
   criado_em TEXT NOT NULL
 );
+-- Download do XML que falhou: espera antes de tentar de novo (cada vez maior), sem travar os outros documentos.
+ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS xml_tentativas INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS xml_proxima_em TEXT;
+-- NF-e completa: 1 = o destinatário é outro CNPJ/CPF (a empresa é transportadora ou está no autXML); 0 = é a empresa; NULL = ainda não conferido.
+ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS terceiro INTEGER;
+-- Última tentativa de leitura (deu certo ou não): a fila da rodada automática começa pela mais antiga.
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS ultima_tentativa_em TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_documentos_acbr ON nfe_documentos(prestador_id, acbr_id);
 CREATE INDEX IF NOT EXISTS ix_nfe_documentos_chave ON nfe_documentos(prestador_id, chave_indice);
 -- Manifestação do destinatário. Gravada como 'enviando' ANTES de chamar a ACBr; o índice parcial impede duas iguais
@@ -431,7 +438,10 @@ CREATE TABLE IF NOT EXISTS nfe_manifestacoes (
   criado_em TEXT NOT NULL,
   atualizado_em TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_acbr ON nfe_manifestacoes(acbr_id) WHERE acbr_id IS NOT NULL;
+-- Por empresa: o mesmo CNPJ pode passar de uma conta para outra, e a manifestação da ACBr tem de entrar nas duas.
+-- O índice novo é criado antes de o antigo (único no servidor inteiro) sair.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_empresa_acbr ON nfe_manifestacoes(prestador_id, acbr_id) WHERE acbr_id IS NOT NULL;
+DROP INDEX IF EXISTS ux_nfe_manifestacoes_acbr;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_ativa ON nfe_manifestacoes(prestador_id, chave_indice, tipo_evento)
   WHERE situacao IN ('enviando', 'pendente', 'registrado');
 CREATE INDEX IF NOT EXISTS ix_nfe_manifestacoes_chave ON nfe_manifestacoes(prestador_id, chave_indice);
@@ -444,6 +454,18 @@ CREATE TABLE IF NOT EXISTS acbr_tokens (
   falha_em TEXT,
   falha_mensagem TEXT,
   atualizado_em TEXT NOT NULL
+);
+
+-- Empresa, conta ou certificado removidos do app: CNPJ cuja busca e Ciência automáticas ainda precisam ser desligadas na
+-- ACBr. A linha sai assim que a ACBr confirma (ou se o CNPJ voltar a ficar ativo no app). Sem vínculo com a conta.
+CREATE TABLE IF NOT EXISTS acbr_desligamentos (
+  documento_indice TEXT PRIMARY KEY,
+  documento_cifrado TEXT NOT NULL,
+  ambiente TEXT NOT NULL,
+  intervalo_horas INTEGER NOT NULL,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  proxima_em TEXT NOT NULL,
+  criado_em TEXT NOT NULL
 );
 
 -- Cópia das notas no OneDrive da conta (Microsoft Graph, permissão Files.ReadWrite). A conexão guarda só o refresh token
