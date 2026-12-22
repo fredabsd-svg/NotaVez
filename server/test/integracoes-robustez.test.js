@@ -436,3 +436,22 @@ test('rodada do OneDrive: antes da cópia, lê as NF-e recebidas, com parte do t
   assert.equal(r.json().nfe.concluidas, 1);
   assert.equal(noOneDrive(/NF-e 91 .*resumo\.xml$/).length, 1, 'a nota lida agora já vai na mesma rodada');
 });
+
+// ------------------------------------------------------------------------------------------------ e-mail
+test('conectar de novo a mesma conta Google não revoga (desfaria a conexão nova); outra conta revoga a anterior', async () => {
+  const { usuarioId } = await conta();
+  const ligar = (contaGoogle, refreshToken) => app.ctx.email.conectarOAuth(usuarioId, { provedor: 'google', conta: contaGoogle, nome: 'X', refreshToken });
+  await ligar('a@gmail.test', 'g1');
+  await ligar('a@gmail.test', 'g2');
+  assert.deepEqual(nuvem.revogados, []);
+  await ligar('b@gmail.test', 'g3');
+  assert.deepEqual(nuvem.revogados, ['g2']);
+});
+
+test('conexão do OneDrive abandonada não muda para onde volta a conexão do e-mail', async () => {
+  const { api } = await conta();
+  await api('POST', '/api/onedrive/conectar', {});
+  const r = await api('POST', '/api/email/oauth/microsoft/iniciar', {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok([r.headers['set-cookie']].flat().some((c) => /^nv_oauth_destino=;/.test(c)));
+});

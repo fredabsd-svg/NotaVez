@@ -46,6 +46,8 @@ export async function rotasEmail(app) {
     const voltar = VOLTAR_PERMITIDO.test(String(req.body?.voltar || '')) ? req.body.voltar : null;
     const { token, url } = await emailOAuth.iniciar({ provedor, usuarioId: req.usuario.id, redirectUri: enderecoRetorno(req, provedor), voltar });
     reply.setCookie(COOKIE_FLUXO, token, { httpOnly: true, secure: config.cookieSeguro, sameSite: 'lax', path: CAMINHO_FLUXO, maxAge: 600 });
+    // Conexão do OneDrive começada e abandonada: o retorno agora é para a tela do e-mail.
+    reply.clearCookie(COOKIE_DESTINO, { path: CAMINHO_FLUXO });
     return { url };
   });
 
