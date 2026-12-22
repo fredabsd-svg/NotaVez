@@ -31,6 +31,8 @@ export const data = (iso) => {
 // Formatos do Emissor Nacional: código de tributação 01.07.01 e CEP 01001-000.
 export const codigoServico = (c) => (/^\d{6}$/.test(String(c || '')) ? String(c).replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3') : (c || ''));
 export const cep = (c) => (/^\d{8}$/.test(String(c || '')) ? String(c).replace(/^(\d{5})(\d{3})$/, '$1-$2') : (c || ''));
+// Texto sem acento e em minúsculas, para buscas.
+export const semAcento = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 // Plural de verdade: plural(3, 'nota pendente', 'notas pendentes') → "3 notas pendentes".
 export const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 export const dataHora = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—');

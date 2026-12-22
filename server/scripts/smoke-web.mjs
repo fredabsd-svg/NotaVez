@@ -236,14 +236,42 @@ try {
   await page.locator('.linha-nota', { hasText: '820,00' }).click();
   await page.getByRole('heading', { name: 'Cancelada', exact: true }).waitFor();
   await page.getByRole('link', { name: 'Ver DANFSe' }).waitFor();
-  // Trocar de empresa pela barra do topo mantém a área: de Notas de uma para Notas da outra.
-  await page.goto(`${base}/#/notas`);
+  // Troca rápida pela barra da empresa: painel sobre a tela, busca, e a pessoa continua na mesma área e no mesmo mês.
+  const notaDaMei = page.url();
+  assert.match(notaDaMei, /#\/notas\/[\w-]+$/);
+  const mesAtual = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
+  await page.goto(`${base}/#/notas?situacao=emitida&mes=${mesAtual}`);
   await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
   await page.locator('#empresa-ativa').click();
-  await page.getByText('2 de 2 empresas').waitFor();
-  await page.getByRole('button', { name: /CONSULTORIA FICTICIA LTDA/ }).click();
+  const troca = page.getByRole('dialog', { name: 'Trocar de empresa' });
+  await troca.waitFor();
+  assert.equal(await troca.getByRole('option').count(), 2);
+  await troca.getByRole('combobox').fill('consult');
+  await troca.getByText('1 empresa encontrada').waitFor();
+  await troca.getByRole('option', { name: /CONSULTORIA FICTICIA LTDA/ }).click();
   await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
-  assert.match(page.url(), /#\/notas$/, 'continua em Notas depois de trocar de empresa');
+  await troca.waitFor({ state: 'detached' });
+  assert.match(page.url(), new RegExp(`#/notas\\?situacao=emitida&mes=${mesAtual}$`), 'continua em Notas, no mesmo mês, depois de trocar de empresa');
+  // Voltar para um registro da outra empresa: mostra a área da empresa de agora, não "não encontrado".
+  await page.evaluate(() => history.back());
+  await page.getByText('Aquela tela era de outra empresa.', { exact: false }).waitFor();
+  await page.waitForFunction(() => location.hash === '#/notas');
+  await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  // Só pelo teclado: Ctrl+K, seta e Enter. Duas trocas quase juntas: vale a última.
+  await page.keyboard.press('Control+k');
+  await troca.waitFor();
+  await page.keyboard.press('Escape');
+  await troca.waitFor({ state: 'detached' });
+  const ids = Object.fromEntries((await app.ctx.db.all('SELECT id, nome FROM prestadores')).map((p) => [p.nome, p.id]));
+  const primeiraTroca = await page.evaluate(async ([mei, consultoria]) => {
+    const a = await import('/js/app.js');
+    const r = await Promise.all([a.entrarNaEmpresa(mei), a.entrarNaEmpresa(consultoria, '/notas')]);
+    return { r, aberta: a.estado.conta.prestadorId };
+  }, [ids['EMPRESA FICTICIA SMOKE MEI'], ids['CONSULTORIA FICTICIA LTDA']]);
+  assert.deepEqual(primeiraTroca, { r: [false, true], aberta: ids['CONSULTORIA FICTICIA LTDA'] }, 'a troca mais nova prevalece');
+  // Com uma nota a caminho da Receita, o app não troca de empresa.
+  const recusa = await page.evaluate(async (id) => { const a = await import('/js/app.js'); a.estado.emitindo = true; try { await a.entrarNaEmpresa(id); return null; } catch (e) { return e.message; } finally { a.estado.emitindo = false; } }, ids['EMPRESA FICTICIA SMOKE MEI']);
+  assert.match(recusa, /Aguarde a resposta da Receita/);
   // Escritório: busca de todas as empresas de uma vez (a segunda usa o certificado do escritório, por procuração).
   await page.goto(`${base}/#/empresas`);
   // A lista de empresas começa pelo certificado do escritório, com quantas empresas o usam.
@@ -310,7 +338,7 @@ try {
   await page.getByText('Responsável fictício de teste', { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.violacoesCsp), []);
   assert.deepEqual(erros, []);
-  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, troca de empresa na mesma área, busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
+  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, troca rápida de empresa (mesma área e mês, teclado, Voltar), busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
 } catch (e) {
   if (page) {
     await mkdir('test-results', { recursive: true });

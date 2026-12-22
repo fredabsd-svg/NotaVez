@@ -1,12 +1,12 @@
 // Lista de empresas da conta (escritórios cuidam de dezenas) e cadastro de nova empresa.
 import { h, campo, aviso, data, dataHora, icone, ICONES, plural } from '../ui.js';
+import { avatarEmpresa, sinalDaEmpresa, precisaAtencao, filtrarEmpresas, lembrarLista } from '../trocar-empresa.js';
 import { api } from '../api.js';
 import { comCache } from '../store.js';
 import { estado, entrarNaEmpresa, sair, carregarConta, AREAS_DA_EMPRESA, empresasRecentes } from '../app.js';
 import { formularioEmpresa } from './perfil.js';
 import { resumoDaBusca } from './historico.js';
 
-const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const FILTROS = [['', 'Todas'], ['atencao', 'Precisam de atenção'], ['mei', 'MEI'], ['simples', 'Simples'], ['lucro', 'Presumido/Real']];
 
 // Um marcador decisivo por empresa (o mais urgente) + contexto neutro: menos ruído numa lista de 50.
@@ -14,27 +14,19 @@ function marcadores(e) {
   const m = [];
   const mk = (texto, tipo = '') => m.push(h('span', { class: `marcador ${tipo}` }, texto));
   if (e.id === estado.conta?.prestadorId) mk('Aberta agora', 'marcador-ok');
-  const venceEmBreve = e.certificadoValidoAte && !e.certificadoVencido && new Date(e.certificadoValidoAte) - Date.now() < 30 * 86400_000;
-  if (e.pendentes) mk(plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'marcador-alerta');
-  else if (e.certificadoVencido) mk('Certificado vencido', 'marcador-erro');
-  // A Receita recusou a última consulta: por procuração, é o sinal de que ela não está vigente.
-  else if (e.consultaRecusadaEm) mk(e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita', 'marcador-erro');
-  else if (venceEmBreve) mk(`Certificado vence ${data(e.certificadoValidoAte)}`, 'marcador-alerta');
-  else if (e.rascunhos) mk(plural(e.rascunhos, 'rascunho', 'rascunhos'));
-  // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
-  if (!e.certificadoValidoAte) mk(e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'marcador-alerta');
-  else if (e.porProcuracao) mk('Por procuração');
+  const sinal = sinalDaEmpresa(e);
+  if (sinal) mk(...sinal); else if (e.rascunhos) mk(plural(e.rascunhos, 'rascunho', 'rascunhos'));
+  if (e.porProcuracao && e.certificadoValidoAte) mk('Por procuração');
   // Ambiente só quando foge do comum: produção é o normal.
   if (e.ambiente === 'producao_restrita' && !todasEmTestes) mk('Testes');
   return m;
 }
 
-const precisaAtencao = (e) => e.pendentes > 0 || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm
-  || new Date(e.certificadoValidoAte) - Date.now() < 30 * 86400_000;
 let todasEmTestes = false;
 
 export async function lista(_, query) {
   const { empresas, producaoLiberada, procurador } = await comCache('empresas', () => api('GET', '/api/empresas'));
+  lembrarLista(empresas); // a troca rápida abre já com esta lista
   // Com a produção liberada, ambiente de testes é a exceção e leva marcador; num servidor só de testes, não.
   todasEmTestes = !producaoLiberada && empresas.every((e) => e.ambiente === 'producao_restrita');
   const filtro = FILTROS.some(([v]) => v === query.filtro) ? query.filtro : '';
@@ -52,22 +44,15 @@ export async function lista(_, query) {
     try { await entrarNaEmpresa(e.id, destino); } catch (err) { aviso(err.message); }
   }
   const item = (e) => h('li', {}, h('button', { class: 'item empresa-item item-seta', type: 'button', onclick: () => abrir(e), 'aria-current': e.id === estado.conta?.prestadorId ? 'true' : null },
+    avatarEmpresa(e),
     h('div', { class: 'item-corpo' },
       h('div', { class: 'item-titulo' }, e.nome || 'Empresa sem nome'),
-      h('div', { class: 'item-sub' }, [e.documentoFormatado, e.regime, e.municipio ? `${e.municipio.nome} - ${e.municipio.uf}` : null].filter(Boolean).join(' · ')),
+      h('div', { class: 'item-sub' }, [e.documentoFormatado, e.regime].filter(Boolean).join(' · '), e.municipio ? h('span', { class: 'empresa-cidade' }, ` · ${e.municipio.nome} - ${e.municipio.uf}`) : null),
       h('div', { class: 'marcadores' }, marcadores(e)))));
 
   function mostrar() {
-    const t = semAcento(termo).trim();
-    const dig = t.replace(/[^0-9a-z]/g, '');
-    const visiveis = ordenadas.filter((e) => {
-      if (filtro === 'atencao' && !precisaAtencao(e)) return false;
-      if (filtro === 'mei' && e.opSimpNac !== '2') return false;
-      if (filtro === 'simples' && e.opSimpNac !== '3') return false;
-      if (filtro === 'lucro' && e.opSimpNac !== '1') return false;
-      return !t || semAcento(e.nome).includes(t) || semAcento(e.municipio?.nome).includes(t)
-        || (dig.length >= 3 && semAcento(e.documentoFormatado).replace(/[^0-9a-z]/g, '').includes(dig));
-    });
+    const visiveis = filtrarEmpresas(ordenadas, termo).filter((e) => (filtro === 'atencao' ? precisaAtencao(e)
+      : filtro === 'mei' ? e.opSimpNac === '2' : filtro === 'simples' ? e.opSimpNac === '3' : filtro === 'lucro' ? e.opSimpNac === '1' : true));
     visiveisAgora = visiveis;
     contador.textContent = `${visiveis.length} de ${plural(empresas.length, 'empresa', 'empresas')}`;
     ul.replaceChildren(...visiveis.map(item));
@@ -139,10 +124,10 @@ export async function lista(_, query) {
           vencimento <= 0 ? `Venceu em ${data(procurador.validoAte)}: envie o novo` : `Válido até ${data(procurador.validoAte)}`,
           empresas.length ? `${porProcuracao} de ${plural(empresas.length, 'empresa', 'empresas')} por procuração` : null,
         ].filter(Boolean).join(' · '))))
-    : h('section', { class: 'cartao' },
-      h('strong', {}, 'Atende as empresas por procuração?'),
-      h('p', { class: 'suave' }, 'Envie uma única vez o certificado do escritório (ou do contador): ele emite e busca as notas de todas as empresas que concederam a procuração eletrônica NFS-e na Receita.'),
-      h('a', { class: 'btn btn-pequeno', href: '#/procurador' }, 'Enviar certificado do escritório'));
+    : h('a', { class: 'item item-seta cartao-escritorio', href: '#/procurador' },
+      h('div', { class: 'item-corpo' },
+        h('div', { class: 'item-titulo' }, 'Atende as empresas por procuração?'),
+        h('div', { class: 'item-sub' }, 'Envie uma vez o certificado do escritório: ele emite e busca as notas de todas que deram a procuração.')));
 
   // Empresas ainda no ambiente de testes da Receita, com a produção liberada: as notas delas não valem.
   const emTestes = producaoLiberada ? empresas.filter((e) => e.ambiente === 'producao_restrita') : [];
@@ -175,14 +160,14 @@ export async function lista(_, query) {
           h('li', {}, h('strong', {}, 'Empresas. '), 'Digite o CNPJ de cada empresa (ou cole a lista toda em "Cadastrar em lote"): buscamos razão social, município e enquadramento (MEI, Simples, Presumido ou Real) na Receita para você. ',
             procurador ? 'Elas já nascem por procuração.' : 'Sem o certificado do escritório, cada empresa precisa do próprio certificado A1.'))),
     cartaoTestes,
-    h('div', { class: 'barra-lista' }, busca, empresas.length ? contador : null,
+    h('div', { class: 'barra-lista barra-empresas' }, busca, empresas.length ? contador : null,
       h('div', { class: 'barra-acoes' },
         h('a', { class: `btn ${empresas.length ? 'btn-pequeno' : 'btn-primario'}`, href: '#/empresas/nova' }, icone(ICONES.mais), 'Adicionar empresa'),
         h('a', { class: 'btn btn-pequeno', href: '#/empresas/lote' }, icone(ICONES.empresa), 'Cadastrar em lote'))),
     recentes.length ? h('div', { class: 'chips chips-recentes', role: 'group', 'aria-label': 'Empresas abertas há pouco' },
       h('span', { class: 'suave' }, 'Abertas há pouco:'),
       recentes.map((e) => h('button', { class: 'chip', type: 'button', title: `${e.nome || ''} · ${e.documentoFormatado || ''}`, onclick: () => abrir(e) }, nomeCurto(e.nome)))) : null,
-    empresas.length > 1 ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Filtrar empresas' }, FILTROS.map(([v, t]) => h('button', {
+    empresas.length > 1 ? h('div', { class: 'chips chips-linha', role: 'group', 'aria-label': 'Filtrar empresas' }, FILTROS.map(([v, t]) => h('button', {
       class: 'chip', type: 'button', 'aria-pressed': String(v === filtro),
       onclick: () => { location.replace(endereco(v)); },
     }, v === 'atencao' ? `${t} (${atencao})` : t))) : null,

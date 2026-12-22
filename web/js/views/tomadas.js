@@ -72,7 +72,8 @@ export async function lista(_, query) {
     visiveisAgora = visiveis;
     exportar.hidden = !visiveis.length;
     lote.atualizar();
-    contador.textContent = plural(visiveis.length, 'nota', 'notas');
+    // Sem busca, a contagem já está nos totais.
+    contador.textContent = s ? plural(visiveis.length, 'nota encontrada', 'notas encontradas') : '';
     ul.replaceChildren(...visiveis.map(item));
     cabecalho.hidden = !visiveis.length;
     semItens.replaceChildren(...(visiveis.length ? [] : [dados.tomadas.length
@@ -83,7 +84,9 @@ export async function lista(_, query) {
   }
   mostrar();
 
-  const buscar = h('button', { class: 'btn btn-primario', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas na Receita');
+  // Com notas na tela, a lista é o assunto: a busca (que já é automática) fica discreta ao lado da data da última.
+  const temNotas = dados.tomadas.length > 0;
+  const buscar = h('button', { class: temNotas ? 'btn btn-pequeno' : 'btn btn-primario', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas na Receita');
   buscar.addEventListener('click', async () => {
     buscar.disabled = true;
     try {
@@ -113,9 +116,9 @@ export async function lista(_, query) {
     node: h('div', {},
       // NFS-e (serviços) e NF-e (mercadorias) recebidas ficam na mesma aba.
       trocaRecebidas('nfse'),
-      h('p', { class: 'suave' }, 'Notas de serviço que fornecedores emitiram para esta empresa, baixadas do Ambiente de Dados Nacional da NFS-e.'),
+      temNotas ? null : h('p', { class: 'suave' }, 'Notas de serviço que fornecedores emitiram para esta empresa, baixadas do Ambiente de Dados Nacional da NFS-e.'),
       dados.temCertificado
-        ? h('div', {}, buscar, s.recusadaEm ? h('p', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a busca de ${dataHora(s.recusadaEm)}${s.recusaMotivo ? `: ${s.recusaMotivo}` : '.'}${dados.porProcuracao ? ' Confira a procuração desta empresa.' : ''}`) : null,
+        ? h('div', { class: temNotas ? 'busca-receita' : null }, buscar, s.recusadaEm ? h('p', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a busca de ${dataHora(s.recusadaEm)}${s.recusaMotivo ? `: ${s.recusaMotivo}` : '.'}${dados.porProcuracao ? ' Confira a procuração desta empresa.' : ''}`) : null,
           h('p', { class: 'suave' }, s.sincronizadoEm ? `Última busca: ${dataHora(s.sincronizadoEm)}${dados.porProcuracao ? ', por procuração' : ''}. O app busca sozinho de hora em hora.`
           : `Ainda não buscamos as notas desta empresa${dados.porProcuracao ? ' (a busca usa o certificado do escritório, por procuração)' : ''}. A busca automática acontece de hora em hora, ou toque no botão acima.`))
         : dados.porProcuracao
@@ -138,7 +141,7 @@ export async function lista(_, query) {
           h('div', { class: `painel${moeda(dados.totais.valor).length > 13 ? ' uma-coluna' : ''}` },
             h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, 'Valor dos serviços'), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valor))),
             h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, 'Valor líquido'), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valorLiquido))))),
-        dados.tomadas.length ? contador : null] : []),
+        temNotas && busca ? contador : null] : []),
       cabecalho, ul, semItens),
   };
 }

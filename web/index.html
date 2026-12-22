@@ -23,6 +23,7 @@
   <link rel="modulepreload" href="/js/store.js">
   <link rel="modulepreload" href="/js/rascunho.js">
   <link rel="modulepreload" href="/js/corrigir.js">
+  <link rel="modulepreload" href="/js/trocar-empresa.js">
   <link rel="modulepreload" href="/js/cnpj.js">
   <link rel="modulepreload" href="/js/views/entrar.js">
   <link rel="modulepreload" href="/js/views/inicio.js">
@@ -58,11 +59,12 @@
     <h1 id="titulo" class="topo-titulo">Nota Sem Stress</h1>
     <span id="selo-ambiente" class="selo selo-teste" hidden>Testes</span>
   </header>
-  <a id="empresa-ativa" class="empresa-ativa" href="#/empresas" hidden>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a1 1 0 011-1h9a1 1 0 011 1v16M15 9h4a1 1 0 011 1v11M3 21h18M8 8h3M8 12h3M8 16h3"/></svg>
+  <button type="button" id="empresa-ativa" class="empresa-ativa" aria-haspopup="dialog" hidden>
+    <span class="ctx-avatar" aria-hidden="true"></span>
     <span class="ctx-corpo"><span class="ctx-nome">Empresa</span><span class="ctx-doc"><span class="ctx-cnpj"></span><span class="ctx-proc" hidden>por procuração</span><span class="selo ctx-ambiente" hidden></span></span></span>
-    <span class="ctx-trocar">Trocar<span class="visualmente-oculto"> de empresa</span></span>
-  </a>
+    <span class="ctx-trocar">Trocar</span>
+    <svg class="ctx-setas" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+  </button>
   <div id="faixa-demo" class="faixa-demo" role="note" hidden>
     <strong>Demonstração:</strong> Receita simulada, nenhuma nota é real.
   </div>
@@ -85,6 +87,7 @@
     <a href="#/conta" data-aba="conta" class="so-computador"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0M17 3l4 4"/></svg><span>Conta</span></a>
   </nav>
   <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+  <div id="anuncio" class="visualmente-oculto" role="status" aria-live="polite"></div>
   <noscript>O Nota Sem Stress precisa de JavaScript ativado.</noscript>
   <script type="module" src="/js/app.js"></script>
 </body>

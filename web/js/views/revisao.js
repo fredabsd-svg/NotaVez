@@ -164,6 +164,7 @@ export async function tela({ id }) {
     botao.disabled = true;
     const espera = h('div', { role: 'alert', 'aria-busy': 'true' }, carregando('Enviando para a Receita… Não feche o aplicativo.'));
     corpo.replaceChildren(espera);
+    estado.emitindo = true; // até a resposta da Receita, o app não troca de empresa
     try {
       const res = await api('POST', `/api/notas/${id}/emitir`, { versao: nota.versao, revisao: validacao.revisao });
       conferirContexto(ctx);
@@ -178,6 +179,11 @@ export async function tela({ id }) {
       }
       // Falha de rede DURANTE o envio: não sabemos se chegou. A tela de resultado consulta a situação.
       estado.ultimoResultado = null;
+    } finally { estado.emitindo = false; }
+    // A empresa mudou no meio (outra aba, sessão): a nota segue na empresa dela, e o resultado não abre na empresa errada.
+    if (contextoConta().chave !== ctx.chave) {
+      aviso(`A nota enviada é de ${perfil.perfil.nome || 'outra empresa'}. Confira o resultado em Notas daquela empresa antes de emitir de novo.`, 12000);
+      return;
     }
     ir(`/nota/${id}/resultado`, { substituir: true });
   });

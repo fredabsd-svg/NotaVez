@@ -1,4 +1,4 @@
-import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, data, dataHora, buscaComSugestoes } from '../ui.js';
+import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, data, dataHora, buscaComSugestoes, plural } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { buscarMunicipio } from '../store.js';
 import { estado, carregarConta, ir } from '../app.js';
@@ -310,7 +310,13 @@ export async function tela(_params, query = {}) {
       h('p', {}, `${dataHora(dados.receita.recusadaEm)}${dados.receita.recusaMotivo ? `: ${dados.receita.recusaMotivo}` : '.'}`),
       h('p', {}, 'Enquanto a procuração eletrônica NFS-e para o escritório não estiver vigente, as notas desta empresa serão recusadas. Confira no Portal de Serviços da Receita e consulte de novo.'),
       h('a', { class: 'btn btn-pequeno', href: '#certificado', onclick: (e) => { e.preventDefault(); document.getElementById('certificado')?.scrollIntoView({ behavior: 'smooth' }); } }, 'Ver a procuração')) : null,
-    h('section', { class: 'cartao' }, h('h2', { style: 'font-size:19px;margin-top:0' }, dados.elegibilidade.podeEmitir ? (recusada ? 'Dados prontos para emitir' : 'Tudo pronto para emitir') : 'O que falta para emitir'), checklist(dados.elegibilidade)),
+    // Tudo certo ocupa uma linha (os itens abrem num toque); com pendência, a lista fica à vista.
+    dados.elegibilidade.podeEmitir
+      ? h('details', { class: 'cartao cartao-pronto' },
+        h('summary', {}, h('span', { class: 'ok', 'aria-hidden': 'true' }, '✓'), h('strong', {}, recusada ? 'Dados prontos para emitir' : 'Tudo pronto para emitir'),
+          h('span', { class: 'suave' }, plural(dados.elegibilidade.itens.length, 'item conferido', 'itens conferidos'))),
+        checklist(dados.elegibilidade))
+      : h('section', { class: 'cartao' }, h('h2', { style: 'font-size:19px;margin-top:0' }, 'O que falta para emitir'), checklist(dados.elegibilidade)),
     // Sem certificado (nem procuração), ele é o primeiro passo: vem antes dos dados fiscais.
     certPendente ? null : [h('h3', {}, 'Dados fiscais'), formPerfil],
     h('h3', { id: 'certificado' }, 'Certificado digital'),
