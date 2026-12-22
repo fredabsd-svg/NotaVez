@@ -34,7 +34,7 @@ O escopo `gmail.send` é considerado sensível pelo Google. Enquanto o app não 
    - URI de redirecionamento: plataforma **Web**, com o endereço de retorno da Microsoft.
 3. Na **Visão geral**, copie o **ID do aplicativo (cliente)**.
 4. Em **Certificados e segredos › Novo segredo do cliente**, crie o segredo e copie o **Valor** (não o "ID do segredo"). Anote a validade (no máximo 24 meses): antes de vencer, crie outro e troque na Vercel.
-5. Em **Permissões de API › Adicionar uma permissão › Microsoft Graph › Permissões delegadas**, marque `Mail.Send`, `User.Read`, `offline_access`, `openid`, `email` e `profile`. Depois clique em **Conceder consentimento do administrador para <sua empresa>**.
+5. Em **Permissões de API › Adicionar uma permissão › Microsoft Graph › Permissões delegadas**, marque `Mail.Send`, `User.Read`, `offline_access`, `openid`, `email` e `profile`, e também `Files.ReadWrite` (usada só pela cópia das notas no OneDrive, em Conta › Salvar no OneDrive). Depois clique em **Conceder consentimento do administrador para <sua empresa>**. O OneDrive usa o mesmo app e o mesmo endereço de retorno: não há outro cadastro a fazer.
 
 No Microsoft 365 de **outra** empresa, o administrador daquela empresa pode precisar aprovar o app na primeira conexão (a Microsoft limita o consentimento de usuários a apps de editores não verificados).
 

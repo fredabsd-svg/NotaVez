@@ -445,3 +445,29 @@ CREATE TABLE IF NOT EXISTS acbr_tokens (
   falha_mensagem TEXT,
   atualizado_em TEXT NOT NULL
 );
+
+-- Cópia das notas no OneDrive da conta (Microsoft Graph, permissão Files.ReadWrite). A conexão guarda só o refresh token
+-- (cifrado). A cada hora, os XML e PDF novos vão para <pasta>/<Empresa - CNPJ>/<tipo>/<AAAA-MM>/.
+CREATE TABLE IF NOT EXISTS onedrive_config (
+  usuario_id TEXT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+  dados_cifrados TEXT NOT NULL,      -- {conta, nome, refreshToken}
+  pasta_raiz TEXT NOT NULL DEFAULT 'Nota Sem Stress',
+  ativo INTEGER NOT NULL DEFAULT 1,
+  conectado_em TEXT NOT NULL,
+  ultima_exportacao_em TEXT,
+  exportando_ate TEXT,
+  ultimo_erro_cifrado TEXT,
+  ultimo_erro_em TEXT,
+  atualizado_em TEXT NOT NULL
+);
+-- O que já foi copiado (registro técnico: se sumir, os arquivos só são enviados de novo, substituindo os mesmos).
+CREATE TABLE IF NOT EXISTS onedrive_envios (
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  origem TEXT NOT NULL,              -- nfse_prestada | nfse_tomada | nfe_entrada | nfe_saida
+  ref_id TEXT NOT NULL,
+  arquivo TEXT NOT NULL,             -- xml | pdf
+  situacao TEXT,                     -- situação da nota no envio (uma nota cancelada depois é enviada de novo)
+  bytes INTEGER,
+  enviado_em TEXT NOT NULL,
+  PRIMARY KEY (prestador_id, origem, ref_id, arquivo)
+);

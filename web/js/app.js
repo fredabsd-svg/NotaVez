@@ -16,6 +16,7 @@ import * as instalar from './views/instalar.js';
 import * as empresas from './views/empresas.js';
 import * as tomadas from './views/tomadas.js';
 import * as nfeRecebidas from './views/nfe-recebidas.js';
+import * as onedrive from './views/onedrive.js';
 import * as assistida from './views/assistida.js';
 import * as procurador from './views/procurador.js';
 import * as assistente from './views/assistente.js';
@@ -54,6 +55,7 @@ const rotas = [
   ['/tomadas/:id', tomadas.detalhe],
   ['/nfe-recebidas', nfeRecebidas.lista],
   ['/nfe-recebidas/:id', nfeRecebidas.detalhe],
+  ['/onedrive', onedrive.tela],
   ['/assistente', assistente.tela],
   ['/assistente/configurar', assistente.configurar],
   ['/assistente/:id', assistente.tela],
@@ -73,7 +75,7 @@ function lembrarEmpresa(id) {
 }
 
 // Telas que funcionam sem uma empresa escolhida.
-const SEM_EMPRESA = new Set(['/entrar', '/conta', '/instalar', '/empresas', '/empresas/nova', '/empresas/lote', '/backup', '/email', '/procurador', '/assistente', '/assistente/configurar']);
+const SEM_EMPRESA = new Set(['/entrar', '/conta', '/instalar', '/empresas', '/empresas/nova', '/empresas/lote', '/backup', '/email', '/onedrive', '/procurador', '/assistente', '/assistente/configurar']);
 
 export const estado = { conta: null, inicio: null };
 
