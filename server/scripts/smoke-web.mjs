@@ -275,6 +275,7 @@ try {
   await page.locator('#empresa-ativa').click();
   const troca = page.getByRole('dialog', { name: 'Trocar de empresa' });
   await troca.waitFor();
+  await troca.getByRole('option').nth(1).waitFor(); // a lista chega do servidor
   assert.equal(await troca.getByRole('option').count(), 2);
   await troca.getByRole('combobox').fill('consult');
   await troca.getByText('1 empresa encontrada').waitFor();
