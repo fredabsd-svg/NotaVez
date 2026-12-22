@@ -16,7 +16,8 @@
     "gerar-chave": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
     "backup": "node scripts/backup.mjs",
     "migrar": "node scripts/migrar.mjs",
-    "test:web": "node scripts/smoke-web.mjs"
+    "test:web": "node scripts/smoke-web.mjs",
+    "versao-web": "node scripts/versao-sw.mjs"
   },
   "license": "MIT",
   "dependencies": {

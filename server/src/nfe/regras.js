@@ -43,7 +43,7 @@ export const nomeEvento = (codigo) => (codigo ? EVENTOS_CONHECIDOS[codigo] ?? `E
 // Situação da manifestação (o que falta fazer) e situação da nota (autorizada ou cancelada) são mostradas separadas.
 export const ROTULO_SITUACAO = {
   cancelada: 'Cancelada pelo emitente', confirmada: 'Confirmada', desconhecida: 'Desconhecida', nao_realizada: 'Operação não realizada',
-  ciencia: 'Ciência (falta a conclusiva)', sem_manifestacao: 'Sem manifestação',
+  ciencia: 'Ciência (falta a conclusiva)', sem_manifestacao: 'Sem manifestação', terceiro: 'De terceiros (a empresa não é a destinatária)',
 };
 export const SITUACOES_PENDENTES = ['sem_manifestacao', 'ciencia'];
 

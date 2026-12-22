@@ -13,6 +13,9 @@ nota e permite manifestar uma a uma ou em lote.
   do escritório vale só para a NFS-e: empresas por procuração precisam enviar também o certificado próprio
   (Dados da empresa › Certificado). O certificado é enviado à ACBr uma vez e de novo só quando muda.
 - **Cadastro na ACBr:** razão social, endereço e e-mail vêm da base pública do CNPJ na ativação; o e-mail pode ser trocado.
+- **Notas de terceiros:** a SEFAZ também entrega a NF-e à transportadora e aos CNPJ autorizados a baixar o XML (autXML, comum
+  em escritórios de contabilidade). Quando o XML completo traz outro destinatário, a nota fica em "Todas" com o selo "De
+  terceiros", sem prazo nem manifestação.
 - **Ciência automática:** opcional e desligada por padrão. Registra a Ciência em toda nota que chegar (libera o XML
   completo e o DANFE), mas **nunca** a manifestação conclusiva. Cada Ciência consome 1 crédito da ACBr.
 
@@ -35,7 +38,17 @@ nota e permite manifestar uma a uma ou em lote.
 - Cada manifestação é gravada como "enviando" **antes** de chamar a ACBr, e um índice único impede duas iguais em
   andamento ou registradas (duplo clique, duas abas, lote repetido).
 - Queda de conexão depois de a ACBr registrar: o app não reenvia; na tentativa seguinte confere com a ACBr e mostra o
-  resultado (teste "queda de conexão depois de a ACBr registrar").
+  resultado (teste "queda de conexão depois de a ACBr registrar"). Envio interrompido no meio vira resultado incerto depois
+  de 10 minutos e passa pela mesma conferência; sem conseguir conferir, nada é enviado. Nos 10 minutos depois de um envio
+  sem resposta, nenhum outro é aceito para a mesma nota (ele ainda pode chegar à ACBr).
+- Só uma manifestação conclusiva por nota fica em andamento de cada vez, mesmo de tipos diferentes e em duas instâncias.
+- A configuração da busca só vale como confirmada depois da resposta da ACBr. Backup restaurado ou resposta perdida: a
+  leitura seguinte envia o cadastro, o certificado e a automação de novo.
+- Um documento que falha não trava os outros: ele espera cada vez mais (até um dia) para ser tentado de novo, e a rodada
+  automática começa pela empresa que espera há mais tempo desde a última tentativa.
+- **Empresa, conta ou certificado removidos do app:** a busca e a Ciência automáticas do CNPJ são desligadas na ACBr (o
+  cadastro e o certificado continuam lá, porque outro app da mesma conta ACBr pode usá-los). Se a ACBr não responder, o CNPJ
+  (cifrado, sem vínculo com a conta) fica numa fila que a rodada automática repete até conseguir.
 - Token da ACBr: a ACBr emite no máximo 4 por hora; o token fica cifrado no banco e é compartilhado, com trava.
 - O mesmo CNPJ não fica ativo em duas contas (a conta ACBr do servidor é uma só).
 - Chave de acesso, emitente, justificativas e XML ficam cifrados (AES-256-GCM); a chave tem índice cego. Na API e nas

@@ -206,7 +206,8 @@ test('fila já lida por versão anterior (só tomadas) é relida uma única vez 
   const fora = sefin.adicionarTomada({ prestador: EMPRESA, tomador: CLIENTE, valor: '120.00', competencia: mesPassado() });
   // Estado deixado pela versão anterior: fila toda lida, só as tomadas guardadas.
   const p = await app.ctx.repo.prestador(empresaId);
-  await app.ctx.repo.gravarDistribuicao(p.id, p.ambiente, p.documento, fora.nsu);
+  const tentativa = await app.ctx.repo.registrarTentativaAdn(p.id, p.ambiente, p.documento);
+  await app.ctx.repo.gravarDistribuicao(p.id, p.ambiente, p.documento, fora.nsu, tentativa);
   await app.ctx.db.run('UPDATE distribuicao_dfe SET leitura = 1 WHERE prestador_id = ?', p.id);
   assert.equal((await app.ctx.repo.distribuicao(p.id, p.ambiente, p.documento)).leitura, 1);
 
@@ -414,8 +415,8 @@ test('de hora em hora: rodízio pela consulta mais antiga, pula quem está em di
 
   // Duas ficaram para trás: só elas são consultadas, e a mais antiga vai primeiro na fila.
   const [maisAntiga, antiga] = [empresas.at(-1), empresas[0]];
-  await db.run("UPDATE distribuicao_dfe SET sincronizado_em = '2020-01-01T00:00:00.000Z' WHERE prestador_id = ?", maisAntiga.id);
-  await db.run("UPDATE distribuicao_dfe SET sincronizado_em = '2021-06-01T00:00:00.000Z' WHERE prestador_id = ?", antiga.id);
+  await db.run("UPDATE distribuicao_dfe SET sincronizado_em = '2020-01-01T00:00:00.000Z', tentativa_em = '2020-01-01T00:00:00.000Z' WHERE prestador_id = ?", maisAntiga.id);
+  await db.run("UPDATE distribuicao_dfe SET sincronizado_em = '2021-06-01T00:00:00.000Z', tentativa_em = '2021-06-01T00:00:00.000Z' WHERE prestador_id = ?", antiga.id);
   const ordem = [];
   const original = repo.distribuicao;
   repo.distribuicao = async (...args) => { ordem.push(args[0]); return original(...args); };

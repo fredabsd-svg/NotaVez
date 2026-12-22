@@ -1,6 +1,6 @@
 // Notas tomadas: NFS-e que fornecedores emitiram para a empresa ativa,
 // baixadas do Ambiente de Dados Nacional com o certificado da empresa.
-import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv } from '../ui.js';
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { comCache } from '../store.js';
 import { ir, estado } from '../app.js';
@@ -9,7 +9,6 @@ import { periodoDaRota, paramsDaRota, paramsDaApi, temPeriodo, rotuloPeriodo, pe
 import { baixarEmLote } from '../lote.js';
 import { trocaRecebidas } from './nfe-recebidas.js';
 
-const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const mesAtual = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
 const selo = (t) => h('span', { class: `situacao s-${t.situacao}` }, t.situacao === 'cancelada' ? 'Cancelada' : 'Válida');
 
@@ -72,7 +71,8 @@ export async function lista(_, query) {
     visiveisAgora = visiveis;
     exportar.hidden = !visiveis.length;
     lote.atualizar();
-    contador.textContent = plural(visiveis.length, 'nota', 'notas');
+    // Sem busca, a contagem já está nos totais.
+    contador.textContent = s ? plural(visiveis.length, 'nota encontrada', 'notas encontradas') : '';
     ul.replaceChildren(...visiveis.map(item));
     cabecalho.hidden = !visiveis.length;
     semItens.replaceChildren(...(visiveis.length ? [] : [dados.tomadas.length
@@ -83,14 +83,16 @@ export async function lista(_, query) {
   }
   mostrar();
 
-  const buscar = h('button', { class: 'btn btn-primario', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas na Receita');
+  // Com notas na tela, a lista é o assunto: a busca (que já é automática) fica discreta ao lado da data da última.
+  const temNotas = dados.tomadas.length > 0;
+  const buscar = h('button', { class: temNotas ? 'btn btn-pequeno' : 'btn btn-primario', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas na Receita');
   buscar.addEventListener('click', async () => {
     buscar.disabled = true;
     try {
       const r = await api('POST', '/api/tomadas/sincronizar', {});
       // A mesma busca traz as notas tomadas e as que a empresa emitiu fora do app.
       aviso(resumoDaBusca(r), 6000);
-      window.dispatchEvent(new HashChangeEvent('hashchange')); // recarrega a lista
+      recarregarTela(buscar);
     } catch (e) {
       aviso(e instanceof ErroApi && e.status === 0 ? 'Sem internet: a busca de notas tomadas precisa de conexão.' : e.message, 7000);
     } finally { buscar.disabled = false; }
@@ -113,9 +115,9 @@ export async function lista(_, query) {
     node: h('div', {},
       // NFS-e (serviços) e NF-e (mercadorias) recebidas ficam na mesma aba.
       trocaRecebidas('nfse'),
-      h('p', { class: 'suave' }, 'Notas de serviço que fornecedores emitiram para esta empresa, baixadas do Ambiente de Dados Nacional da NFS-e.'),
+      temNotas ? null : h('p', { class: 'suave' }, 'Notas de serviço que fornecedores emitiram para esta empresa, baixadas do Ambiente de Dados Nacional da NFS-e.'),
       dados.temCertificado
-        ? h('div', {}, buscar, s.recusadaEm ? h('p', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a busca de ${dataHora(s.recusadaEm)}${s.recusaMotivo ? `: ${s.recusaMotivo}` : '.'}${dados.porProcuracao ? ' Confira a procuração desta empresa.' : ''}`) : null,
+        ? h('div', { class: temNotas ? 'busca-receita' : null }, buscar, s.recusadaEm ? h('p', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a busca de ${dataHora(s.recusadaEm)}${s.recusaMotivo ? `: ${s.recusaMotivo}` : '.'}${dados.porProcuracao ? ' Confira a procuração desta empresa.' : ''}`) : null,
           h('p', { class: 'suave' }, s.sincronizadoEm ? `Última busca: ${dataHora(s.sincronizadoEm)}${dados.porProcuracao ? ', por procuração' : ''}. O app busca sozinho de hora em hora.`
           : `Ainda não buscamos as notas desta empresa${dados.porProcuracao ? ' (a busca usa o certificado do escritório, por procuração)' : ''}. A busca automática acontece de hora em hora, ou toque no botão acima.`))
         : dados.porProcuracao
@@ -138,7 +140,7 @@ export async function lista(_, query) {
           h('div', { class: `painel${moeda(dados.totais.valor).length > 13 ? ' uma-coluna' : ''}` },
             h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, 'Valor dos serviços'), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valor))),
             h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, 'Valor líquido'), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valorLiquido))))),
-        dados.tomadas.length ? contador : null] : []),
+        temNotas && busca ? contador : null] : []),
       cabecalho, ul, semItens),
   };
 }

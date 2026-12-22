@@ -171,6 +171,36 @@ try {
   assert.equal(soCompetencia?.rascunho?.competencia, '2026-08-15', 'rascunho só com a competência chega à conta');
   assert.ok(!await app.ctx.repo.notaPorId(idVazio), 'rascunho em branco abandonado não vai para a conta');
 
+  // Serviço escolhido com a rede lenta, enquanto a pessoa digita o valor: vale o que ela digitou, e o serviço fica.
+  await page.route('**/api/**', async (r) => { await new Promise((ok) => { setTimeout(ok, 150); }); await r.continue(); });
+  await page.goto(`${base}/#/nova`); await page.getByLabel(/^Competência/).waitFor();
+  await page.getByRole('button', { name: 'Teste', exact: true }).click();
+  const campoValor = page.getByLabel(/^Valor do serviço/);
+  assert.equal(await campoValor.inputValue(), '150,00', 'sem valor digitado, entra o de costume do serviço');
+  await campoValor.fill('');
+  await campoValor.pressSequentially('1.300', { delay: 60 });
+  await page.getByText('R$ 1.300,00').waitFor();
+  await page.getByRole('button', { name: 'Teste', exact: true }).click(); // tocar de novo no serviço não troca o valor digitado
+  assert.equal(await campoValor.inputValue(), '1.300');
+  const idValor = page.url().split('/nota/')[1];
+  await page.getByText('Salvo na sua conta').waitFor();
+  const comValor = await app.ctx.repo.notaPorId(idValor);
+  assert.deepEqual([comValor.rascunho.valor, comValor.rascunho.servicoId], ['1300.00', servico.id]);
+  // Cidade digitada e não escolhida na lista: a revisão não segue com a cidade errada.
+  await page.getByText('Local da prestação e outras opções').click();
+  await page.getByRole('combobox', { name: /Cidade onde o serviço foi prestado/ }).fill('Rio de Janeiro');
+  await page.getByRole('button', { name: 'Revisar nota' }).click();
+  await page.getByText('Escolha a cidade na lista, ou apague para usar a do seu perfil.').waitFor();
+  await page.getByRole('option', { name: 'Rio de Janeiro - RJ', exact: true }).waitFor();
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /^Rio de Janeiro - RJ$/.test(document.activeElement.value));
+  await page.unroute('**/api/**');
+  // "Descartar rascunho" apaga na conta, e não só na tela.
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Descartar rascunho' }).click();
+  await page.getByText('Rascunho descartado.').waitFor();
+  assert.ok(!await app.ctx.repo.notaPorId(idValor), 'o rascunho descartado sai da conta');
+
   // Emissão assistida: roteiro para o Emissor Nacional, copiar campo e trazer o XML emitido lá.
   const assistida = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id, valor: '275,00' } })).nota;
   await page.goto(`${base}/#/nota/${assistida.id}/revisao`);
@@ -236,14 +266,89 @@ try {
   await page.locator('.linha-nota', { hasText: '820,00' }).click();
   await page.getByRole('heading', { name: 'Cancelada', exact: true }).waitFor();
   await page.getByRole('link', { name: 'Ver DANFSe' }).waitFor();
-  // Trocar de empresa pela barra do topo mantém a área: de Notas de uma para Notas da outra.
-  await page.goto(`${base}/#/notas`);
+  // Troca rápida pela barra da empresa: painel sobre a tela, busca, e a pessoa continua na mesma área e no mesmo mês.
+  const notaDaMei = page.url();
+  assert.match(notaDaMei, /#\/notas\/[\w-]+$/);
+  const mesAtual = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
+  await page.goto(`${base}/#/notas?situacao=emitida&mes=${mesAtual}`);
   await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
   await page.locator('#empresa-ativa').click();
-  await page.getByText('2 de 2 empresas').waitFor();
-  await page.getByRole('button', { name: /CONSULTORIA FICTICIA LTDA/ }).click();
+  const troca = page.getByRole('dialog', { name: 'Trocar de empresa' });
+  await troca.waitFor();
+  await troca.getByRole('option').nth(1).waitFor(); // a lista chega do servidor
+  assert.equal(await troca.getByRole('option').count(), 2);
+  await troca.getByRole('combobox').fill('consult');
+  await troca.getByText('1 empresa encontrada').waitFor();
+  await troca.getByRole('option', { name: /CONSULTORIA FICTICIA LTDA/ }).click();
   await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
-  assert.match(page.url(), /#\/notas$/, 'continua em Notas depois de trocar de empresa');
+  await troca.waitFor({ state: 'detached' });
+  assert.match(page.url(), new RegExp(`#/notas\\?situacao=emitida&mes=${mesAtual}$`), 'continua em Notas, no mesmo mês, depois de trocar de empresa');
+  // Voltar para um registro da outra empresa: mostra a área da empresa de agora, não "não encontrado".
+  await page.evaluate(() => history.back());
+  await page.getByText('Aquela tela era de outra empresa.', { exact: false }).waitFor();
+  await page.waitForFunction(() => location.hash === '#/notas');
+  await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  // Só pelo teclado: Ctrl+K, seta e Enter. Duas trocas quase juntas: vale a última.
+  await page.keyboard.press('Control+k');
+  await troca.waitFor();
+  await page.keyboard.press('Escape');
+  await troca.waitFor({ state: 'detached' });
+  const ids = Object.fromEntries((await app.ctx.db.all('SELECT id, nome FROM prestadores')).map((p) => [p.nome, p.id]));
+  const primeiraTroca = await page.evaluate(async ([mei, consultoria]) => {
+    const a = await import('/js/app.js');
+    const r = await Promise.all([a.entrarNaEmpresa(mei), a.entrarNaEmpresa(consultoria, '/notas')]);
+    return { r, aberta: a.estado.conta.prestadorId };
+  }, [ids['EMPRESA FICTICIA SMOKE MEI'], ids['CONSULTORIA FICTICIA LTDA']]);
+  assert.deepEqual(primeiraTroca, { r: [false, true], aberta: ids['CONSULTORIA FICTICIA LTDA'] }, 'a troca mais nova prevalece');
+  // Duas abas, cada uma na sua empresa: recarregar uma não a leva para a empresa da outra.
+  const aba2 = await ctx.newPage();
+  await aba2.goto(`${base}/#/`);
+  await aba2.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
+  await aba2.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id); }, ids['EMPRESA FICTICIA SMOKE MEI']);
+  await page.reload();
+  await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
+  await aba2.reload();
+  await aba2.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
+  await aba2.close();
+  // Retenção digitada na tela chega ao rascunho (e à nota): INSS calculado, IRRF digitado com ponto de milhar.
+  await page.goto(`${base}/#/nova`); await page.getByLabel(/^Valor do serviço/).fill('10.000,00');
+  await page.getByText('Retenções federais').first().click();
+  await page.getByLabel(/^IRRF retido/).fill('1.150,00');
+  await page.getByRole('button', { name: /11%/ }).click();
+  await page.getByText('Salvo na sua conta').waitFor();
+  assert.deepEqual((({ irrf, cp }) => ({ irrf, cp }))((await app.ctx.repo.notaPorId(page.url().split('/nota/')[1])).rascunho.retencoesFederais), { irrf: '1150.00', cp: '1100.00' });
+  // O que o app não consegue ler não vira outro valor em silêncio: a revisão não segue, e o campo diz o que corrigir.
+  const revisarNota = () => page.getByRole('button', { name: 'Revisar nota' }).click();
+  await page.getByLabel(/^Competência/).fill('30/11/202');
+  await revisarNota(); await page.getByText('Confira a data (dd/mm/aaaa, não futura)').waitFor();
+  await page.getByLabel(/^Competência/).fill('01/12/2026');
+  await page.getByLabel(/^Alíquota do ISS/).fill('375');
+  await revisarNota(); await page.getByText('Não entendi este percentual.').waitFor();
+  await page.getByLabel(/^Alíquota do ISS/).fill('');
+  await page.getByLabel(/^IRRF retido/).fill('1.1500,00');
+  await revisarNota(); await page.getByText('Não entendi este valor.').waitFor();
+  assert.match(page.url(), /#\/nota\/[\w-]+$/, 'continua no rascunho');
+  await page.getByLabel(/^IRRF retido/).fill('1.150,00');
+  await page.getByText('Não entendi este valor.').waitFor({ state: 'hidden' });
+  // Fechar o painel no meio da troca cancela a troca; uma busca que termina por trás não o fecha.
+  await page.goto(`${base}/#/notas`); await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.route('**/api/conta?empresa=*', async (r) => { await new Promise((ok) => { setTimeout(ok, 900); }); await r.continue(); });
+  await page.keyboard.press('Control+k'); await troca.waitFor();
+  await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+  assert.ok(await troca.isVisible(), 'redesenhar a tela por trás não fecha o painel');
+  await troca.getByRole('option', { name: /EMPRESA FICTICIA SMOKE MEI/ }).click();
+  await troca.getByText(/^Abrindo/).waitFor();
+  await troca.getByRole('button', { name: 'Fechar' }).click();
+  // Pelo teclado, com texto na busca: Esc também cancela (e não só limpa a busca).
+  await page.keyboard.press('Control+k'); await troca.waitFor();
+  await troca.getByRole('combobox').fill('smoke'); await page.keyboard.press('Enter');
+  await troca.getByText(/^Abrindo/).waitFor(); await page.keyboard.press('Escape'); await troca.waitFor({ state: 'detached' });
+  await page.waitForTimeout(1300);
+  assert.equal(await page.evaluate(async () => (await import('/js/app.js')).estado.conta.prestadorId), ids['CONSULTORIA FICTICIA LTDA'], 'troca cancelada não acontece depois');
+  await page.unroute('**/api/conta?empresa=*');
+  // Com uma nota a caminho da Receita, o app não troca de empresa.
+  const recusa = await page.evaluate(async (id) => { const a = await import('/js/app.js'); a.estado.emitindo = true; try { await a.entrarNaEmpresa(id); return null; } catch (e) { return e.message; } finally { a.estado.emitindo = false; } }, ids['EMPRESA FICTICIA SMOKE MEI']);
+  assert.match(recusa, /Aguarde a resposta da Receita/);
   // Escritório: busca de todas as empresas de uma vez (a segunda usa o certificado do escritório, por procuração).
   await page.goto(`${base}/#/empresas`);
   // A lista de empresas começa pelo certificado do escritório, com quantas empresas o usam.
@@ -310,7 +415,7 @@ try {
   await page.getByText('Responsável fictício de teste', { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.violacoesCsp), []);
   assert.deepEqual(erros, []);
-  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, troca de empresa na mesma área, busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
+  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, troca rápida de empresa (mesma área e mês, teclado, Voltar), busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
 } catch (e) {
   if (page) {
     await mkdir('test-results', { recursive: true });

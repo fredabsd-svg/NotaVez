@@ -65,6 +65,12 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
     return texto;
   }
 
+  async function semNotaEmEnvio(usuarioId) {
+    const r = await db.get(`SELECT count(*) AS n FROM notas n JOIN prestadores p ON p.id = n.prestador_id
+      WHERE p.usuario_id = ? AND n.situacao = 'enviando' AND n.processamento_ate > ?`, usuarioId, agora());
+    if (Number(r?.n)) throw conflito('Há nota sendo enviada à Receita agora. Aguarde o resultado e tente de novo. Nada foi alterado.', 'BACKUP_NOTA_EM_ENVIO');
+  }
+
   // Mantém o arquivo dos backups mais recentes; os mais antigos ficam só no histórico.
   async function aplicarRetencao(usuarioId) {
     const lista = await db.all("SELECT id, tipo, situacao, criado_em FROM backups WHERE usuario_id = ? ORDER BY criado_em DESC, id DESC", usuarioId);
@@ -242,9 +248,7 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
         if (conflitos.total) {
           throw conflito('Parte destes dados já existe em outra conta deste servidor (por exemplo, a conta de onde o backup saiu). Restaure na conta de origem. Nada foi alterado.', 'BACKUP_CONFLITO');
         }
-        const emEnvio = await db.get(`SELECT count(*) AS n FROM notas n JOIN prestadores p ON p.id = n.prestador_id
-          WHERE p.usuario_id = ? AND n.situacao = 'enviando' AND n.processamento_ate > ?`, usuarioId, agora());
-        if (Number(emEnvio?.n)) throw conflito('Há nota sendo enviada à Receita agora. Aguarde o resultado e tente de novo. Nada foi alterado.', 'BACKUP_NOTA_EM_ENVIO');
+        await semNotaEmEnvio(usuarioId);
         // 2) Backup de segurança do estado atual (mesma senha), verificado e guardado ANTES de mexer.
         try {
           seguranca = (await gerarEGuardar(usuarioId, senha, 'seguranca', b.id)).backup;
@@ -255,6 +259,8 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
         // 3) Restauração atômica: apaga, insere, relê e confere; só então COMMIT.
         const empresasAntes = (await db.all('SELECT id FROM prestadores WHERE usuario_id = ?', usuarioId)).map((p) => p.id);
         const verificacao = await db.transacao(async () => {
+          // De novo aqui dentro: um envio pode ter começado enquanto o backup de segurança era feito.
+          await semNotaEmEnvio(usuarioId);
           await aplicarPlano(db, usuarioId, plano, { sondas });
           await sondas.antesDaVerificacao?.(db);
           return await verificarRestauracao(db, usuarioId, plano, { app });
@@ -268,7 +274,7 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
           await auditar(db, { usuarioId, acao: 'backup.restaurado', entidade: 'backup', entidadeId: b.id, detalhes: { seguranca: seguranca.id, contagens: verificacao.contagens, segundos }, ip });
           if (b.tipo === 'enviado') await aplicarRetencao(usuarioId);
         } catch (e) { console.error(`[backup] restauração concluída; falha secundária: ${e?.message || e}`); }
-        return { ok: true, seguranca: publico(seguranca), contagens: verificacao.contagens, avisos: plano.avisos, segundos };
+        return { ok: true, seguranca: publico(seguranca), contagens: verificacao.contagens, avisos: [...plano.avisos, ...verificacao.avisos], segundos };
       } catch (e) {
         if (concluida) throw e; // não acontece: o bloco acima não lança
 

@@ -28,6 +28,9 @@ function zip(buf) {
 }
 const lerXml = (arquivos, caminho) => (arquivos[caminho] ? strFromU8(arquivos[caminho]) : '');
 
+// Atributos de cada <tag …>, em qualquer ordem: o Excel escreve Id antes de Target, e outros programas o contrário.
+const tags = (xml, nome) => [...xml.matchAll(new RegExp(`<${nome}\\s((?:[^>"]|"[^"]*")*)>`, 'g'))].map((m) => Object.fromEntries([...m[1].matchAll(/([\w:]+)="([^"]*)"/g)].map((a) => [a[1], a[2]])));
+
 // ---------------------------------------------------------------- Excel (.xlsx)
 function colunaParaIndice(ref) {
   const letras = String(ref).match(/^[A-Z]+/)?.[0] || 'A';
@@ -49,16 +52,16 @@ function planilhaXlsx(buf) {
     .map((m) => desfazer([...m[1].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join('')));
   // Estilos de data: formatos internos 14–22 e 45–47, ou formatos próprios com dia/mês/ano.
   const estilos = lerXml(a, 'xl/styles.xml');
-  const formatosProprios = new Map([...estilos.matchAll(/<numFmt\s+numFmtId="(\d+)"\s+formatCode="([^"]*)"/g)].map((m) => [Number(m[1]), desfazer(m[2])]));
+  const formatosProprios = new Map(tags(estilos, 'numFmt').map((f) => [Number(f.numFmtId), desfazer(f.formatCode || '')]));
   const xfs = estilos.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] || '';
   const ehData = [...xfs.matchAll(/<xf\b[^>]*?numFmtId="(\d+)"/g)].map((m) => {
     const id = Number(m[1]);
     const f = formatosProprios.get(id);
     return (id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (!!f && /[dy]/i.test(f.replace(/"[^"]*"|\[[^\]]*\]/g, '')));
   });
-  const rels = new Map([...lerXml(a, 'xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/g)].map((m) => [m[1], m[2]]));
-  const abas = [...lerXml(a, 'xl/workbook.xml').matchAll(/<sheet\b[^>]*\bname="([^"]*)"[^>]*\br:id="([^"]+)"/g)]
-    .map((m) => ({ nome: desfazer(m[1]), caminho: `xl/${String(rels.get(m[2]) || '').replace(/^\/?xl\//, '').replace(/^\//, '')}` }));
+  const rels = new Map(tags(lerXml(a, 'xl/_rels/workbook.xml.rels'), 'Relationship').map((r) => [r.Id, r.Target]));
+  const abas = tags(lerXml(a, 'xl/workbook.xml'), 'sheet')
+    .map((f) => ({ nome: desfazer(f.name || ''), caminho: `xl/${String(rels.get(f['r:id']) || '').replace(/^\/?xl\//, '').replace(/^\//, '')}` }));
   const saida = [];
   for (const aba of abas) {
     const xml = lerXml(a, aba.caminho);

@@ -81,6 +81,11 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     return payload;
   });
 
+  // "Excluir" sem corpo, mas anunciado como JSON (versões do app ainda guardadas nos aparelhos): sem isto, 400.
+  app.addHook('onRequest', async (req) => {
+    if (req.method === 'DELETE' && !Number(req.headers['content-length'] || 0) && !req.headers['transfer-encoding']) delete req.headers['content-type'];
+  });
+
   // Proteção CSRF: toda alteração exige cabeçalho próprio (bloqueado entre origens pelo CORS).
   app.addHook('onRequest', async (req) => {
     if (rotaApi(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-notavez'] !== '1') {
@@ -135,6 +140,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     if (err instanceof ErroApp) return reply.code(err.status).send({ erro: err.message, ...err.extra });
     if (err.validation || err.statusCode === 400) return reply.code(400).send({ erro: 'Dados enviados em formato inválido.' });
     if (err.statusCode === 413) return reply.code(413).send({ erro: 'Arquivo grande demais.' });
+    // Índice único do banco: o mesmo cadastro chegou duas vezes ao mesmo tempo e o outro pedido gravou primeiro.
+    if (err.code === '23505') return reply.code(409).send({ erro: 'Este cadastro acabou de ser gravado por outro pedido (toque duplo ou outra aba). Atualize a tela e confira.' });
     // Recusas dos plugins (ex.: caminho malicioso barrado pelo @fastify/static): mantém o 4xx.
     if (err.statusCode >= 400 && err.statusCode < 500) {
       return reply.code(err.statusCode).send({ erro: { 403: 'Acesso negado.', 404: 'Não encontrado.' }[err.statusCode] || 'Requisição inválida.' });
@@ -173,6 +180,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     // Para antes do tempo máximo da função; as empresas que faltarem ficam para a próxima rodada (rodízio).
     // Empresa consultada há menos de 30 min fica para a próxima: a Vercel dispara em qualquer minuto da hora marcada.
     const fim = Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
+    // Notas sem resposta da Receita são conferidas de hora em hora, e não só uma vez por dia (/api/cron/pendentes).
+    await emissao.verificarPendentes({ ateMs: Date.now() + 30_000 }).catch((e) => console.error(`[pendentes] ${e.message}`));
     // NFS-e (Receita) primeiro, com até 3/4 do tempo; depois as NF-e recebidas (leitura na ACBr, sem consumir créditos).
     const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + (fim - Date.now()) * 0.75, recenteMs: 30 * 60_000 });
     const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: fim }).catch((e) => ({ erro: e.message }));
@@ -180,12 +189,16 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     console.log(`[sincronização automática] ${JSON.stringify({ ...r, nfe })}`);
     return { ok: true, ...r, nfe };
   });
-  // Cópia das notas no OneDrive das contas conectadas (de hora em hora, em horário próprio no vercel.json).
+  // Cópia das notas no OneDrive das contas conectadas (de hora em hora, em horário próprio no vercel.json). Antes, com até
+  // 45% do tempo, mais uma leitura das NF-e recebidas: na outra rodada elas só têm o tempo que a NFS-e deixa.
   app.get('/api/cron/onedrive', async (req) => {
     if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
-    const r = await app.ctx.onedrive.exportarTodas({ ateMs: Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000 });
-    console.log(`[onedrive] ${JSON.stringify(r)}`);
-    return { ok: true, ...r };
+    const inicio = Date.now();
+    const tempo = Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
+    const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: inicio + tempo * 0.45 }).catch((e) => ({ erro: e.message }));
+    const r = await app.ctx.onedrive.exportarTodas({ ateMs: inicio + tempo });
+    console.log(`[onedrive] ${JSON.stringify({ ...r, nfe })}`);
+    return { ok: true, ...r, nfe };
   });
   // Endereço pelo CEP (ex.: endereço da obra). Só com login, com teto por conta: não vira um repassador aberto.
   app.get('/api/cep/:cep', async (req) => {

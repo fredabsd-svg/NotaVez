@@ -6,6 +6,7 @@ import { lerLista, prepararEmpresa, lerCadastro, MAX_LOTE, REGIMES, AVISO_PADRAO
 import { municipio } from '../fiscal/tabelas.js';
 import { auditar } from '../security/auditoria.js';
 import { config } from '../config.js';
+import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 // Escritórios e quem cuida de várias empresas: cada empresa tem o próprio
 // ambiente (perfil fiscal, certificado, clientes, serviços e notas).
@@ -65,7 +66,7 @@ export async function rotasEmpresas(app) {
   // ---------- cadastro em lote (escritórios) ----------
   // 1) lê a lista colada ou a planilha; 2) a tela consulta um CNPJ por vez (base pública + regras);
   // 3) a IA revisa (/api/ia/revisar-empresas); 4) salva as escolhidas, com o regime confirmado na tela.
-  const documentosDaConta = async (usuarioId) => new Set((await repo.listarPrestadores(usuarioId)).map((e) => e.documento));
+  const documentosDaConta = async (usuarioId) => new Set((await repo.cadastrosDoUsuario(usuarioId)).map((e) => e.documento));
   app.post('/empresas/lote/ler', { bodyLimit: 4_400_000 }, async (req) => {
     await limites.consumir(`lote-ler:${req.usuario.id}`, 60, 3600_000);
     const r = await lerLista({ texto: req.body?.texto, arquivo: req.body?.arquivo });
@@ -111,15 +112,20 @@ export async function rotasEmpresas(app) {
   // que têm certificado válido. Roda em segundo plano; a tela acompanha pelo andamento.
   app.post('/empresas/sincronizar', async (req) => {
     const antes = tomadas.situacaoLote(req.usuario.id);
-    const lote = await tomadas.iniciarLote(req.usuario.id, { aguardar: config.serverless });
+    const lote = await tomadas.iniciarLote(req.usuario.id, { aguardar: config.serverless, ...(config.serverless ? { ateMs: Date.now() + 240_000 } : {}) });
     if (!antes.emAndamento) await auditar(db, { usuarioId: req.usuario.id, acao: 'empresas.sincronizacao_iniciada', detalhes: { empresas: lote.total }, ip: req.ip });
     return lote;
   });
   app.get('/empresas/sincronizacao', async (req) => tomadas.situacaoLote(req.usuario.id));
 
   app.delete('/empresas/:id', async (req) => {
-    await repo.removerPrestador(req.usuario.id, req.params.id);
+    await db.transacao(async () => {
+      await agendarDesligamentoAcbr(db, { prestadorId: req.params.id });
+      await repo.removerPrestador(req.usuario.id, req.params.id);
+    });
     emissao.fecharClientesDoPrestador(req.params.id);
+    // A busca automática de NF-e desta empresa para na ACBr agora ou, se ela não responder, na rodada automática.
+    await app.ctx.nfeRecebidas.desligarRemovidas().catch(() => {});
     await auditar(db, { usuarioId: req.usuario.id, acao: 'empresa.removida', entidade: 'prestador', entidadeId: req.params.id, ip: req.ip });
     return { ok: true };
   });
@@ -127,11 +133,11 @@ export async function rotasEmpresas(app) {
   // ---------- certificado do procurador (escritório ou contador) ----------
   // Um certificado para todas as empresas que concederam procuração eletrônica NFS-e.
   const fecharProcuradas = async (usuarioId) => {
-    for (const e of await repo.listarPrestadores(usuarioId)) if (e.usaProcuracao) emissao.fecharClientesDoPrestador(e.id);
+    for (const id of await repo.idsPorProcuracao(usuarioId)) emissao.fecharClientesDoPrestador(id);
   };
   app.get('/procurador', async (req) => {
-    const empresas = await repo.listarPrestadores(req.usuario.id);
-    return { certificado: certPublico(await repo.certificadoProcurador(req.usuario.id)), empresasPorProcuracao: empresas.filter((e) => e.usaProcuracao).length, empresas: empresas.length };
+    const [certificado, porProcuracao, empresas] = await Promise.all([repo.certificadoProcurador(req.usuario.id), repo.idsPorProcuracao(req.usuario.id), repo.contarPrestadores(req.usuario.id)]);
+    return { certificado: certPublico(certificado), empresasPorProcuracao: porProcuracao.length, empresas };
   });
   app.post('/procurador/certificado', async (req) => {
     const { pfx, senha, info } = lerPfxEnviado(req.body);

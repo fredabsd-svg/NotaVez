@@ -3,7 +3,7 @@ import { hojeBrasilia } from '../fiscal/dps.js';
 import { servicoNacional, municipio } from '../fiscal/tabelas.js';
 import { ambientesSefin, config } from '../config.js';
 import { gerarDanfse } from '../fiscal/danfse/index.js';
-import { mascararDocumento, formatarDocumento } from '../util/documentos.js';
+import { formatarDocumento } from '../util/documentos.js';
 import { ErroApp, naoEncontrado, invalido } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
 import { exigirPrestador, perfilPublico } from './perfil.js';
@@ -121,11 +121,13 @@ export async function comTomadorAtual(repo, prestadorId, r) {
 }
 
 // Serviço salvo → preenche código e (se vazia) a descrição.
-export async function comServico(repo, prestadorId, r) {
+// `daTela`: a tela já aplicou o serviço, e a pessoa pode ter mudado o código municipal ou a NBS em seguida: valem os dela.
+export async function comServico(repo, prestadorId, r, { daTela = false } = {}) {
   if (!r.servicoId) return r;
   const s = await repo.servico(prestadorId, r.servicoId);
   if (!s) return { ...r, servicoId: null };
-  return { ...r, cTribNac: s.cTribNac, cTribMun: s.cTribMun, cNBS: s.cNBS, descricao: r.descricao || s.descricao, valor: r.valor || s.valorPadrao || '' };
+  const jaAplicado = daTela && r.cTribNac === s.cTribNac;
+  return { ...r, cTribNac: s.cTribNac, cTribMun: jaAplicado ? r.cTribMun : s.cTribMun, cNBS: jaAplicado ? r.cNBS : s.cNBS, descricao: r.descricao || s.descricao, valor: r.valor || s.valorPadrao || '' };
 }
 
 // Clonar: novo rascunho com cliente, serviço e local; NUNCA copia número,
@@ -209,7 +211,7 @@ export async function rotasNotas(app) {
       if (!existente) throw new ErroApp(409, 'Identificador de rascunho em uso.');
       return { nota: await resumoNota(repo, p, existente, true) };
     }
-    const r = await comTomadorAtual(repo, p.id, await comServico(repo, p.id, lerRascunho(req.body?.rascunho)));
+    const r = await comTomadorAtual(repo, p.id, await comServico(repo, p.id, lerRascunho(req.body?.rascunho), { daTela: true }));
     if (!r.competencia) r.competencia = hojeBrasilia();
     const novo = await repo.criarNota(p.id, r, { id });
     await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'rascunho.criado', entidade: 'nota', entidadeId: novo, ip: req.ip });
@@ -224,7 +226,10 @@ export async function rotasNotas(app) {
     if (!Number.isSafeInteger(req.body?.versao) || req.body.versao < 1) throw new ErroApp(409, 'Informe a versão do rascunho para salvar. Recarregue a nota.');
     const anterior = atual.rascunho;
     let r = lerRascunho(req.body?.rascunho);
-    if (r.servicoId && r.servicoId !== anterior.servicoId) r = await comServico(repo, p.id, r);
+    // O vínculo com a NFS-e substituída nasce em "Substituir" e não se desfaz numa edição: sem ele, a nota sairia
+    // como uma segunda NFS-e válida e a original continuaria valendo.
+    if (anterior.substituicao && !r.substituicao) r.substituicao = anterior.substituicao;
+    if (r.servicoId && r.servicoId !== anterior.servicoId) r = await comServico(repo, p.id, r, { daTela: true });
     r = await comTomadorAtual(repo, p.id, r);
     if (!await repo.atualizarRascunho(p.id, atual.id, r, req.body?.versao)) {
       throw new ErroApp(409, 'Este rascunho foi alterado em outro aparelho. Recarregue para ver a versão mais recente.');
@@ -245,7 +250,7 @@ export async function rotasNotas(app) {
     const n = await repo.nota(p.id, req.params.id);
     if (!n) throw naoEncontrado('Nota');
     const v = await emissao.validarNota(p, n.id, req.body?.versao);
-    return { perfilRevisado: perfilPublico(p), versao: v.versao, revisao: v.revisao, ok: v.ok, erros: v.erros, exigencias: v.exigencias, regime: p.opSimpNac, regApTribSN: p.regApTribSN || null };
+    return { perfilRevisado: perfilPublico(p), versao: v.versao, revisao: v.revisao, ok: v.ok, erros: v.erros, avisos: v.avisos || [], exigencias: v.exigencias, regime: p.opSimpNac, regApTribSN: p.regApTribSN || null };
   });
 
   app.post('/notas/:id/emitir', async (req) => {
@@ -296,6 +301,13 @@ export async function rotasNotas(app) {
     };
   });
 
+  // Mesmo cliente, valor e código de serviço: a nota do site é a do rascunho.
+  const mesmaPrestacao = (a, b) => !!a && !!b && (a.tomador?.documento || '') === (b.tomador?.documento || '')
+    && Number(a.valor) > 0 && Number(a.valor) === Number(b.valor) && a.cTribNac === b.cTribNac;
+  // O rascunho era de uma substituta, mas a nota trazida saiu como nota comum: a original continua valendo.
+  const avisoSubstituicao = (origem, dados) => (origem?.rascunho?.substituicao && !dados.rascunho.substituicao
+    ? `Atenção: esta NFS-e foi emitida como nota nova, sem substituir a nº ${origem.rascunho.substituicao.nNfse || 'original'}. As duas estão valendo: cancele a original se ela não vale mais.` : null);
+
   // XML da NFS-e emitida no Emissor Nacional → histórico (com notaId, conclui aquele rascunho).
   app.post('/notas/importar', async (req) => {
     const p = exigirPrestador(req);
@@ -325,6 +337,17 @@ export async function rotasNotas(app) {
     }
     // Já importada sem conferência e agora conferida: atualiza para a versão oficial.
     const existente = await repo.notaPorChave(p.id, dados.chaveAcesso);
+    // A sincronização trouxe a nota antes de a pessoa enviar o XML: ela herda os vínculos do rascunho, que sai da
+    // lista (deixado ali, alguém o emitiria de novo). Só quando é mesmo a nota desse rascunho: um XML escolhido por
+    // engano, de outra nota já guardada, não pode apagar um rascunho que ainda não foi emitido.
+    const doRascunho = notaId && existente?.canal === 'sincronizada' && existente.situacao === 'emitida' ? await repo.nota(p.id, notaId) : null;
+    if (doRascunho && ['rascunho', 'rejeitada'].includes(doRascunho.situacao) && mesmaPrestacao(doRascunho.rascunho, existente.rascunho)) {
+      const vinculos = await manterVinculos(repo, p.id, doRascunho.rascunho, existente.rascunho);
+      if (await repo.concluirComExistente(p.id, existente, doRascunho.id, { ...vinculos, clienteId: vinculos.clienteId || existente.rascunho?.clienteId || null })) {
+        await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'nota.importada', entidade: 'nota', entidadeId: existente.id, detalhes: { rascunho: doRascunho.id, jaSincronizada: true }, ip: req.ip });
+        return { nota: await resumoNota(repo, p, await repo.nota(p.id, existente.id), true), conferida: true, aviso: avisoSubstituicao(doRascunho, dados) };
+      }
+    }
     if (existente && conferida && existente.canal === 'emissor_nacional' && !existente.importadaConferida) {
       // Mantém só o vínculo com cliente e serviço salvos; o resto vem da versão oficial.
       const rascunhoOficial = await manterVinculos(repo, p.id, existente.rascunho, dados.rascunho);
@@ -333,15 +356,18 @@ export async function rotasNotas(app) {
       return { nota: await resumoNota(repo, p, await repo.nota(p.id, existente.id), true), conferida: true, reconferida: true };
     }
     let rascunho = dados.rascunho;
+    let atual = null;
     if (notaId) {
-      const atual = await repo.nota(p.id, notaId);
+      atual = await repo.nota(p.id, notaId);
       if (!atual) throw naoEncontrado('Nota');
       rascunho = { ...rascunho, clienteId: atual.rascunho?.clienteId || null, servicoId: atual.rascunho?.servicoId || null };
     }
     const id = await repo.registrarImportada(p.id, notaId, { ...dados, rascunho, xml, contexto: p, conferida });
     await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'nota.importada', entidade: 'nota', entidadeId: id, detalhes: { assinada: dados.assinatura?.presente ?? true, conferida }, ip: req.ip });
     if (rascunho.clienteId) await repo.marcarClienteUsado(p.id, rascunho.clienteId);
-    return { nota: await resumoNota(repo, p, await repo.nota(p.id, id), true), assinatura: dados.assinatura, conferida };
+    // Conferida com a Receita: se ela substitui outra, a original sai dos totais; se já foi cancelada no portal, ela também.
+    if (conferida) await emissao.concluirConfirmada(await repo.nota(p.id, id));
+    return { nota: await resumoNota(repo, p, await repo.nota(p.id, id), true), assinatura: dados.assinatura, conferida, aviso: avisoSubstituicao(atual, dados) };
   });
 
   // Cancelamento da NFS-e (evento e101101 na Receita). Definitivo: a tela confirma antes.
@@ -370,18 +396,27 @@ export async function rotasNotas(app) {
     if (Object.keys(erros).length) throw invalido('Confira o pedido de substituição.', erros);
     const substituicao = { notaId: o.id, chave: o.chaveAcesso, nNfse: o.nNfse || null, cMotivo, xMotivo: xMotivo || null };
     // Já existe um rascunho substituindo esta nota: reaproveita (atualiza o motivo) em vez de criar outro.
-    for (const situacao of ['rascunho', 'rejeitada']) {
-      for (const x of await repo.listarNotas(p.id, { situacao, limite: 300 })) {
-        if (x.rascunho?.substituicao?.chave === o.chaveAcesso) {
-          await repo.atualizarRascunho(p.id, x.id, { ...x.rascunho, substituicao }, x.versao);
-          return { nota: await resumoNota(repo, p, await repo.nota(p.id, x.id), true), reaproveitado: true };
-        }
-      }
+    const aberto = await repo.rascunhoSubstituto(p.id, o);
+    if (aberto) {
+      await repo.atualizarRascunho(p.id, aberto.id, { ...aberto.rascunho, substituicao }, aberto.versao);
+      return { nota: await resumoNota(repo, p, await repo.nota(p.id, aberto.id), true), reaproveitado: true };
     }
-    const r = await comTomadorAtual(repo, p.id, { ...lerRascunho(o.rascunho), substituicao, revisar: [] });
+    // Nota emitida fora do app: parte do XML oficial (retenções, IBS/CBS…), e a pessoa confere os campos antes de emitir.
+    let base = lerRascunho(o.rascunho);
+    let naoCopiado = null;
+    if (o.canal) {
+      const { xml } = await xmlOficial(app.ctx, p, o);
+      const oficial = await lerNfseImportada(xml, { exigirAssinatura: false, fonteOficial: true });
+      if (oficial.naoReproduz.length) {
+        throw new ErroApp(409, `Esta NFS-e tem ${new Intl.ListFormat('pt-BR').format(oficial.naoReproduz)}, que o Nota Sem Stress não emite. Substitua pelo Emissor Nacional para não perder esses dados.`, { codigo: 'SUBSTITUICAO_NAO_SUPORTADA' });
+      }
+      base = { ...lerRascunho(await manterVinculos(repo, p.id, o.rascunho, oficial.rascunho)), revisar: ['valor', 'descricao', 'tributacao'] };
+      if (oficial.temInfoComplementar) naoCopiado = 'As informações complementares da nota original não são copiadas: se forem necessárias, inclua na descrição.';
+    }
+    const r = await comTomadorAtual(repo, p.id, { ...base, substituicao, ...(o.canal ? {} : { revisar: [] }) });
     const id = await repo.criarNota(p.id, r, { origemId: o.id });
     await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'substituicao.iniciada', entidade: 'nota', entidadeId: id, detalhes: { substitui: o.id, cMotivo }, ip: req.ip });
-    return { nota: await resumoNota(repo, p, await repo.nota(p.id, id), true) };
+    return { nota: await resumoNota(repo, p, await repo.nota(p.id, id), true), naoCopiado };
   });
 
   // XML oficial da NFS-e (como devolvido pela Sefin Nacional).

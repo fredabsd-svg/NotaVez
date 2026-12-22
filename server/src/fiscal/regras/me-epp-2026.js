@@ -1,6 +1,6 @@
 // Pacote de regras: optante do Simples Nacional ME/EPP (opSimpNac = 3),
-// competências até 31/12/2026 (grupos IBS/CBS obrigatórios para o Simples só
-// a partir de 2027 — Anexo I, leiaute). Regras do ANEXO_I v1.01, aba "RN DPS_NFS-e".
+// competências até 28/02/2027 (ver vigencia.js; os grupos IBS/CBS, previstos para o Simples
+// desde 01/01/2027, ainda não vão na nota). Regras do ANEXO_I v1.01, aba "RN DPS_NFS-e".
 //
 // Regime de apuração (regApTribSN, obrigatório — E0166):
 //   1 = federais e ISS pelo Simples · 2 = federais pelo Simples, ISS fora · 3 = tudo fora do Simples
@@ -10,7 +10,9 @@
 //   regApTribSN = 2/3: proibida se o convênio do município de incidência estiver ativo (E0635),
 //                      obrigatória se não estiver (E0640) — por isso consultamos os parâmetros municipais.
 //   Nunca acima de 5% (E0595).
-import { validarComum, validarConvenioEmissor, tomadorIdentificado, percentual, municipioIncidencia } from './comum.js';
+import { validarComum, tomadorIdentificado, percentual, municipioIncidencia } from './comum.js';
+import { inicioObrigatoriedade } from '../ibscbs.js';
+import { FIM_REGRAS_2026, AVISO_SIMPLES_SEM_IBSCBS } from './vigencia.js';
 import { retencoes, camposRetencao, validarRetencoes, totalRetido, haRetencaoFederal } from './retencoes.js';
 import { municipio } from '../tabelas.js';
 
@@ -57,7 +59,7 @@ function tribFedSimples(nota) {
 export const pacote = {
   id: 'ME-EPP-2026',
   descricao: 'ME/EPP do Simples Nacional — regime de apuração, alíquota conforme retenção e convênio municipal (DPS v1.01, sem IBS/CBS até 2026)',
-  aplica: ({ opSimpNac, competencia }) => opSimpNac === '3' && !!competencia && competencia <= '2026-12-31',
+  aplica: ({ opSimpNac, competencia }) => opSimpNac === '3' && !!competencia && competencia <= FIM_REGRAS_2026,
   // Não-MEI depende do convênio do município emissor (E0037–E0039) e, com ISS fora do Simples, do de incidência.
   precisaParametros: (ctx) => ({ convenioEmissor: true, convenioIncidencia: ['2', '3'].includes(String(ctx.prestador.regApTribSN)) }),
 
@@ -77,10 +79,12 @@ export const pacote = {
   exigencias: (ctx) => ({ retencaoPermitida: true, retencoesFederaisPermitidas: true, aliquota: exigenciaAliquota(ctx),
     retencoesFederais: totalRetido(retencoes(ctx.nota)) }),
 
+  avisos: ({ nota }) => (nota.competencia >= inicioObrigatoriedade(nota.cTribNac, { simples: true }) ? [AVISO_SIMPLES_SEM_IBSCBS] : []),
+
   validar(ctx) {
     const e = validarComum(ctx);
     const add = (campo, mensagem, regra) => e.push({ campo, mensagem, regra });
-    const { prestador, nota, parametros } = ctx;
+    const { prestador, nota } = ctx;
     const v = valores(prestador, nota);
 
     if (!['1', '2', '3'].includes(v.regApTribSN)) add('perfil.regime', 'Informe no perfil como sua empresa apura os tributos no Simples.', 'E0166');
@@ -105,7 +109,6 @@ export const pacote = {
     // Retenções federais (INSS, IRRF, PIS, COFINS e CSLL), feitas por cliente pessoa jurídica.
     validarRetencoes(nota, add);
 
-    validarConvenioEmissor(e, parametros);
     return e;
   },
 };

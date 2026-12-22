@@ -65,15 +65,16 @@ export async function salvarAgora(id) {
   return sincronizar(id);
 }
 
+// `patch`: objeto, ou função que recebe o rascunho de agora. A gravação na conta segue por trás: a cópia do aparelho já vale.
 export async function aplicar(id, patch, metaPatch = {}) {
   const ctx = contextoConta();
   const atual = await carregar(id);
   conferirContexto(ctx);
   if (!['rascunho', 'rejeitada'].includes(atual.situacao)) throw new ErroApi(409, { erro: 'Esta nota já foi enviada e não pode mais ser alterada. Use "Clonar" para criar outra.', notaId: id });
-  const rascunho = { ...atual.rascunho, ...patch };
+  const rascunho = { ...atual.rascunho, ...(typeof patch === 'function' ? patch(atual.rascunho) : patch) };
   const meta = { ...atual.meta, ...metaPatch };
   await salvarLocal(id, rascunho, { meta, emBranco: false }, ctx);
-  try { await sincronizar(id); } catch { /* fica no aparelho */ }
+  sincronizar(id).catch(() => { /* fica no aparelho */ });
   conferirContexto(ctx);
   return { rascunho, meta };
 }

@@ -41,23 +41,42 @@ export async function definirConta(conta) {
   contaAtiva = conta?.usuarioId ? { ...conta } : null;
   definirIdentidadeApi(contaAtiva);
   const salvarConta = contaAtiva;
-  await op('contas', 'readwrite', (s) => { s.put(!salvarConta, 'encerrada'); return salvarConta ? s.put(salvarConta, 'ativa') : s.delete('ativa'); });
-  for (const k of Object.keys(tabelas)) delete tabelas[k];
-  sinonimos = {};
+  lembrarEmpresaDaAba(salvarConta);
+  await op('contas', 'readwrite', (s) => {
+    if (!salvarConta) { s.clear(); return s.put(true, 'encerrada'); }
+    s.put(false, 'encerrada');
+    // Uma cópia por empresa: sem internet, cada aba reabre a empresa dela.
+    if (salvarConta.prestadorId) s.put(salvarConta, `empresa:${salvarConta.prestadorId}`);
+    return s.put(salvarConta, 'ativa');
+  });
   return contaAtiva;
+}
+// A empresa aberta é de cada aba: recarregar a aba da empresa A não pode reabri-la na B, aberta noutra aba.
+function lembrarEmpresaDaAba(conta) {
+  try {
+    if (conta?.prestadorId) sessionStorage.setItem('nss-empresa-da-aba', JSON.stringify([conta.usuarioId, conta.prestadorId])); else sessionStorage.removeItem('nss-empresa-da-aba');
+  } catch { /* armazenamento indisponível: vale a última empresa aberta no aparelho */ }
+}
+function empresaDaAba(usuarioId) {
+  try { const v = JSON.parse(globalThis.sessionStorage?.getItem('nss-empresa-da-aba') || 'null'); return v && (!usuarioId || v[0] === usuarioId) ? v[1] : null; } catch { return null; }
 }
 // Encerra só nesta aba (memória), sem mexer na conta guardada que outras abas usam.
 export function esquecerContaNestaAba() {
   epoca++;
   contaAtiva = null;
   definirIdentidadeApi(null);
-  for (const k of Object.keys(tabelas)) delete tabelas[k];
+  lembrarEmpresaDaAba(null);
 }
-export const contaGuardada = () => op('contas', 'readonly', (s) => s.get('ativa'));
+// A conta aberta neste aparelho, com a empresa desta aba (ou a última aberta, numa aba nova).
+export async function contaGuardada() {
+  const ativa = await op('contas', 'readonly', (s) => s.get('ativa'));
+  const daAba = ativa && empresaDaAba(ativa.usuarioId);
+  if (!daAba || daAba === ativa.prestadorId) return ativa;
+  return (await op('contas', 'readonly', (s) => s.get(`empresa:${daAba}`))) || ativa;
+}
 export const sessaoEncerrada = () => op('contas', 'readonly', (s) => s.get('encerrada'));
 export async function recuperarContaOffline() {
-  const c = await op('contas', 'readonly', (s) => s.get('ativa'));
-  return definirConta(c || null);
+  return definirConta((await contaGuardada()) || null);
 }
 export async function temLegadoEmQuarentena() {
   return (await op('rascunhos', 'readonly', (s) => s.getAll())).length > 0;
@@ -142,8 +161,18 @@ export function sincronizar(id) {
   const ctx = contextoConta(); conferirContexto(ctx);
   const chave = `${ctx.epoca}:${chaveLocal(ctx, id)}`;
   if (sincronizacoes.has(chave)) return sincronizacoes.get(chave);
-  const p = sincronizarRegistro(id, ctx).finally(() => sincronizacoes.delete(chave));
+  const p = ateFicarEmDia(id, ctx).finally(() => sincronizacoes.delete(chave));
   sincronizacoes.set(chave, p); return p;
+}
+// O que foi digitado enquanto a gravação anterior estava a caminho vai em seguida: "Salvo na conta" vale para tudo o que está na tela.
+async function ateFicarEmDia(id, ctx) {
+  let nota = await sincronizarRegistro(id, ctx);
+  for (let i = 0; nota && i < 5; i++) {
+    const reg = await rascunhoLocal(id, ctx);
+    if (!reg || reg.sincronizado || reg.conflito) break;
+    nota = await sincronizarRegistro(id, ctx);
+  }
+  return nota;
 }
 async function sincronizarRegistro(id, ctx) {
   let reg = await rascunhoLocal(id, ctx);
@@ -218,19 +247,46 @@ export async function sincronizarTodos() {
   }
 }
 
-// Tabelas oficiais completas, guardadas para busca sem internet.
+// Tabelas oficiais completas, guardadas para busca sem internet. São públicas e iguais para todas as empresas:
+// uma cópia por aparelho (e não por empresa, que num escritório somava dezenas de MB).
 const tabelas = {};
+const baixando = {};
 let sinonimos = {};
+const chavePublica = (nome) => `publico:tabela:${nome}`;
+const usarTabela = (nome, t) => { tabelas[nome] = t[nome]; if (nome === 'servicos') sinonimos = t.sinonimos || {}; return tabelas[nome]; };
+async function baixarTabela(nome, versao = '') {
+  const t = await api('GET', `/api/tabelas/completas/${nome}${versao ? `?v=${encodeURIComponent(versao)}` : ''}`);
+  await op('cachePorConta', 'readwrite', (s) => s.put(t, chavePublica(nome)));
+  return usarTabela(nome, t);
+}
 export async function tabela(nome) {
   if (tabelas[nome]) return tabelas[nome];
-  let t = await kvLer(`tabela:${nome}`);
-  if (!t && navigator.onLine) {
-    t = await api('GET', `/api/tabelas/completas/${nome}`);
-    await kvGravar(`tabela:${nome}`, t);
-  }
-  tabelas[nome] = t ? t[nome] : [];
-  if (nome === 'servicos') sinonimos = t?.sinonimos || {};
-  return tabelas[nome];
+  // Várias buscas ao mesmo tempo (a pessoa digitando) esperam o mesmo download.
+  baixando[nome] ??= (async () => {
+    const guardada = await op('cachePorConta', 'readonly', (s) => s.get(chavePublica(nome)));
+    if (guardada?.[nome]) { usarTabela(nome, guardada); conferirVersao(nome, guardada.versao); return tabelas[nome]; }
+    if (!navigator.onLine) return [];
+    const t = await baixarTabela(nome);
+    limparTabelasAntigas().catch(() => {});
+    return t;
+  })().finally(() => { delete baixando[nome]; });
+  return baixando[nome];
+}
+// Código novo publicado pela Receita: a cópia do aparelho é usada na hora e trocada por trás quando a versão muda.
+async function conferirVersao(nome, versao) {
+  if (!navigator.onLine) return;
+  try {
+    const { tabelas: v } = await api('GET', '/api/tabelas/versoes');
+    const atual = { municipios: v.anexoA, servicos: v.anexoB }[nome];
+    if (atual && atual !== versao) await baixarTabela(nome, atual);
+  } catch { /* confere na próxima abertura */ }
+}
+// Cópias por empresa, de versões anteriores do app.
+async function limparTabelasAntigas() {
+  await op('cachePorConta', 'readwrite', (s) => {
+    const req = s.openKeyCursor();
+    req.onsuccess = () => { const c = req.result; if (!c) return; if (/:tabela:(municipios|servicos)$/.test(c.key) && !String(c.key).startsWith('publico:')) s.delete(c.key); c.continue(); };
+  });
 }
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 export async function buscarMunicipio(q) {

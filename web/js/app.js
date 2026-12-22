@@ -23,6 +23,8 @@ import * as assistente from './views/assistente.js';
 import * as empresasLote from './views/empresas-lote.js';
 import * as backup from './views/backup.js';
 import * as email from './views/email.js';
+import { abrirTroca, fecharTroca, avatarEmpresa, ATALHO } from './trocar-empresa.js';
+import { periodoDaRota, paramsDaRota } from './periodo.js';
 
 const rotas = [
   ['/entrar', entrar.tela],
@@ -64,6 +66,21 @@ const rotas = [
 // (das notas tomadas de uma para as notas tomadas da outra), em vez de voltar ao Início.
 export const AREAS_DA_EMPRESA = ['/', '/notas', '/tomadas', '/nfe-recebidas', '/clientes', '/servicos', '/perfil'];
 export const areaDe = (caminho) => { const a = `/${String(caminho || '').split('/')[1] || ''}`; return AREAS_DA_EMPRESA.includes(a) ? a : '/'; };
+// Fechar o mês de dezenas de empresas: a troca leva junto o período e a situação escolhidos na lista.
+// Busca digitada e o registro aberto ficam para trás: são daquela empresa.
+export function destinoDaTroca(hash) {
+  const [caminho, qs] = (String(hash || '').replace(/^#/, '') || '/').split('?');
+  const area = areaDe(caminho);
+  if (caminho !== area) return area; // tela de um registro (nota, cliente…): volta à lista da área
+  const query = Object.fromEntries(new URLSearchParams(qs || ''));
+  const manter = area === '/notas' ? { ...(query.situacao ? { situacao: query.situacao } : {}), ...paramsDaRota(periodoDaRota(query)) }
+    : area === '/tomadas' ? paramsDaRota(periodoDaRota(query))
+      : area === '/nfe-recebidas' ? Object.fromEntries(['situacao', 'vence'].filter((k) => query[k]).map((k) => [k, query[k]])) : {};
+  const p = new URLSearchParams(manter).toString();
+  return `${area}${p ? `?${p}` : ''}`;
+}
+// Telas de um registro que pertence a uma empresa: não existem na outra.
+const REGISTRO_DA_EMPRESA = /^\/(nota|notas|clientes|servicos|tomadas|nfe-recebidas)\/(?!novo$)[^/]+/;
 
 // Empresas abertas há pouco neste aparelho (só os identificadores), para a troca rápida do escritório.
 const chaveRecentes = () => `nss-empresas-recentes:${estado.conta?.usuarioId || ''}`;
@@ -76,8 +93,10 @@ function lembrarEmpresa(id) {
 
 // Telas que funcionam sem uma empresa escolhida.
 const SEM_EMPRESA = new Set(['/entrar', '/conta', '/instalar', '/empresas', '/empresas/nova', '/empresas/lote', '/backup', '/email', '/onedrive', '/procurador', '/assistente', '/assistente/configurar']);
+const semEmpresa = (caminho) => SEM_EMPRESA.has(caminho) || caminho.startsWith('/assistente/'); // conversas são da conta
 
-export const estado = { conta: null, inicio: null };
+// `emitindo`: há uma nota a caminho da Receita nesta aba (não é hora de trocar de empresa).
+export const estado = { conta: null, inicio: null, emitindo: false };
 
 function casar(caminho) {
   for (const [padrao, fn] of rotas) {
@@ -119,9 +138,21 @@ async function renderizar() {
   const query = Object.fromEntries(new URLSearchParams(qs || ''));
   const main = document.getElementById('conteudo');
   if (!estado.conta && caminho !== '/entrar' && caminho !== '/instalar') return ir('/entrar', { substituir: true });
-  if (estado.conta && !estado.conta.prestadorId && !SEM_EMPRESA.has(caminho)) return ir(estado.conta.empresas ? '/empresas' : '/empresas/nova', { substituir: true });
+  if (estado.conta && !estado.conta.prestadorId && !semEmpresa(caminho)) return ir(estado.conta.empresas ? '/empresas' : '/empresas/nova', { substituir: true });
+  // "Voltar" para um registro aberto quando a empresa era outra: mostra a mesma área da empresa de agora,
+  // em vez de "não encontrado". (Só entradas já visitadas têm a empresa anotada no histórico.)
+  const empresaAgora = estado.conta?.prestadorId || null;
+  if (empresaAgora && history.state?.empresa && history.state.empresa !== empresaAgora && REGISTRO_DA_EMPRESA.test(caminho)) {
+    aviso('Aquela tela era de outra empresa. Estes são os dados da empresa aberta agora.', 5000);
+    return ir(areaDe(caminho), { substituir: true });
+  }
+  if (empresaAgora && history.state?.empresa !== empresaAgora) history.replaceState({ ...history.state, empresa: empresaAgora }, '');
+  // A barra da empresa muda junto com a empresa, sem esperar a tela nova carregar.
+  if (barraDe !== `${empresaAgora}`) mostrarEmpresa();
 
   const rota = casar(caminho) || casar('/');
+  // Filtro mudado pelo teclado: depois de redesenhar, o foco volta ao mesmo filtro (e não ao começo da tela).
+  const focoAntes = main.contains(document.activeElement) ? document.activeElement.dataset.foco : null;
   // O esqueleto entra escondido e só aparece se a tela demorar: telas rápidas não piscam.
   // (Por tempo, não por animação: vale também para quem pediu "reduzir movimento".)
   const espera = esqueleto();
@@ -153,33 +184,42 @@ async function renderizar() {
   document.title = `${tela.titulo ? `${tela.titulo} · ` : ''}Nota Sem Stress`;
   document.getElementById('voltar').hidden = !tela.voltar;
   // Telas de conta/escritório não são de uma empresa; telas de tarefa (nova nota, revisão…) escondem as abas no celular.
-  const naEmpresa = !!estado.conta?.prestadorId && !SEM_EMPRESA.has(caminho) && !tela.semAbas;
+  const naEmpresa = !!estado.conta?.prestadorId && !semEmpresa(caminho) && !tela.semAbas;
   document.getElementById('abas').hidden = !estado.conta || !estado.conta.prestadorId || tela.semAbas;
   document.body.classList.toggle('sem-abas', !!tela.tarefa || !!tela.semAbas);
   document.body.dataset.tela = caminho.split('/')[1] || 'inicio';
   document.body.classList.toggle('sem-empresa', !estado.conta?.prestadorId || !!tela.semAbas);
   const empresa = document.getElementById('empresa-ativa');
-  empresa.hidden = !naEmpresa;
-  empresa.querySelector('.ctx-nome').textContent = estado.conta?.empresaNome || 'Empresa';
-  empresa.querySelector('.ctx-cnpj').textContent = estado.conta?.empresaDocumentoFormatado || '';
-  // Empresa atendida por procuração: quem assina e consulta é o certificado do escritório.
-  const porProcuracao = !!estado.conta?.empresaPorProcuracao;
-  empresa.querySelector('.ctx-proc').hidden = !porProcuracao;
-  const amb = empresa.querySelector('.ctx-ambiente');
-  const ambiente = estado.conta?.empresaAmbiente;
-  mostrarAmbiente(amb, ambiente);
-  empresa.setAttribute('aria-label', `Empresa aberta: ${estado.conta?.empresaNome || ''}${porProcuracao ? ', por procuração' : ''}${ambiente === 'producao_restrita' ? ' (ambiente de testes)' : ''}. Trocar de empresa`);
-  // A troca devolve a pessoa à mesma área em que ela estava.
-  const area = areaDe(caminho);
-  empresa.setAttribute('href', area === '/' ? '#/empresas' : `#/empresas?voltar=${encodeURIComponent(area)}`);
+  // No computador a empresa aberta mora no alto da barra lateral e está sempre à vista; no celular, só nas telas dela.
+  empresa.hidden = !estado.conta?.prestadorId || !!tela.semAbas;
+  empresa.classList.toggle('fora-da-empresa', !naEmpresa);
+  mostrarEmpresa();
   for (const a of document.querySelectorAll('.abas a')) {
     // Só destinos com data-aba (a marca da barra lateral não é um): tela sem aba não marca nada.
     if (a.dataset.aba && a.dataset.aba === tela.aba) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   main.replaceChildren(tela.node);
-  main.focus({ preventScroll: true });
+  const mesmoFiltro = focoAntes ? [...main.querySelectorAll('[data-foco]')].find((x) => x.dataset.foco === focoAntes) : null;
+  (mesmoFiltro || main).focus({ preventScroll: true });
   window.scrollTo(0, rolagem);
   enderecoNaTela = location.hash;
+}
+
+// Nome, CNPJ e cor da empresa aberta. Empresa atendida por procuração: quem assina e consulta é o certificado do escritório.
+let barraDe = null;
+function mostrarEmpresa() {
+  const c = estado.conta;
+  const el = document.getElementById('empresa-ativa');
+  barraDe = `${c?.prestadorId || null}`;
+  if (!c?.prestadorId) return;
+  el.querySelector('.ctx-avatar').replaceChildren(avatarEmpresa({ id: c.prestadorId, nome: c.empresaNome }));
+  el.querySelector('.ctx-nome').textContent = c.empresaNome || 'Empresa';
+  el.querySelector('.ctx-cnpj').textContent = c.empresaDocumentoFormatado || '';
+  const porProcuracao = !!c.empresaPorProcuracao;
+  el.querySelector('.ctx-proc').hidden = !porProcuracao;
+  mostrarAmbiente(el.querySelector('.ctx-ambiente'), c.empresaAmbiente);
+  el.title = `${c.empresaNome || 'Empresa'}\nTrocar de empresa (${ATALHO})`;
+  el.setAttribute('aria-label', `Empresa aberta: ${c.empresaNome || ''}${porProcuracao ? ', por procuração' : ''}${c.empresaAmbiente === 'producao_restrita' ? ' (ambiente de testes)' : ''}. Trocar de empresa`);
 }
 
 // Produção é o normal e não leva selo; o que foge do normal (ambiente de testes, notas sem validade) aparece.
@@ -201,10 +241,16 @@ export async function atualizarSelo() {
 }
 
 // `empresa`: a empresa que esta aba quer abrir (padrão: a que já estava aberta).
-export async function carregarConta({ permitirOffline = true, substituirTitular = false, usuarioEsperado, empresa } = {}) {
+// Vale sempre o último pedido: uma resposta atrasada (da empresa anterior) não desfaz a troca mais nova.
+let ordemConta = 0;
+let empresaPedida = null; // troca em andamento: quem recarregar a conta no meio dela pede a mesma empresa
+// `aceitar(conta)`: última conferência antes de valer; se ela lançar, nada muda nesta aba.
+export async function carregarConta({ permitirOffline = true, substituirTitular = false, usuarioEsperado, empresa, aceitar } = {}) {
+  const ordem = ++ordemConta;
   try {
-    const desejada = empresa !== undefined ? empresa : estado.conta?.prestadorId ?? (await contaGuardada())?.prestadorId ?? null;
+    const desejada = empresa !== undefined ? empresa : empresaPedida ?? estado.conta?.prestadorId ?? (await contaGuardada())?.prestadorId ?? null;
     const conta = await api('GET', urlConta(desejada));
+    if (ordem !== ordemConta) return estado.conta;
     if (!conta?.usuarioId) throw new ErroApi(401, { erro: 'Não foi possível confirmar o titular da conta.' });
     if (usuarioEsperado && usuarioEsperado !== conta.usuarioId) throw new ErroApi(401, { erro: 'A conta mudou em outra aba. Entre novamente.' });
     if (!substituirTitular && estado.conta && estado.conta.usuarioId !== conta.usuarioId) {
@@ -212,9 +258,11 @@ export async function carregarConta({ permitirOffline = true, substituirTitular 
       // Outra conta entrou noutra aba: o tratador do evento cuida desta aba sem apagar a conta guardada da outra.
       throw new ErroApi(401, { erro: 'A conta mudou em outra aba. Entre novamente.', trocaTitular: true });
     }
+    aceitar?.(conta);
     estado.inicio = null;
     estado.conta = await definirConta(conta);
   } catch (e) {
+    if (ordem !== ordemConta) { if (!permitirOffline) throw e; return estado.conta; }
     // Sem rede, servidor fora (5xx), limite (429) ou resposta estranha não encerram a sessão:
     // só a resposta "sessão inválida" (401/403) encerra; conta trocada é tratada pelo evento.
     const semRede = e instanceof ErroApi && (e.status === 0 || e.status === 429 || e.status >= 500);
@@ -227,13 +275,35 @@ export async function carregarConta({ permitirOffline = true, substituirTitular 
 }
 
 // Entra no ambiente de uma empresa: rascunhos e cópias locais são separados por empresa.
-export async function entrarNaEmpresa(id, destino = '/') {
-  const conta = await carregarConta({ permitirOffline: false, empresa: id });
-  if (conta?.prestadorId !== id) throw new ErroApi(409, { erro: 'Esta empresa não está mais disponível na sua conta.' });
+// Devolve false quando outra troca, mais nova, tomou o lugar desta.
+let trocas = 0;
+const naoDuranteEmissao = () => { if (estado.emitindo) throw new ErroApi(409, { erro: 'Aguarde a resposta da Receita para trocar de empresa.' }); };
+// A pessoa fechou o painel antes de a empresa abrir: a resposta que ainda vem não muda mais nada.
+export function cancelarTroca() { trocas++; ordemConta++; empresaPedida = null; }
+export async function entrarNaEmpresa(id, destino = '/', { substituir = false } = {}) {
+  naoDuranteEmissao();
+  const meu = ++trocas;
+  // O que foi digitado na empresa de agora sobe para a conta antes de sair dela (sem prender a troca numa rede ruim).
+  if (estado.conta?.prestadorId && estado.conta.prestadorId !== id) {
+    await Promise.race([sincronizarTodos().catch(() => {}), new Promise((ok) => { setTimeout(ok, 2000); })]);
+    if (meu !== trocas) return false;
+  }
+  empresaPedida = id;
+  try {
+    await carregarConta({ permitirOffline: false, empresa: id, aceitar: (c) => {
+      naoDuranteEmissao(); // a pessoa pode ter tocado em "Emitir nota" enquanto a resposta vinha
+      if (c.prestadorId !== id) throw new ErroApi(409, { erro: 'Esta empresa não está mais disponível na sua conta.' });
+    } });
+  } finally { if (meu === trocas) empresaPedida = null; }
+  // Cancelada, ou trocada por outra mais nova. Se a conta já mudou (cancelamento tarde demais), a tela acompanha.
+  if (meu !== trocas && (empresaPedida || estado.conta?.prestadorId !== id)) return false;
+  renderizando++; // a tela da empresa anterior, se ainda estava carregando, não aparece mais
+  window.dispatchEvent(new CustomEvent('notavez:empresa-trocada')); // encerra o que era só da empresa anterior (ex.: download em lote)
   lembrarEmpresa(id);
-  atualizarSelo();
   sincronizarTodos().catch(() => {});
-  ir(destino);
+  // Na mesma área o endereço não muda: desenha direto.
+  if (`#${destino}` === (location.hash || '#/')) renderizar(); else ir(destino, { substituir });
+  return true;
 }
 
 export async function sair() {
@@ -252,7 +322,7 @@ export async function sair() {
 
 function atualizarOnline() {
   document.getElementById('faixa-offline').hidden = navigator.onLine;
-  if (!navigator.onLine || !estado.conta) return;
+  if (!navigator.onLine || !estado.conta || empresaPedida) return; // trocando de empresa: a própria troca recarrega a conta
   const antes = `${estado.conta.usuarioId}:${estado.conta.prestadorId}`;
   // Re-desenha só se a conta ou a empresa mudaram: não apaga o que a pessoa está digitando.
   carregarConta({ permitirOffline: false })
@@ -261,11 +331,13 @@ function atualizarOnline() {
     .catch((e) => { if (!(e instanceof ErroApi && e.status === 0) && !estado.conta) ir('/entrar'); });
 }
 
+document.getElementById('empresa-ativa').addEventListener('click', abrirTroca);
 document.getElementById('voltar').addEventListener('click', () => {
   // Navegadores sem a API de navegação: o botão Voltar do app também devolve a posição da lista.
   if (history.length > 1) { marcarVolta(); history.back(); } else ir('/');
 });
-window.addEventListener('hashchange', renderizar);
+// Navegação de verdade fecha a troca de empresa; a tela que só se redesenha (busca terminada) não mexe no painel aberto.
+window.addEventListener('hashchange', (e) => { if (e.isTrusted) fecharTroca(); renderizar(); });
 window.addEventListener('online', atualizarOnline);
 window.addEventListener('offline', atualizarOnline);
 window.addEventListener('notavez:sessao-expirada', async () => {
@@ -317,16 +389,43 @@ let pedidoInstalacao = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedidoInstalacao = e; });
 export const pedirInstalacao = () => pedidoInstalacao;
 
+// ----- versão nova do app -----
+// O app abre da cópia guardada (rápido, e com todos os arquivos da mesma versão). Quando uma versão nova termina de
+// ser guardada: se a pessoa acabou de abrir e ainda não tocou em nada, recarrega; senão, oferece.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const aberto = performance.now();
+  let mexeu = false;
+  for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { mexeu = true; }, { once: true, capture: true });
+  const jaControlada = !!navigator.serviceWorker.controller; // primeira visita: não é versão nova
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!jaControlada) return;
+    if (!mexeu && performance.now() - aberto < 15_000) { location.reload(); return; }
+    document.getElementById('faixa-versao').hidden = false;
+  });
+  // O rascunho da nota se salva sozinho; os outros formulários, não.
+  let digitou = false;
+  document.getElementById('conteudo').addEventListener('input', (e) => { if (e.target.type !== 'search') digitou = true; });
+  window.addEventListener('hashchange', () => { digitou = false; });
+  document.getElementById('atualizar-versao').addEventListener('click', () => {
+    if (digitou && !/^#\/nota\//.test(location.hash) && !confirm('O que você digitou nesta tela ainda não foi salvo e vai se perder. Atualizar mesmo assim?')) return;
+    location.reload();
+  });
+  navigator.serviceWorker.register('/sw.js').then((reg) => {
+    // App instalado fica dias aberto: confere ao voltar para ele, no máximo uma vez por hora.
+    let conferido = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || Date.now() - conferido < 3600_000) return;
+      conferido = Date.now();
+      reg.update().catch(() => {});
+    });
+  }).catch(() => {});
 }
 
 document.getElementById('faixa-offline').hidden = navigator.onLine;
-// Situação do servidor e conta são pedidas ao mesmo tempo: a primeira tela chega uma ida e volta antes.
-const saude = fetch('/api/saude').then((r) => r.json()).catch(() => null); // sem internet: segue sem a faixa
+// Só para a faixa de demonstração: a primeira tela não espera por ela.
+fetch('/api/saude').then((r) => r.json()).then((s) => { estado.demo = !!s?.demo; document.getElementById('faixa-demo').hidden = !estado.demo; }).catch(() => {});
 if (!(await sessaoEncerrada())) await carregarConta();
-estado.demo = !!(await saude)?.demo;
-document.getElementById('faixa-demo').hidden = !estado.demo;
 if (estado.conta && navigator.onLine) sincronizarTodos().catch(() => {});
-if (await temLegadoEmQuarentena()) aviso('Há rascunhos antigos sem titular identificado. Eles foram preservados separadamente e não serão exibidos nem enviados por outra conta.');
 renderizar();
+temLegadoEmQuarentena().then((ha) => { if (ha) aviso('Há rascunhos antigos sem titular identificado. Eles foram preservados separadamente e não serão exibidos nem enviados por outra conta.'); }).catch(() => {});
+document.documentElement.dataset.pronto = '1'; // js/arranque.js: o app abriu

@@ -1,17 +1,41 @@
 import { readdirSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-// Um processo por arquivo mantém NODE_ENV/config/SQLite isolados e imprime
+// Um processo por arquivo mantém NODE_ENV/config/banco isolados e imprime
 // os casos reais, inclusive em runtimes cujo --test encapsula a saída WASM.
+// Os arquivos rodam em paralelo (NOTAVEZ_TESTES_PARALELOS muda quantos; 1 = um por vez); a saída de cada um
+// sai inteira, quando ele termina, e as falhas são repetidas no fim.
 const raiz = fileURLToPath(new URL('../', import.meta.url));
-const arquivos = readdirSync(new URL('../test/', import.meta.url)).filter((f) => f.endsWith('.test.js')).sort();
-for (const arquivo of arquivos) {
-  console.log(`\nTestes: ${arquivo}`);
-  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', `test/${arquivo}`], { cwd: raiz, stdio: 'inherit', timeout: 120_000 });
-  if (r.error || r.status !== 0) {
-    console.error(`Falha em ${arquivo}${r.error ? `: ${r.error.message}` : ''}`);
-    process.exit(1);
-  }
+const filtro = process.argv.slice(2);
+const arquivos = readdirSync(new URL('../test/', import.meta.url)).filter((f) => f.endsWith('.test.js') && (!filtro.length || filtro.some((x) => f.includes(x)))).sort();
+const simultaneos = Math.max(1, Number(process.env.NOTAVEZ_TESTES_PARALELOS) || Math.min(4, availableParallelism()));
+const PRAZO_MS = 180_000;
+
+function rodar(arquivo) {
+  return new Promise((ok) => {
+    const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', `test/${arquivo}`], { cwd: raiz });
+    const partes = [];
+    let motivo = null;
+    for (const s of [p.stdout, p.stderr]) s.on('data', (d) => partes.push(d));
+    const relogio = setTimeout(() => { motivo = `passou de ${PRAZO_MS / 1000} s`; p.kill('SIGKILL'); }, PRAZO_MS);
+    p.on('error', (e) => { motivo = e.message; });
+    p.on('close', (codigo) => {
+      clearTimeout(relogio);
+      process.stdout.write(`\nTestes: ${arquivo}\n${Buffer.concat(partes).toString('utf8')}`);
+      ok(codigo === 0 && !motivo ? null : `${arquivo}${motivo ? `: ${motivo}` : ''}`);
+    });
+  });
+}
+
+const fila = [...arquivos];
+const falhas = [];
+await Promise.all(Array.from({ length: Math.min(simultaneos, fila.length) }, async () => {
+  while (fila.length) { const falha = await rodar(fila.shift()); if (falha) falhas.push(falha); }
+}));
+if (falhas.length) {
+  console.error(`\nFalha em ${falhas.sort().join(', ')}`);
+  process.exit(1);
 }
 console.log(`\n${arquivos.length} arquivos de teste concluídos.`);

@@ -113,6 +113,7 @@ function painel(dados) {
       pn.limiteAnual && dados.perfil?.opSimpNac === '2' ? cartaoLimite(pn) : null));
 }
 
+const guardadoEm = new Map();
 export async function tela() {
   let dados;
   let falha = null;
@@ -127,7 +128,10 @@ export async function tela() {
   estado.inicio = dados;
   atualizarSelo();
   // Deixa clientes, serviços e perfil guardados no aparelho: sem internet, a nota continua preparável.
-  if (navigator.onLine) {
+  // Uma vez por empresa a cada 10 minutos: não a cada visita ao Início.
+  const empresa = estado.conta?.prestadorId;
+  if (navigator.onLine && empresa && Date.now() - (guardadoEm.get(empresa) || 0) > 600_000) {
+    guardadoEm.set(empresa, Date.now());
     for (const [k, url] of [['clientes', '/api/clientes'], ['servicos', '/api/servicos'], ['perfil', '/api/perfil?leve=1']]) comCache(k, () => api('GET', url)).catch(() => {});
   }
   const locais = (await rascunhosLocais()).filter((r) => !r.sincronizado && !(!r.noServidor && rascunhoEmBranco(r))).length;

@@ -8,7 +8,10 @@
 //   await db.transacao(async () => { … })
 // Dentro de db.transacao, toda chamada a db.* (inclusive de outras funções) vai pela mesma
 // conexão, graças ao AsyncLocalStorage. A transação é SERIALIZABLE e repetida em conflito de
-// serialização: o mesmo isolamento que o SQLite dava com BEGIN IMMEDIATE.
+// serialização: o mesmo isolamento que o SQLite dava com BEGIN IMMEDIATE. Exceção:
+//   await db.transacao(fn, { isolamento: 'READ COMMITTED' })
+// para quem espera uma trava (pg_advisory_xact_lock) e precisa ver o que o dono anterior da trava gravou:
+// em SERIALIZABLE, a fotografia dos dados é tirada antes da espera. Só vale na transação de fora.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -72,6 +75,10 @@ async function abrirPostgres(url) {
     connectionTimeoutMillis: 10_000,
     ssl: /sslmode=disable/.test(url) || /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? undefined : { rejectUnauthorized: true },
   });
+  // O Neon encerra conexões ao suspender. Sem ouvinte, o evento 'error' de uma conexão parada derruba o processo;
+  // com ele, o pool só descarta a conexão e a próxima consulta abre outra.
+  const aoCairConexao = (e) => console.error(`[banco] conexão encerrada: ${e?.code || e?.message || e}`);
+  pool.on('error', aoCairConexao);
   const exec = (cliente) => async (sql, p) => {
     const r = await cliente.query(placeholders(sql), params(p));
     return { rows: r.rows, changes: r.rowCount ?? 0 };
@@ -79,11 +86,13 @@ async function abrirPostgres(url) {
   return {
     tipo: 'postgres',
     consulta: exec(pool),
-    async transacao(fn) {
+    async transacao(fn, { isolamento = 'SERIALIZABLE' } = {}) {
+      if (!['SERIALIZABLE', 'READ COMMITTED'].includes(isolamento)) throw new Error(`Isolamento desconhecido: ${isolamento}`);
       for (let tentativa = 0; ; tentativa++) {
         const cliente = await pool.connect();
+        cliente.on('error', aoCairConexao); // emprestada, a conexão fica sem o ouvinte do pool
         try {
-          await cliente.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+          await cliente.query(`BEGIN ISOLATION LEVEL ${isolamento}`);
           const r = await fn(exec(cliente));
           await cliente.query('COMMIT');
           return r;
@@ -92,7 +101,7 @@ async function abrirPostgres(url) {
           // 40001 = conflito de serialização; 40P01 = deadlock: repete a transação inteira.
           if (['40001', '40P01'].includes(e?.code) && tentativa < 6) { await new Promise((ok) => setTimeout(ok, 15 * 2 ** tentativa)); continue; }
           throw e;
-        } finally { cliente.release(); }
+        } finally { cliente.off('error', aoCairConexao); cliente.release(); }
       }
     },
     executarScript: (sql) => pool.query(sql),
@@ -117,7 +126,16 @@ export async function aplicarEsquema(motor, modo = 'sempre') {
 // Usado no build da Vercel: aplica o esquema no banco de DATABASE_URL e fecha a conexão.
 export async function migrar(url = process.env.DATABASE_URL) {
   const motor = await abrirPostgres(url);
-  try { return await aplicarEsquema(motor, 'sempre'); } finally { await motor.fechar(); }
+  try {
+    for (let tentativa = 0; ; tentativa++) {
+      // O app está no ar enquanto o esquema muda. Se uma tabela estiver ocupada, desiste em 5 s e tenta de novo, em vez
+      // de ficar na fila segurando quem chega depois. (O script inteiro é uma transação: ou entra tudo, ou nada.)
+      try { await motor.executarScript(`SET LOCAL lock_timeout = '5s';\n${ESQUEMA()}`); return true; } catch (e) {
+        if (e?.code !== '55P03' || tentativa >= 5) throw e;
+        await new Promise((ok) => { setTimeout(ok, 1000 * (tentativa + 1)); });
+      }
+    }
+  } finally { await motor.fechar(); }
 }
 
 export async function abrirBanco(arquivo, { url = process.env.DATABASE_URL, esquema = process.env.VERCEL ? 'se-faltar' : 'sempre' } = {}) {
@@ -131,7 +149,7 @@ export async function abrirBanco(arquivo, { url = process.env.DATABASE_URL, esqu
     all: async (sql, ...p) => (await consulta(sql, p)).rows,
     run: async (sql, ...p) => ({ changes: (await consulta(sql, p)).changes }),
     // Transação aninhada reaproveita a de fora (como o SQLite fazia ao chamar dentro do mesmo BEGIN).
-    transacao: (fn) => (contexto.getStore() ? fn() : motor.transacao((cliente) => contexto.run(cliente, fn))),
+    transacao: (fn, opcoes) => (contexto.getStore() ? fn() : motor.transacao((cliente) => contexto.run(cliente, fn), opcoes)),
     executarScript: (sql) => motor.executarScript(sql),
     fechar: () => motor.fechar(),
   };

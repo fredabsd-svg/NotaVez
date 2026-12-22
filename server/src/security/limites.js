@@ -5,19 +5,19 @@ import { ErroApp } from '../util/erros.js';
 // por processos que usam este banco. Não substitui proteção de volume no ingress.
 export function criarLimites(db, { agora = Date.now } = {}) {
   // Tabela limites_requisicoes em db/schema.sql.
+  let usos = 0;
   async function consumir(chave, maximo, janelaMs) {
     const instante = agora();
+    // Vencidos saem de vez em quando (na primeira chamada deste processo e a cada 200): a contagem não depende disso.
+    if (usos++ % 200 === 0) await db.run('DELETE FROM limites_requisicoes WHERE expira_em <= ?', instante).catch(() => {});
     // Nunca guarda e-mail ou IP literal nesta tabela temporária.
     const hash = createHash('sha256').update(chave).digest('hex');
-    const permitido = await db.transacao(async () => {
-      await db.run('DELETE FROM limites_requisicoes WHERE expira_em <= ?', instante);
-      const atual = await db.get('SELECT quantidade, expira_em FROM limites_requisicoes WHERE chave = ?', hash);
-      if (atual && atual.quantidade >= maximo) return false;
-      if (atual) await db.run('UPDATE limites_requisicoes SET quantidade = quantidade + 1 WHERE chave = ?', hash);
-      else await db.run('INSERT INTO limites_requisicoes VALUES (?,1,?)', hash, instante + janelaMs);
-      return true;
-    });
-    if (!permitido) throw new ErroApp(429, 'Muitas solicitações. Aguarde alguns minutos e tente novamente.');
+    // Um comando só, atômico: pedidos simultâneos (até de contas diferentes) não disputam uma transação.
+    const { quantidade } = await db.get(`INSERT INTO limites_requisicoes (chave, quantidade, expira_em) VALUES (?,1,?)
+      ON CONFLICT (chave) DO UPDATE SET quantidade = CASE WHEN limites_requisicoes.expira_em <= ? THEN 1 ELSE limites_requisicoes.quantidade + 1 END,
+        expira_em = CASE WHEN limites_requisicoes.expira_em <= ? THEN excluded.expira_em ELSE limites_requisicoes.expira_em END
+      RETURNING quantidade`, hash, instante + janelaMs, instante, instante);
+    if (quantidade > maximo) throw new ErroApp(429, 'Muitas solicitações. Aguarde alguns minutos e tente novamente.');
   }
   async function requisicao(req) {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;

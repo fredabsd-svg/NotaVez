@@ -1,16 +1,20 @@
 // Normalização da entrada do usuário (o que vier do app nunca é confiável).
-import { lerDocumento, somenteDigitos } from './documentos.js';
+import { lerDocumento, somenteDigitos, chaveNfseValida } from './documentos.js';
 import { invalido } from './erros.js';
 
 const texto = (v, max) => (v === undefined || v === null ? '' : String(v).replace(/\s+/g, ' ').trim().slice(0, max));
 
+// Valor em reais como a pessoa digita: "1500", "1.500", "1.500,00", "1500,5", ou no formato do app ("1500.00").
+// Ponto seguido de três dígitos é milhar. O que não dá para ler com certeza (ex.: "0,005") volta vazio,
+// e a tela pede o valor de novo: é melhor do que emitir a nota com outro valor.
 export function valorDecimal(v) {
   if (v === undefined || v === null || v === '') return '';
-  let s = String(v).trim().replace(/[R$\s]/g, '');
-  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
-  else s = s.replace(/,/g, '');
-  const n = Number(s);
-  return Number.isFinite(n) && n >= 0 ? n.toFixed(2) : '';
+  const s = typeof v === 'number' ? (Number.isFinite(v) ? v.toFixed(2) : '') : String(v).trim().replace(/[R$\s]/g, '').replace(/[.,]$/, '');
+  let n = null;
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s) || /^\d*,\d{1,2}$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));
+  else if (/^\d{1,3}(,\d{3})+\.\d{1,2}$/.test(s)) n = Number(s.replace(/,/g, ''));
+  else if (/^(\d+(\.\d+)?|\.\d+)$/.test(s)) n = Number(s);
+  return n !== null && Number.isFinite(n) ? n.toFixed(2) : '';
 }
 
 export function endereco(e) {
@@ -45,7 +49,7 @@ export const MOTIVOS_SUBSTITUICAO = {
   '04': 'Exclusão retroativa de imunidade/isenção', '05': 'Rejeição da NFS-e pelo tomador ou intermediário', '99': 'Outros',
 };
 export function substituicao(x) {
-  if (!x || typeof x !== 'object' || !/^\d{50}$/.test(String(x.chave || ''))) return null;
+  if (!x || typeof x !== 'object' || !chaveNfseValida(x.chave)) return null;
   return {
     notaId: /^[0-9a-f-]{36}$/i.test(String(x.notaId || '')) ? String(x.notaId) : null,
     chave: String(x.chave),

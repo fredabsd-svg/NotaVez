@@ -63,6 +63,9 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
     const tipos = formato === 'ambos' ? ['xml', 'pdf'] : [formato];
     const tarefas = lista.flatMap((n) => tipos.map((tipo) => [n, tipo]));
     const zip = criarZip();
+    // Empresa e nome do arquivo são os do início: trocar de empresa no meio cancela, nunca mistura.
+    const identidade = cabecalhosIdentidade();
+    const nome = nomeZip();
     const falhas = [];
     const ctrl = new AbortController();
     let feitos = 0;
@@ -71,6 +74,7 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
     rodando = { cancelar: () => { cancelado = true; ctrl.abort(); } };
     const aoSair = () => rodando?.cancelar();
     window.addEventListener('hashchange', aoSair, { once: true });
+    window.addEventListener('notavez:empresa-trocada', aoSair, { once: true });
     iniciar.disabled = true;
     cancelar.hidden = false;
     progresso.hidden = false;
@@ -83,11 +87,11 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
       while (!cancelado && proxima < tarefas.length) {
         const [n, tipo] = tarefas[proxima++];
         try {
-          const r = await fetch(url(n, tipo), { credentials: 'same-origin', headers: cabecalhosIdentidade(), signal: ctrl.signal });
+          const r = await fetch(url(n, tipo), { credentials: 'same-origin', headers: identidade, signal: ctrl.signal });
           if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || `erro ${r.status}`);
-          const nome = nomeDoServidor(r) || nomePadrao(n, tipo);
+          const arquivo = nomeDoServidor(r) || nomePadrao(n, tipo);
           const pasta = tipos.length > 1 ? `${tipo.toUpperCase()}/` : '';
-          await zip.adicionar(`${pasta}${nome}`, new Uint8Array(await r.arrayBuffer()), { comprimir: tipo === 'xml' });
+          await zip.adicionar(`${pasta}${arquivo}`, new Uint8Array(await r.arrayBuffer()), { comprimir: tipo === 'xml' });
         } catch (e) {
           if (cancelado) return;
           falhas.push(`${rotulo(n)} — ${tipo === 'xml' ? 'XML' : 'PDF'}: ${e.message}`);
@@ -106,13 +110,13 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
       if (falhas.length) await zip.adicionar('ERROS.txt', `Arquivos que não puderam ser baixados agora (tente de novo mais tarde):\r\n\r\n${falhas.join('\r\n')}\r\n`);
       const ok = tarefas.length - falhas.length;
       if (!ok) { estado.textContent = `Nenhum arquivo pôde ser baixado agora. ${falhas[0] || ''}`; return; }
-      const nome = nomeZip();
       baixarArquivo(nome, zip.gerar(), 'application/zip');
       estado.textContent = falhas.length
         ? `ZIP salvo (${nome}) com ${plural(ok, 'arquivo', 'arquivos')}. ${plural(falhas.length, 'arquivo não veio', 'arquivos não vieram')}: veja ERROS.txt dentro do ZIP.`
         : `Pronto: ${plural(ok, 'arquivo', 'arquivos')} em ${nome}.`;
     } finally {
       window.removeEventListener('hashchange', aoSair);
+      window.removeEventListener('notavez:empresa-trocada', aoSair);
       rodando = null;
       iniciar.disabled = false;
       cancelar.hidden = true;

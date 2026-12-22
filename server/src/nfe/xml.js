@@ -8,6 +8,17 @@ const data = (v) => {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 };
+// Mês (AAAA-MM) na hora de Brasília.
+export const mesBrasilia = (v) => {
+  const d = new Date(v || '');
+  return Number.isNaN(d.getTime()) ? null : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(d).slice(0, 7);
+};
+// Mês da emissão pela data local escrita no XML (com o fuso do emitente): a nota das 22h30 do dia 30 é desse mês,
+// mesmo que em UTC já seja o dia seguinte.
+export function mesDaEmissao(xml) {
+  const v = tag(xml, 'dhEmi') ?? tag(xml, 'dEmi') ?? '';
+  return /^\d{4}-\d{2}-\d{2}(T[\d:.]+[+-]\d{2}:?\d{2})?$/.test(v) ? v.slice(0, 7) : mesBrasilia(v);
+}
 const numero = (v) => (v && /^-?\d+(\.\d+)?$/.test(v) ? v : undefined);
 const inteiro = (v) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
 
@@ -18,10 +29,13 @@ export function extrairCamposXml(xml) {
   if (emit) {
     const prot = bloco(xml, 'protNFe') ?? '';
     const ide = bloco(xml, 'ide') ?? '';
-    const chaveId = xml.match(/<(?:\w+:)?infNFe[^>]*\sId="NFe(\d{44})"/)?.[1];
+    const dest = bloco(xml, 'dest');
+    const chaveId = xml.match(/<(?:\w+:)?infNFe[^>]*\sId="NFe([0-9A-Z]{44})"/)?.[1];
     return {
       chaveAcesso: tag(prot, 'chNFe') ?? chaveId,
       emitenteDocumento: tag(emit, 'CNPJ') ?? tag(emit, 'CPF'),
+      // Vazio: destinatário do exterior (sem CNPJ nem CPF).
+      destinatarioDocumento: dest === undefined ? undefined : tag(dest, 'CNPJ') ?? tag(dest, 'CPF') ?? '',
       emitenteNome: decodificar(tag(emit, 'xNome')),
       emitenteIe: tag(emit, 'IE'),
       numero: tag(ide, 'nNF'),

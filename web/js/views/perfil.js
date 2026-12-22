@@ -1,4 +1,4 @@
-import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, data, dataHora, buscaComSugestoes } from '../ui.js';
+import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, data, dataHora, buscaComSugestoes, plural, recarregarTela } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { buscarMunicipio } from '../store.js';
 import { estado, carregarConta, ir } from '../app.js';
@@ -180,7 +180,7 @@ function situacaoNaReceita(dados) {
       aviso('A Receita aceitou a consulta por procuração desta empresa.', 6000);
     } catch (e) { aviso(e.status === 0 ? 'Sem internet: a consulta à Receita precisa de conexão.' : e.message, 9000); }
     // Recarrega a tela (o aviso continua à vista): aceita ou recusada, a situação aparece no cartão.
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    recarregarTela(conferir);
   } }, 'Conferir a procuração na Receita');
   const texto = r.recusadaEm
     ? h('p', { class: 'erro-campo' }, h('strong', {}, `A Receita recusou a consulta por procuração em ${dataHora(r.recusadaEm)}. `), r.recusaMotivo || '')
@@ -295,14 +295,14 @@ export async function tela(_params, query = {}) {
         class: 'btn btn-texto btn-perigo', type: 'button',
         onclick: async () => {
           if (!confirm('Remover o certificado? Você não poderá emitir até enviar outro.')) return;
-          await api('DELETE', '/api/certificado');
-          location.reload();
+          try { await api('DELETE', '/api/certificado'); location.reload(); } catch (e) { aviso(e.message, 7000); }
         },
       }, 'Remover certificado'))
     : null;
 
   // A Receita recusou a última consulta por procuração: aparece antes de tudo, porque as notas seriam recusadas.
   const recusada = usaProc && dados.receita?.recusadaEm;
+  const idEmpresa = estado.conta?.prestadorId; // a empresa desta tela, e não a que estiver aberta na hora do toque
   const certPendente = !!dados.perfil && dados.elegibilidade.pendencias.some((i) => i.id === 'certificado');
   anexar(node,
     recusada ? h('section', { class: 'cartao cartao-erro', role: 'alert' },
@@ -310,7 +310,13 @@ export async function tela(_params, query = {}) {
       h('p', {}, `${dataHora(dados.receita.recusadaEm)}${dados.receita.recusaMotivo ? `: ${dados.receita.recusaMotivo}` : '.'}`),
       h('p', {}, 'Enquanto a procuração eletrônica NFS-e para o escritório não estiver vigente, as notas desta empresa serão recusadas. Confira no Portal de Serviços da Receita e consulte de novo.'),
       h('a', { class: 'btn btn-pequeno', href: '#certificado', onclick: (e) => { e.preventDefault(); document.getElementById('certificado')?.scrollIntoView({ behavior: 'smooth' }); } }, 'Ver a procuração')) : null,
-    h('section', { class: 'cartao' }, h('h2', { style: 'font-size:19px;margin-top:0' }, dados.elegibilidade.podeEmitir ? (recusada ? 'Dados prontos para emitir' : 'Tudo pronto para emitir') : 'O que falta para emitir'), checklist(dados.elegibilidade)),
+    // Tudo certo ocupa uma linha (os itens abrem num toque); com pendência, a lista fica à vista.
+    dados.elegibilidade.podeEmitir
+      ? h('details', { class: 'cartao cartao-pronto' },
+        h('summary', {}, h('span', { class: 'ok', 'aria-hidden': 'true' }, '✓'), h('strong', {}, recusada ? 'Dados prontos para emitir' : 'Tudo pronto para emitir'),
+          h('span', { class: 'suave' }, plural(dados.elegibilidade.itens.length, 'item conferido', 'itens conferidos'))),
+        checklist(dados.elegibilidade))
+      : h('section', { class: 'cartao' }, h('h2', { style: 'font-size:19px;margin-top:0' }, 'O que falta para emitir'), checklist(dados.elegibilidade)),
     // Sem certificado (nem procuração), ele é o primeiro passo: vem antes dos dados fiscais.
     certPendente ? null : [h('h3', {}, 'Dados fiscais'), formPerfil],
     h('h3', { id: 'certificado' }, 'Certificado digital'),
@@ -331,7 +337,8 @@ export async function tela(_params, query = {}) {
       onclick: async () => {
         if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado notas à Receita. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados.`)) return;
         try {
-          await api('DELETE', `/api/empresas/${estado.conta.prestadorId}`);
+          if (estado.conta?.prestadorId !== idEmpresa) return;
+          await api('DELETE', `/api/empresas/${idEmpresa}`);
           aviso('Empresa removida.');
           await carregarConta({ permitirOffline: false, empresa: null });
           ir('/empresas', { substituir: true });

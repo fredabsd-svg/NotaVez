@@ -1,5 +1,5 @@
 // Pacote de regras: NÃO optante do Simples (Lucro Presumido ou Real, opSimpNac = 1),
-// competências até 31/12/2026. Regras do ANEXO_I v1.01 e do Anexo VI (RTC, NT 007).
+// competências até 28/02/2027 (ver vigencia.js). Regras do ANEXO_I v1.01 e do Anexo VI (RTC, NT 007).
 //
 // ISS (tribMun):  alíquota proibida com convênio do município de incidência ativo (E0617),
 //                 obrigatória sem convênio (E0619); nunca acima de 5% (E0595).
@@ -12,10 +12,11 @@
 // IBS/CBS:        grupo informado sempre (permitido desde 01/01/2026, E0850; exigido pelo
 //                 Ato Conjunto RFB/CGIBS nº 4/2026, alterado pelo nº 7/2026: 01/10/2026 em geral,
 //                 01/01/2027 ou 01/03/2027 em alguns serviços — ver inicioObrigatoriedade).
-import { validarComum, validarConvenioEmissor, tomadorIdentificado, percentual, arredondarBancario } from './comum.js';
+import { validarComum, tomadorIdentificado, percentual, arredondarBancario } from './comum.js';
 import { retencoes, camposRetencao, validarRetencoes, totalRetido } from './retencoes.js';
 import { resolverIbsCbs } from '../ibscbs.js';
 import { municipio } from '../tabelas.js';
+import { FIM_REGRAS_2026 } from './vigencia.js';
 
 const fmt2 = (n) => Number(n).toFixed(2);
 const CST_SEM_BASE = ['00', '08', '09']; // E0682: sem base de cálculo
@@ -56,7 +57,7 @@ function exigenciaAliquota(ctx) {
 export const pacote = {
   id: 'NAO-OPTANTE-2026',
   descricao: 'Lucro Presumido/Real (não optante do Simples) — ISS conforme convênio, PIS/COFINS, retenções federais e grupo IBS/CBS (DPS v1.01)',
-  aplica: ({ opSimpNac, competencia }) => opSimpNac === '1' && !!competencia && competencia <= '2026-12-31',
+  aplica: ({ opSimpNac, competencia }) => opSimpNac === '1' && !!competencia && competencia <= FIM_REGRAS_2026,
   precisaParametros: () => ({ convenioEmissor: true, convenioIncidencia: true }),
 
   regTrib: () => ({ opSimpNac: '1', regEspTrib: '0' }), // E0162: sem regApTribSN
@@ -110,7 +111,7 @@ export const pacote = {
   validar(ctx) {
     const e = validarComum(ctx);
     const add = (campo, mensagem, regra) => e.push({ campo, mensagem, regra });
-    const { prestador, nota, parametros } = ctx;
+    const { prestador, nota } = ctx;
     const vServ = Number(nota.valor) || 0;
 
     // Perfil: PIS/COFINS da apuração própria e percentuais aproximados (Lei 12.741/2012).
@@ -145,7 +146,6 @@ export const pacote = {
     // IBS/CBS
     for (const x of resolverIbsCbs(nota).erros) e.push(x);
 
-    validarConvenioEmissor(e, parametros);
     return e;
   },
 };

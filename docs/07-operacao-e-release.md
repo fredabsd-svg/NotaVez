@@ -41,7 +41,7 @@ Conta pessoal: confirmar data de criação; se criada após 13/11/2023, cumprir 
 ## Critérios de liberação
 
 - Testes fiscais/offline/conta e CI aprovados; falhas reproduzidas cobertas por regressão.
-- Teste oficial em produção restrita e documentos conferidos; competências de 2027 continuam bloqueadas até pacote fiscal próprio validado.
+- Teste oficial em produção restrita e documentos conferidos; competências de março de 2027 em diante continuam bloqueadas até pacote fiscal próprio validado.
 - Domínio/backend e configuração de privacidade completos, backup/restauração e suporte preparados.
 - AAB assinado instalado pelo canal de teste da Play; DAL, voltar, teclado, offline, A1, PDF/XML e compartilhamento validados em aparelhos reais.
 - Teste fechado, declarações e revisão Play concluídos. Cancelamento/substituição permanecem fora do escopo implementado.

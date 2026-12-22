@@ -6,6 +6,7 @@ import { montarDps, idDps, dataHoraBrasilia } from '../src/fiscal/dps.js';
 import { validarXsd } from '../src/fiscal/xsd.js';
 import { pacote } from '../src/fiscal/regras/mei-2026.js';
 import { escolherPacote } from '../src/fiscal/regras/index.js';
+import { validarRascunho } from '../src/fiscal/emissao.js';
 import { lerCertificado, verificarParaEmitente } from '../src/fiscal/certificado.js';
 import { assinarDps, conferirAssinatura } from '../src/fiscal/assinatura.js';
 import { lerMensagens } from '../src/fiscal/sefin/cliente.js';
@@ -70,9 +71,32 @@ test('pacote de regras por regime e vigência', () => {
   assert.ok(escolherPacote({ opSimpNac: '2', competencia: '2026-09-01' }).pacote);
   assert.equal(escolherPacote({ opSimpNac: '3', competencia: '2026-09-01' }).pacote.id, 'ME-EPP-2026');
   assert.equal(escolherPacote({ opSimpNac: '1', competencia: '2026-09-01' }).pacote.id, 'NAO-OPTANTE-2026');
-  assert.match(escolherPacote({ opSimpNac: '1', competencia: '2027-01-02' }).motivo, /2027/);
-  assert.match(escolherPacote({ opSimpNac: '3', competencia: '2027-01-02' }).motivo, /2027/);
-  assert.match(escolherPacote({ opSimpNac: '2', competencia: '2027-01-02' }).motivo, /2027/);
+  // Acordo homologado no STF em 21/12/2026: as regras de 2026 valem até 28/02/2027; de março em diante, só com o app atualizado.
+  for (const opSimpNac of ['1', '2', '3']) {
+    assert.ok(escolherPacote({ opSimpNac, competencia: '2027-01-02' }).pacote, `regime ${opSimpNac} em janeiro`);
+    assert.ok(escolherPacote({ opSimpNac, competencia: '2027-02-28' }).pacote, `regime ${opSimpNac} em fevereiro`);
+    assert.match(escolherPacote({ opSimpNac, competencia: '2027-03-01' }).motivo, /01\/03\/2027/);
+  }
+});
+
+test('janeiro de 2027: Simples e MEI emitem com aviso de que a nota vai sem IBS/CBS; o Presumido segue completo', () => {
+  const hoje = '2027-01-20';
+  const nota = { competencia: '2027-01-15', valor: '1000.00', cTribNac: '010101', descricao: 'Serviço', tomador: { tipo: 'CPF', documento: '52998224725', nome: 'Cliente' }, revisar: [] };
+  const empresa = { tipoDocumento: 'CNPJ', documento: '11222333000181', municipioIbge: '3550308' };
+  const mei = validarRascunho({ ...empresa, opSimpNac: '2' }, nota, hoje);
+  assert.deepEqual([mei.ok, mei.avisos.length], [true, 1]);
+  assert.match(mei.avisos[0], /sem os campos de IBS e CBS/);
+  const simples = validarRascunho({ ...empresa, opSimpNac: '3', regApTribSN: '1', pTotTribSN: '6.00' }, nota, hoje);
+  assert.deepEqual([simples.ok, simples.avisos.length], [true, 1]);
+  // Subitens com prazo em 01/03/2027 e competências de 2026: nada a avisar.
+  assert.deepEqual(validarRascunho({ ...empresa, opSimpNac: '2' }, { ...nota, cTribNac: '010301' }, hoje).avisos, []);
+  assert.deepEqual(validarRascunho({ ...empresa, opSimpNac: '2' }, { ...nota, competencia: '2026-12-30' }, hoje).avisos, []);
+  const presumido = { ...empresa, opSimpNac: '1', cstPisCofins: '01', aliqPis: '0.65', aliqCofins: '3.00', pTotTribFed: '13.45', pTotTribEst: '0.00', pTotTribMun: '5.00' };
+  const v = validarRascunho(presumido, { ...nota, cNBS: '115021000' }, hoje);
+  assert.deepEqual([v.ok, v.avisos], [true, []], JSON.stringify(v.erros));
+  const { xml } = montarDps({ tpAmb: '2', prestador: presumido, nota: { ...nota, cNBS: '115021000' }, pacote: v.pacote, serie: '1', nDPS: 1, dhEmi: '2027-01-20T10:00:00-03:00', verAplic: 't', contexto: v.contexto });
+  assert.match(xml, /<piscofins><CST>01<\/CST>.*<vPis>6\.50<\/vPis><vCofins>30\.00<\/vCofins>/);
+  assert.match(xml, /<IBSCBS>/);
 });
 
 test('certificado A1: leitura, checagens e assinatura XMLDSig', async () => {
@@ -193,8 +217,11 @@ test('painel: no fim do ano busca desde janeiro; ME/EPP e Lucro Presumido não t
   assert.equal(simples.limiteAnual, null);
   assert.deepEqual(simples.ano, { ano: '2026', total: '0.00', qtd: 0 });
   assert.equal((await painelDe(repo, { id: 'e3', ambiente: 'producao', opSimpNac: '1' }, '2026-11-11')).limiteAnual, null);
-  // Sem pacote de regras para a data (2027 ainda não publicado no app): o painel segue, sem limite.
-  assert.equal((await painelDe(repo, { id: 'e4', ambiente: 'producao', opSimpNac: '2' }, '2027-01-05')).limiteAnual, null);
+  // O limite do MEI é o do ano-calendário (LC 238/2026), mesmo quando o app ainda não emite aquela competência.
+  const mei = { id: 'e4', ambiente: 'producao', opSimpNac: '2' };
+  assert.equal((await painelDe(repo, mei, '2026-12-31')).limiteAnual.valor, '81000.00');
+  assert.deepEqual([(await painelDe(repo, mei, '2027-01-05')).limiteAnual.valor, (await painelDe(repo, mei, '2027-03-05')).limiteAnual.porMesNoAnoDeAbertura], ['110000.00', '9166.67']);
+  assert.equal((await painelDe(repo, mei, '2029-01-05')).limiteAnual, null);
 });
 
 // ---------------- Lucro Presumido / Real ----------------

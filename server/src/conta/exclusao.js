@@ -1,4 +1,5 @@
 import { ErroApp } from '../util/erros.js';
+import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 // Deve compartilhar o banco/transação das transições fiscais. O claim fiscal
 // exige nota e prestador existentes; nunca pode enviar se essa exclusão vencer.
@@ -17,6 +18,8 @@ export async function excluirConta(db, usuarioId) {
         UNION SELECT s.id FROM servicos s JOIN prestadores p ON p.id = s.prestador_id WHERE p.usuario_id = ?
         UNION SELECT c.id FROM certificados c JOIN prestadores p ON p.id = c.prestador_id WHERE p.usuario_id = ?
       )`, ...Array(8).fill(usuarioId));
+    // A busca automática de NF-e das empresas desta conta também precisa parar na ACBr (fila sem vínculo com a conta).
+    await agendarDesligamentoAcbr(db, { usuarioId });
     await db.run('DELETE FROM usuarios WHERE id = ?', usuarioId);
     // contadores_dps são reservas compartilhadas por emitente/ambiente/série.
     // Não reutilizar numeração depois da exclusão; não guardam XML ou contato.

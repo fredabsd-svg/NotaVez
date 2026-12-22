@@ -1,16 +1,17 @@
-import { h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico } from '../ui.js';
+import { lerValor, h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico } from '../ui.js';
 import { api, ErroApi } from '../api.js';
-import { salvarLocal, removerLocal, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
-import { carregar, salvar, salvarAgora, rascunhoVazio, aplicar } from '../rascunho.js';
-import { usarNaNota } from './servicos.js';
+import { salvarLocal, removerLocal, rascunhoLocal, sincronizar, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
+import { carregar, salvar, salvarAgora, rascunhoVazio, rascunhoEmBranco } from '../rascunho.js';
+import { camposDoServico } from './servicos.js';
 import { ir, estado } from '../app.js';
 import { destinoDoErro, levarAoCampo } from '../corrigir.js';
 
+const UM_DIA = 86_400_000;
 export async function nova() {
   const id = crypto.randomUUID();
   // Só fica no aparelho até a primeira escolha: abrir "Emitir" e voltar não deixa rascunho vazio na conta.
-  // Rascunhos em branco abertos antes e abandonados saem (não se acumulam no aparelho).
-  for (const r of await rascunhosLocais()) if (r.emBranco === true && !r.noServidor) await removerLocal(r.id).catch(() => {});
+  // Rascunhos em branco abandonados saem depois de um dia (antes disso, podem estar abertos noutra aba).
+  for (const r of await rascunhosLocais()) if (r.emBranco === true && !r.noServidor && Date.now() - Date.parse(r.atualizadoEm) > UM_DIA) await removerLocal(r.id).catch(() => {});
   await salvarLocal(id, rascunhoVazio(), { meta: {}, emBranco: true });
   ir(`/nota/${id}`, { substituir: true });
   return null;
@@ -43,13 +44,16 @@ export async function tela({ id }, query = {}) {
   const r = { ...rascunhoVazio(), ...dados.rascunho };
   const meta = { ...dados.meta };
   // Perfil atual da empresa (o regime pode ter mudado); sem internet, a última cópia.
-  let perfil = null;
-  try { perfil = (await comCache('perfil', () => api('GET', '/api/perfil?leve=1'))).perfil; } catch { perfil = estado.inicio?.perfil || (await kvLer('inicio'))?.perfil; }
-  if (!meta.servicoNacional && r.cTribNac) meta.servicoNacional = await servicoNacionalPorCodigo(r.cTribNac);
-  let servicos = [];
-  try { servicos = (await comCache('servicos', () => api('GET', '/api/servicos'))).servicos; } catch { /* sem cache */ }
+  const [perfil, servicos] = await Promise.all([
+    comCache('perfil', () => api('GET', '/api/perfil?leve=1')).then((x) => x.perfil).catch(async () => estado.inicio?.perfil || (await kvLer('inicio'))?.perfil),
+    comCache('servicos', () => api('GET', '/api/servicos')).then((x) => x.servicos).catch(() => []), // sem cópia guardada
+    (async () => { if (!meta.servicoNacional && r.cTribNac) meta.servicoNacional = await servicoNacionalPorCodigo(r.cTribNac); })(),
+  ]);
 
   const status = h('p', { class: 'salvo', role: 'status', 'aria-live': 'polite' }, dados.local ? 'Salvo neste aparelho' : 'Salvo');
+  // Chegou aqui com uma escolha ainda a caminho da conta (cliente, serviço): o aviso acompanha.
+  // (O rascunho em branco não: ele só vai para a conta depois da primeira edição.)
+  if (dados.local && !dados.conflito && navigator.onLine && !rascunhoEmBranco(await rascunhoLocal(id))) sincronizar(id).then((n) => { if (n && status.textContent === 'Salvo neste aparelho') status.textContent = 'Salvo na sua conta'; }).catch(() => {});
   const persistir = () => {
     conferirContexto(ctx);
     status.textContent = 'Salvando…';
@@ -65,11 +69,24 @@ export async function tela({ id }, query = {}) {
     marcadores[campoNome]?.remove();
     persistir();
   };
+  // Texto que o app não conseguiu ler (data pela metade, "1.1500,00", alíquota 375): a nota não segue com outro valor no
+  // lugar. O campo avisa ao sair dele, e "Revisar nota" leva até ele.
+  const conferencias = [];
+  const exigir = (c, vale, mensagem) => {
+    const problema = () => (c.isConnected && !c.hidden && !vale(c.entrada.value) ? { campo: c, mensagem } : null);
+    conferencias.push(problema);
+    c.entrada.addEventListener('blur', () => { if (problema()) c.erro(mensagem); });
+    c.entrada.addEventListener('input', () => { if (!problema()) c.erro(''); });
+    return c;
+  };
+  const vazioOu = (ler) => (texto) => !texto.trim() || ler(texto) !== null;
+  const valorLegivel = vazioOu((t) => lerValor(t) || null);
+  const NAO_ENTENDI = 'Não entendi este valor. Use, por exemplo, 1.500,00.';
   const marcadores = {};
   const marcador = (campoNome) => {
     if (!r.revisar.includes(campoNome)) return null;
     const cx = h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) revisado(campoNome); } });
-    marcadores[campoNome] = h('label', { class: 'caixa revisar' }, cx, h('span', {}, h('strong', {}, 'Nota clonada: '), `confira ${REVISAO[campoNome]} e marque aqui.`));
+    marcadores[campoNome] = h('label', { class: 'caixa revisar' }, cx, h('span', {}, h('strong', {}, r.substituicao ? 'Nota substituta: ' : 'Nota clonada: '), `confira ${REVISAO[campoNome]} e marque aqui.`));
     return marcadores[campoNome];
   };
 
@@ -78,14 +95,13 @@ export async function tela({ id }, query = {}) {
     rotulo: 'Valor do serviço (R$)', valor: r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '',
     atributos: { inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off' },
     oninput: (e) => {
-      const v = e.target.value.replace(/[^\d,.]/g, '');
-      const n = /,\d{0,2}$/.test(v) ? v.replace(/\./g, '').replace(',', '.') : v.replace(/,/g, '');
-      r.valor = Number.isFinite(Number(n)) && n !== '' ? Number(n).toFixed(2) : '';
+      r.valor = lerValor(e.target.value);
       previa.textContent = r.valor ? moeda(r.valor) : '';
       revisado('valor'); persistir();
     },
   });
   const previa = h('p', { class: 'suave', 'aria-live': 'polite' }, r.valor ? moeda(r.valor) : '');
+  exigir(valor, valorLegivel, NAO_ENTENDI);
   const cliente = meta.cliente || (r.tomador && r.tomador.nome ? { nome: r.tomador.nome, documentoExibicao: '', tipo: r.tomador.tipo } : null);
   const blocoCliente = h('section', { 'aria-labelledby': 'h-cliente', dataset: { campo: 'cliente' } },
     h('h3', { id: 'h-cliente' }, '1. Cliente e valor'),
@@ -104,6 +120,7 @@ export async function tela({ id }, query = {}) {
     atributos: { maxlength: 1000 },
     oninput: (e) => { r.descricao = e.target.value; revisado('descricao'); persistir(); },
   });
+  let mostrarCodigos = () => {}; // código municipal e NBS na tela (campos criados mais abaixo)
   let atualizarIbs = null; // definido na seção de tributação (Lucro Presumido/Real)
   let blocoObra = null; // dados da obra (construção civil) ou do imóvel (IBS/CBS de serviço sobre imóvel), definido mais abaixo
   let imovelNoIbs = false; // Presumido/Real: o indicador da operação do IBS/CBS é de imóvel fora da construção civil (E0932)
@@ -119,19 +136,28 @@ export async function tela({ id }, query = {}) {
       ? h('p', { class: 'cartao cartao-alerta' }, 'Para este serviço, o ISS é devido na cidade onde ele foi prestado. Confirme a cidade abaixo.')
       : '');
   };
+  // Escolher o serviço muda a nota na hora, aqui mesmo: a pessoa já pode estar digitando o valor, e recarregar os
+  // campos depois misturaria o que ela digitou com o que veio do serviço.
+  async function usarServico(s) {
+    conferirContexto(ctx);
+    const patch = camposDoServico(s, r, servicos);
+    Object.assign(r, patch);
+    descricao.entrada.value = r.descricao;
+    if (patch.valor) { valor.entrada.value = Number(r.valor).toFixed(2).replace('.', ','); previa.textContent = moeda(r.valor); }
+    for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(!!r.servicoId && b.dataset.id === r.servicoId));
+    sugestao.replaceChildren();
+    meta.servicoApelido = s.apelido || null;
+    mostrarCodigos();
+    persistir();
+    const nac = await servicoNacionalPorCodigo(s.cTribNac);
+    if (r.cTribNac !== s.cTribNac) return; // já escolheu outro
+    meta.servicoNacional = nac;
+    mostrarNacional();
+    persistir();
+  }
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Serviços salvos' }, servicos.map((s) => h('button', {
     class: 'chip', type: 'button', 'aria-pressed': String(r.servicoId === s.id),
-    onclick: async () => {
-      await usarNaNota(id, s, { manterDescricao: false });
-      const atual = await carregar(id);
-      Object.assign(r, atual.rascunho);
-      Object.assign(meta, atual.meta);
-      descricao.entrada.value = r.descricao;
-      valor.entrada.value = r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '';
-      for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(b === chips.querySelector(`[data-id="${s.id}"]`)));
-      sugestao.replaceChildren();
-      mostrarNacional();
-    },
+    onclick: () => usarServico(s).catch((e) => aviso(e.message)),
     dataset: { id: s.id },
   }, s.apelido)));
   const buscaNacional = buscaComSugestoes({
@@ -144,6 +170,7 @@ export async function tela({ id }, query = {}) {
       if (!r.descricao) { r.descricao = x.descricao; descricao.entrada.value = x.descricao; }
       for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', 'false');
       sugestao.replaceChildren();
+      mostrarCodigos();
       mostrarNacional(); persistir();
     },
   });
@@ -158,27 +185,9 @@ export async function tela({ id }, query = {}) {
     const nome = s.apelido || (nac ? `${codigoServico(nac.codigo)} — ${nac.descricao}` : codigoServico(s.cTribNac));
     const usar = h('button', {
       class: 'btn btn-pequeno', type: 'button',
-      onclick: async () => {
-        conferirContexto(ctx);
-        usar.disabled = true;
-        try {
-          await salvarAgora(id).catch(() => {}); // o valor recém-digitado não se perde
-          await aplicar(id, {
-            servicoId: s.servicoId, cTribNac: s.cTribNac, cTribMun: s.cTribMun, cNBS: s.cNBS, cIndOp: s.cIndOp, cClassTrib: s.cClassTrib,
-            descricao: s.descricao || nac?.descricao || '', ...(!r.valor && s.valor ? { valor: Number(s.valor).toFixed(2) } : {}),
-          }, { servicoNacional: nac, servicoApelido: s.apelido });
-          const atual = await carregar(id);
-          Object.assign(r, atual.rascunho);
-          Object.assign(meta, atual.meta);
-          descricao.entrada.value = r.descricao;
-          valor.entrada.value = r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '';
-          previa.textContent = r.valor ? moeda(r.valor) : '';
-          for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(!!s.servicoId && b.dataset.id === s.servicoId));
-          sugestao.replaceChildren();
-          mostrarNacional();
-          aviso('Serviço preenchido como na última nota deste cliente. Confira a descrição.');
-        } catch (e) { usar.disabled = false; aviso(e.message); }
-      },
+      onclick: () => usarServico({ id: s.servicoId, apelido: s.apelido, cTribNac: s.cTribNac, cTribMun: s.cTribMun, cNBS: s.cNBS, cIndOp: s.cIndOp, cClassTrib: s.cClassTrib,
+        descricao: s.descricao || nac?.descricao || '', valorPadrao: s.valor })
+        .then(() => aviso('Serviço preenchido como na última nota deste cliente. Confira a descrição.')).catch((e) => aviso(e.message)),
     }, 'Usar este serviço');
     sugestao.replaceChildren(h('div', { class: 'cartao sugestao-servico' },
       h('p', { style: 'margin:0' }, h('strong', {}, 'Sugestão: '), `o serviço da última nota para este cliente${s.nNfse ? ` (nº ${s.nNfse}` : ''}${s.nNfse && s.valor ? `, ${moeda(s.valor)})` : s.nNfse ? ')' : ''}.`),
@@ -200,7 +209,7 @@ export async function tela({ id }, query = {}) {
     oninput: (e) => {
       const d = e.target.value.replace(/\D/g, '').slice(0, 8);
       e.target.value = [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join('/');
-      if (d.length < 8) { competencia.erro(''); return; }
+      if (d.length < 8) return;
       const iso = `${d.slice(4)}-${d.slice(2, 4)}-${d.slice(0, 2)}`;
       const valida = !Number.isNaN(Date.parse(`${iso}T12:00:00Z`)) && new Date(`${iso}T12:00:00Z`).toISOString().slice(0, 10) === iso;
       if (!valida) { competencia.erro('Data inválida.'); return; }
@@ -209,6 +218,7 @@ export async function tela({ id }, query = {}) {
       r.competencia = iso; revisado('competencia'); persistir();
     },
   });
+  exigir(competencia, (texto) => texto === dataBr(r.competencia), 'Confira a data (dd/mm/aaaa, não futura): a nota só segue com ela completa.');
   const blocoQuando = h('section', { 'aria-labelledby': 'h-quando' }, h('h3', { id: 'h-quando' }, '3. Competência'),
     competencia, marcador('competencia'));
 
@@ -217,48 +227,46 @@ export async function tela({ id }, query = {}) {
   const pctTexto = (v) => (v ? Number(v).toFixed(2).replace('.', ',') : '');
   const lerPct = (v) => {
     const n = Number(String(v).replace('%', '').replace(',', '.'));
-    return String(v).trim() && Number.isFinite(n) ? n.toFixed(2) : null;
+    return String(v).trim() && Number.isFinite(n) && n >= 0 && n < 100 ? n.toFixed(2) : null;
   };
+  const exigirPct = (c) => exigir(c, vazioOu(lerPct), 'Não entendi este percentual. Use, por exemplo, 2,50.');
   // Retenções federais feitas pelo cliente empresa (NT 007: PIS, COFINS e CSLL retidos vão SOMADOS em um só valor).
   // Vale para o Lucro Presumido/Real e para a ME/EPP do Simples (ex.: INSS de 11% na construção civil).
   function blocoRetencoesFederais() {
     const rf = { pis: false, cofins: false, csll: false, valorContribuicoes: null, irrf: null, cp: null, ...(r.retencoesFederais || {}) };
     const salvarRf = () => { r.retencoesFederais = { ...rf }; revisado('tributacao'); persistir(); };
     const valorTexto = (v) => (v ? Number(v).toFixed(2).replace('.', ',') : '');
-    const lerValor = (v) => {
-      const t = String(v).trim();
-      if (!t) return null;
-      const n = Number(/,\d{1,2}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, ''));
-      return Number.isFinite(n) && n > 0 ? n.toFixed(2) : null;
-    };
+    const lerRetido = (v) => { const n = lerValor(v); return Number(n) > 0 ? n : null; };
     const caixa = (k, rotulo) => h('label', { class: 'caixa', style: 'margin:6px 0' },
       h('input', { type: 'checkbox', checked: !!rf[k], onchange: (e) => { rf[k] = e.target.checked; salvarRf(); } }), h('span', {}, rotulo));
     const vContrib = campo({ rotulo: 'Valor retido de PIS/COFINS/CSLL, somados (R$)', valor: valorTexto(rf.valorContribuicoes), atributos: { inputmode: 'decimal', placeholder: '0,00' },
-      oninput: (e) => { rf.valorContribuicoes = lerValor(e.target.value); salvarRf(); } });
+      oninput: (e) => { rf.valorContribuicoes = lerRetido(e.target.value); salvarRf(); } });
     const calc465 = h('button', {
       class: 'btn btn-pequeno btn-texto', type: 'button',
       onclick: () => {
         if (!r.valor) return aviso('Informe o valor do serviço primeiro.');
         const v = (Number(r.valor) * 4.65 / 100).toFixed(2);
-        vContrib.entrada.value = v.replace('.', ','); rf.valorContribuicoes = v; rf.pis = rf.cofins = rf.csll = true;
+        vContrib.entrada.value = v.replace('.', ','); vContrib.erro(''); rf.valorContribuicoes = v; rf.pis = rf.cofins = rf.csll = true;
         for (const cx of bloco.querySelectorAll('.ret-contrib input[type=checkbox]')) cx.checked = true;
         salvarRf();
       },
     }, 'Preencher 4,65% (PIS 0,65% + COFINS 3% + CSLL 1%)');
-    const vIrrf = campo({ rotulo: 'IRRF retido (R$)', valor: valorTexto(rf.irrf), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.irrf = lerValor(e.target.value); salvarRf(); } });
-    const vCp = campo({ rotulo: 'INSS retido (contribuição previdenciária) (R$)', valor: valorTexto(rf.cp), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.cp = lerValor(e.target.value); salvarRf(); } });
+    const vIrrf = campo({ rotulo: 'IRRF retido (R$)', valor: valorTexto(rf.irrf), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.irrf = lerRetido(e.target.value); salvarRf(); } });
+    const vCp = campo({ rotulo: 'INSS retido (contribuição previdenciária) (R$)', valor: valorTexto(rf.cp), atributos: { inputmode: 'decimal', placeholder: '0,00' }, oninput: (e) => { rf.cp = lerRetido(e.target.value); salvarRf(); } });
     // INSS de 11% sobre a mão de obra (construção civil e cessão de mão de obra): base editável, padrão = valor da nota.
     const baseInss = campo({ rotulo: 'Base do INSS: valor da mão de obra (R$)', ajuda: 'Em branco = valor do serviço. Com materiais e equipamentos discriminados na nota, a base pode ser menor (IN RFB 2.110/2022).',
       valor: '', atributos: { inputmode: 'decimal', placeholder: r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '0,00' } });
     const calc11 = h('button', {
       class: 'btn btn-pequeno btn-texto', type: 'button',
       onclick: () => {
-        const base = lerValor(baseInss.entrada.value) || r.valor;
+        if (!valorLegivel(baseInss.entrada.value)) { baseInss.erro(NAO_ENTENDI); baseInss.entrada.focus(); return undefined; }
+        const base = lerRetido(baseInss.entrada.value) || r.valor;
         if (!base) return aviso('Informe o valor do serviço primeiro.');
         const v = (Number(base) * 11 / 100).toFixed(2);
-        vCp.entrada.value = v.replace('.', ','); rf.cp = v; salvarRf();
+        vCp.entrada.value = v.replace('.', ','); vCp.erro(''); rf.cp = v; salvarRf();
       },
     }, 'Calcular INSS de 11%');
+    for (const c of [vContrib, vIrrf, vCp, baseInss]) exigir(c, valorLegivel, NAO_ENTENDI);
     const obra = meta.servicoNacional?.grupoExigido === 'obra';
     const bloco = h('details', { open: !!(rf.pis || rf.cofins || rf.csll || rf.irrf || rf.cp) || obra },
       h('summary', {}, 'Retenções federais (cliente empresa)'),
@@ -303,6 +311,7 @@ export async function tela({ id }, query = {}) {
       valor: pctTexto(r.pTotTribSN), atributos: { inputmode: 'decimal', placeholder: pctTexto(perfil.pTotTribSN) || 'Ex.: 6,00' },
       oninput: (e) => { r.pTotTribSN = lerPct(e.target.value); revisado('tributacao'); persistir(); },
     });
+    exigirPct(aliq); exigirPct(pTot);
     anexar(blocoTrib,
       h('div', { class: 'cartao' }, h('p', { style: 'margin:0' }, h('strong', {}, 'ME/EPP: '), explicacao)),
       h('label', { class: 'caixa', for: 'iss-retido' }, retido, h('span', {}, h('strong', {}, 'O cliente vai reter o ISS'), h('span', { class: 'ajuda' }, 'Marque se o cliente desconta o ISS e recolhe ao município.'))),
@@ -317,6 +326,7 @@ export async function tela({ id }, query = {}) {
       valor: pctTexto(r.pAliq), atributos: { inputmode: 'decimal', placeholder: pctTexto(perfil.aliqIss) || 'Ex.: 5,00' },
       oninput: (e) => { r.pAliq = lerPct(e.target.value); revisado('tributacao'); persistir(); },
     });
+    exigirPct(aliqIss);
 
     const blocoRet = blocoRetencoesFederais();
 
@@ -396,10 +406,17 @@ export async function tela({ id }, query = {}) {
     buscar: buscarMunicipio, formatar: (m) => `${m.nome} - ${m.uf}`,
     aoEscolher: (m, c) => { r.localPrestacaoIbge = m.ibge; c.entrada.value = `${m.nome} - ${m.uf}`; persistir(); },
   });
-  local.entrada.addEventListener('input', (e) => { if (!e.target.value) { r.localPrestacaoIbge = null; persistir(); } });
-  const blocoLocal = h('details', {}, h('summary', {}, 'Local da prestação e outras opções'), avisoLocal, local,
-    campo({ rotulo: 'Código de tributação municipal', ajuda: 'Só se a prefeitura exigir (3 dígitos).', valor: r.cTribMun || '', atributos: { inputmode: 'numeric', maxlength: 3 }, oninput: (e) => { r.cTribMun = e.target.value.replace(/\D/g, '') || null; persistir(); } }),
-    campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: r.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 9 }, oninput: (e) => { r.cNBS = e.target.value.replace(/\D/g, '') || null; persistir(); } }));
+  // Vale a cidade escolhida na lista: ao digitar outra, a anterior deixa de valer (é ela que define onde o ISS é devido).
+  local.entrada.addEventListener('input', () => { local.erro(''); if (r.localPrestacaoIbge) { r.localPrestacaoIbge = null; persistir(); } });
+  conferencias.push(() => (local.entrada.value.trim() && !r.localPrestacaoIbge ? { campo: local, mensagem: 'Escolha a cidade na lista, ou apague para usar a do seu perfil.' } : null));
+  local.entrada.addEventListener('blur', () => setTimeout(() => {
+    if (local.entrada.value.trim() && !r.localPrestacaoIbge && !local.contains(document.activeElement)) local.erro('Escolha a cidade na lista que aparece ao digitar.');
+  }, 150));
+  // Os dois acompanham o serviço escolhido (ver usarServico).
+  const cMun = campo({ rotulo: 'Código de tributação municipal', ajuda: 'Só se a prefeitura exigir (3 dígitos).', valor: r.cTribMun || '', atributos: { inputmode: 'numeric', maxlength: 3 }, oninput: (e) => { r.cTribMun = e.target.value.replace(/\D/g, '') || null; persistir(); } });
+  const cNbs = campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: r.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 9 }, oninput: (e) => { r.cNBS = e.target.value.replace(/\D/g, '') || null; persistir(); } });
+  mostrarCodigos = () => { cMun.entrada.value = r.cTribMun || ''; cNbs.entrada.value = r.cNBS || ''; };
+  const blocoLocal = h('details', {}, h('summary', {}, 'Local da prestação e outras opções'), avisoLocal, local, cMun, cNbs);
 
   // ----- Dados da obra (construção civil: exigidos pela Receita, regra E0370) ou do imóvel -----
   // Endereço no Brasil (o mais comum), CIB ou CNO/CEI (só obra), e a inscrição imobiliária (opcional). Nos serviços
@@ -557,6 +574,8 @@ export async function tela({ id }, query = {}) {
         h('button', {
           class: 'btn btn-primario', type: 'button',
           onclick: async () => {
+            const p = conferencias.map((f) => f()).find(Boolean);
+            if (p) { const dobra = p.campo.closest('details'); if (dobra) dobra.open = true; p.campo.erro(p.mensagem); p.campo.entrada.focus(); return; }
             try { conferirContexto(ctx); await salvarAgora(id); } catch (e) { if (e.status !== 0) { aviso(e.message); window.dispatchEvent(new HashChangeEvent('hashchange')); return; } }
             ir(`/nota/${id}/revisao`);
           },
@@ -566,8 +585,14 @@ export async function tela({ id }, query = {}) {
         onclick: async () => {
           conferirContexto(ctx);
           if (!confirm('Descartar este rascunho?')) return;
+          // Primeiro na conta: se ela não confirmar, o rascunho continua aqui (e não volta sozinho depois).
+          try { await api('DELETE', `/api/notas/${id}`); } catch (e) {
+            const local = await rascunhoLocal(id);
+            // Já descartado em outro aparelho: a conta não o tem mais, e a cópia daqui também pode sair.
+            const naConta = e.status === 409 && await api('GET', `/api/notas/${id}`).then(() => true).catch((x) => x.status !== 404);
+            if (!(local && !local.noServidor) && (e.status !== 409 || naConta)) { aviso(e.status === 0 ? 'Sem internet: para descartar um rascunho que já está na conta, conecte-se.' : e.message, 7000); return; }
+          }
           await removerLocal(id);
-          try { await api('DELETE', `/api/notas/${id}`); } catch { /* pode não existir no servidor */ }
           aviso('Rascunho descartado.');
           ir('/', { substituir: true });
         },

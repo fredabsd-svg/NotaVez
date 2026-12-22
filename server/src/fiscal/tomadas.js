@@ -101,10 +101,13 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
 
   async function executar(prestador) {
     const ambiente = prestador.ambiente;
+    const tentativa = await repo.registrarTentativaAdn(prestador.id, ambiente, prestador.documento); // antes de ler a posição
     let { ultimoNsu, leitura } = await repo.distribuicao(prestador.id, ambiente, prestador.documento);
     // Fila lida por uma versão que só guardava as tomadas: relê desde o início, uma única vez, para
     // trazer as notas que a empresa emitiu fora do app (as tomadas já guardadas não se repetem).
-    if (leitura < 2 && await repo.reiniciarLeitura(prestador.id, ambiente, prestador.documento)) ultimoNsu = 0;
+    // Versão 3: CNPJ com letras. As notas que ele emitiu fora do app eram puladas (a chave de acesso também tem letras).
+    const versaoLeitura = /[A-Z]/.test(prestador.documento) ? 3 : 2;
+    if (leitura < versaoLeitura && await repo.reiniciarLeitura(prestador.id, ambiente, prestador.documento, versaoLeitura)) ultimoNsu = 0;
     const resultado = { novas: 0, canceladas: 0, emitidas: 0, emitidasCanceladas: 0, ilegiveis: 0, lidos: 0 };
     for (let lote = 0; lote < LOTES_POR_SINCRONIZACAO; lote++) {
       const r = await emissao.distribuirDfe(prestador, ultimoNsu);
@@ -129,7 +132,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
       let maior = ultimoNsu;
       for (const d of r.documentos) {
         maior = Math.max(maior, d.nsu);
-        if (!d.xml) continue;
+        if (!d.xml) { resultado.ilegiveis += 1; continue; }
         resultado.lidos += 1;
         if (d.tipoDocumento.includes('EVENTO') || /<(\w+:)?evento[\s>]/.test(d.xml)) {
           // Evento malformado não pode travar a fila: segue para o próximo NSU.
@@ -141,6 +144,9 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
           else if (await repo.cancelarEmitida(prestador.id, chave)) {
             resultado.emitidasCanceladas += 1;
             await registrar({ usuarioId: prestador.usuarioId, prestadorId: prestador.id, acao: 'nota.cancelada_no_portal', entidade: 'nota', entidadeId: (await repo.notaPorChave(prestador.id, chave))?.id });
+          } else if (!await repo.notaPorChave(prestador.id, chave)) {
+            // Nota que o app ainda não conhece (ex.: envio pendente de confirmação): fica anotado para quando ela aparecer.
+            await repo.anotarCancelamento(prestador.id, chave);
           }
           continue;
         }
@@ -157,7 +163,8 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
           if (situacao === 'ilegivel') resultado.ilegiveis += 1;
         }
       }
-      await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior);
+      // Backup restaurado (ou outra busca começada) no meio desta: a próxima continua da posição que está gravada.
+      if (!await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior, tentativa)) break;
       if (maior <= ultimoNsu || r.documentos.length < 50) break;
       ultimoNsu = maior;
     }
@@ -181,21 +188,27 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
     return p;
   }
 
+  // Quem está há mais tempo sem consulta (ou nunca foi consultada) vem primeiro; empate, a ordem recebida.
+  const porTempoSemConsulta = (empresas, ultimas) => [...empresas].sort((a, b) => (ultimas.get(a.id) || '').localeCompare(ultimas.get(b.id) || ''));
+
   // ---------- todas as empresas de uma conta (escritório com procuração) ----------
   // Roda em segundo plano, uma empresa por vez; a tela acompanha pelo andamento.
   const lotes = new Map();
-  const situacaoLote = (usuarioId) => ({ ...(lotes.get(usuarioId) || { emAndamento: false, total: 0, feitas: 0, tomadas: 0, emitidas: 0, canceladas: 0, falhas: [], iniciadaEm: null, terminadaEm: null }) });
+  const situacaoLote = (usuarioId) => ({ ...(lotes.get(usuarioId) || { emAndamento: false, total: 0, feitas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0, falhas: [], iniciadaEm: null, terminadaEm: null }) });
   // `aguardar`: espera a busca terminar antes de responder (servidor sem processo contínuo, como a Vercel:
   // o andamento em memória não sobrevive entre chamadas, então a resposta já traz o resultado final).
-  async function iniciarLote(usuarioId, { aguardar = false } = {}) {
+  // `ateMs`: horário-limite nesse caso (a função tem tempo máximo); o que sobrar fica para a busca automática.
+  // Começa por quem está há mais tempo sem consulta: numa conta grande, ninguém fica sempre de fora.
+  async function iniciarLote(usuarioId, { aguardar = false, ateMs = Infinity } = {}) {
     if (lotes.get(usuarioId)?.emAndamento) return situacaoLote(usuarioId);
-    const empresas = await repo.prestadoresComCertificado(usuarioId);
+    const empresas = porTempoSemConsulta(await repo.prestadoresComCertificado(usuarioId), await repo.ultimasConsultasAdn());
     const agora = new Date().toISOString();
-    const lote = { emAndamento: empresas.length > 0, total: empresas.length, feitas: 0, tomadas: 0, emitidas: 0, canceladas: 0, falhas: [], iniciadaEm: agora, terminadaEm: empresas.length ? null : agora };
+    const lote = { emAndamento: empresas.length > 0, total: empresas.length, feitas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0, falhas: [], iniciadaEm: agora, terminadaEm: empresas.length ? null : agora };
     lotes.set(usuarioId, lote);
     const execucao = (async () => {
       try {
         for (const [i, p] of empresas.entries()) {
+          if (Date.now() > ateMs) { lote.faltaram = empresas.length - i; break; }
           try {
             const r = await sincronizar(p);
             lote.tomadas += r.novas; lote.emitidas += r.emitidas; lote.canceladas += r.canceladas + r.emitidasCanceladas;
@@ -227,10 +240,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
     if (rodandoTodas) return { ...r, emAndamento: true };
     rodandoTodas = true;
     try {
-      const lista = await repo.prestadoresComCertificado();
-      const ultimas = await repo.ultimasConsultasAdn();
-      const quando = (p) => ultimas.get(p.id) || '';
-      lista.sort((a, b) => quando(a).localeCompare(quando(b)));
+      const lista = porTempoSemConsulta(await repo.prestadoresComCertificado(), await repo.ultimasConsultasAdn());
       r.total = lista.length;
       for (const [i, p] of lista.entries()) {
         if (Date.now() > ateMs) { r.faltaram = lista.length - i; break; }

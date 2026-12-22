@@ -12,7 +12,9 @@ import { createHash } from 'node:crypto';
 import { cifrar, decifrarBuffer, indiceCego } from '../security/cripto.js';
 import { formatarDocumento } from '../util/documentos.js';
 import { ErroApp } from '../util/erros.js';
+import { CAMPOS_CONTATO, CAMPOS_FISCAIS } from '../db/repositorio.js';
 import { canonico } from './formato.js';
+import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 // 2: e-mail das notas (configuração de envio da conta e histórico de envios de cada nota).
 // 3: NF-e recebidas (configuração da busca pela ACBr, documentos lidos com o XML e manifestações do destinatário).
@@ -57,16 +59,18 @@ export const TABELAS = [
       col('iss_retido', I, true, 0), col('situacao', T, true, 'normal'), col('xml_cifrado', C, true), col('baixada_em', T, true)],
     indices: { chave_indice: (l) => indiceCego(texto(l.chave_cifrada)) } },
   // Posição da leitura no ADN. O índice é HMAC de "nsu:<CNPJ consultado>": sai o CNPJ (para recalcular em outro servidor).
-  { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice'],
+  { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice', 'tentativa_em'],
     colunas: [col('prestador_id', T, true), col('ambiente', T, true), col('documento_consulta'), col('indice_original'), col('ultimo_nsu', I, true, 0),
       col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C)] },
-  // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup.
-  { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate'],
+  // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup, nem a confirmação da ACBr: depois de
+  // restaurar, a leitura seguinte envia a configuração de novo.
+  { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate', 'ultima_tentativa_em', 'acbr_confirmada_em'],
     colunas: [col('prestador_id', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'producao'), col('ciencia_automatica', I, true, 0),
       col('intervalo_horas', I, true, 24), col('cadastro_cifrado', CJ), col('empresa_cadastrada_em'), col('certificado_enviado_id'), col('certificado_enviado_em'),
       col('configurada_em'), col('ultima_sincronizacao_em'), col('ultimo_nsu', I, true, 0), col('cursor'), col('ultimo_erro_cifrado', C), col('ultimo_erro_em'),
       col('criado_em', T, true), col('atualizado_em', T, true)] },
-  { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice'],
+  // Espera entre downloads e conferência do destinatário são técnicas: a leitura seguinte refaz a partir do XML.
+  { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice', 'xml_tentativas', 'xml_proxima_em', 'terceiro'],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('acbr_id', T, true), col('nsu', I), col('esquema', T, true),
       col('tipo_documento', T, true), col('resumo', I, true, 0), col('chave_cifrada', C), col('tipo_evento'), col('numero_sequencial', I), col('data_evento'),
       col('data_autorizacao'), col('data_emissao'), col('tipo_nfe', I), col('valor'), col('dados_cifrados', CJ), col('xml_cifrado', C), col('xml_sha256'),
@@ -84,7 +88,7 @@ export const TABELAS = [
   { nome: 'ia_config', escopo: 'conta', ordem: 'provedor', ignorar: ['usuario_id'],
     colunas: [col('provedor', T, true), col('modelo', T, true), col('chave_cifrada', C), col('base_url'), col('esforco'),
       col('emissao_autonoma', I, true, 0), col('atualizado_em', T, true)] },
-  { nome: 'ia_conversas', escopo: 'conta', ordem: 'id', ignorar: ['usuario_id'],
+  { nome: 'ia_conversas', escopo: 'conta', ordem: 'id', ignorar: ['usuario_id', 'ocupada_ate'],
     colunas: [col('id', T, true), col('prestador_id'), col('titulo_cifrado', C), col('mensagens_cifradas', CJ, true), col('pendentes_cifrados', CJ),
       col('versao', I, true, 1), col('criado_em', T, true), col('atualizado_em', T, true)] },
   { nome: 'email_config', escopo: 'conta', ordem: 'atualizado_em', ignorar: ['usuario_id'],
@@ -100,6 +104,13 @@ export const POR_NOME = Object.fromEntries(TABELAS.map((t) => [t.nome, t]));
 // Tabelas que a restauração substitui (as demais são somadas: numeração e auditoria).
 export const SUBSTITUIDAS = TABELAS.filter((t) => t.escopo !== 'derivada').map((t) => t.nome);
 const SENTINELA = 'nota-sem-stress:backup:sentinela-indice';
+// Campos da própria linha da empresa: dentro do contato ou dos parâmetros fiscais, só num arquivo adulterado.
+const IDENTIDADE_EMPRESA = new Set(['id', 'usuarioId', 'versao', 'tipoDocumento', 'documento', 'nome', 'municipioIbge', 'opSimpNac', 'regEspTrib', 'inscricaoMunicipal',
+  'serieDps', 'ambiente', 'usaProcuracao']);
+// Numeração das DPS: maior número aceito num backup (a coluna vai até 2.147.483.647: sobra faixa para continuar
+// emitindo) e o quanto a restauração pode avançar a numeração que já existe neste servidor.
+export const MAX_NUMERO_DPS = 2_000_000_000;
+export const SALTO_NUMERO_DPS = 100_000;
 
 const erro = (mensagem, extra = {}) => new ErroApp(422, mensagem, { codigo: 'BACKUP_INVALIDO', ...extra });
 const vazio = (v) => v === null || v === undefined;
@@ -128,8 +139,10 @@ async function colunasDoBanco(db, tabela) {
 // Tabelas da conta que ficam de fora de propósito: identidade, sessão e o próprio histórico de backups.
 // OneDrive: a conexão se refaz em um toque, e o registro do que já foi copiado é técnico (sem ele, os arquivos só são
 // enviados de novo, substituindo os mesmos).
+// Cancelamento de nota ainda desconhecida: registro técnico da leitura da fila da Receita.
+// ACBr: a fila de desligamentos é do servidor (CNPJ que já saíram do app), não da conta.
 export const FORA_DO_BACKUP = ['sessoes', 'recuperacoes_senha', 'aparelhos_confiaveis', 'govbr_fluxos', 'email_oauth_fluxos', 'backups', 'backup_operacoes',
-  'onedrive_config', 'onedrive_envios'];
+  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota', 'acbr_desligamentos'];
 
 // Confere que o backup cobre todas as colunas do banco (coluna nova sem regra = backup incompleto: recusa) e
 // toda tabela com dados de conta ou de empresa (tabela nova esquecida aqui também recusa).
@@ -270,11 +283,11 @@ export function validarConteudo(conteudo, { sentinelaAtual = indiceCego(SENTINEL
       vistos.add(k);
     }
   };
-  for (const t of ['prestadores', 'certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'certificados_procurador', 'ia_conversas']) unicos(t, (l) => l.id);
+  for (const t of ['prestadores', 'certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'nfe_documentos', 'nfe_manifestacoes', 'certificados_procurador', 'ia_conversas']) unicos(t, (l) => l.id);
   if (tb.ia_config.length > 1) throw erro('Backup inválido: mais de uma configuração do assistente.');
   if (tb.email_config.length > 1) throw erro('Backup inválido: mais de uma configuração de e-mail.');
   const empresas = new Set(tb.prestadores.map((p) => p.id));
-  for (const t of ['certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'distribuicao_dfe']) {
+  for (const t of ['certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'distribuicao_dfe', 'nfe_distribuicao', 'nfe_documentos', 'nfe_manifestacoes']) {
     for (const l of tb[t]) if (!empresas.has(l.prestador_id)) throw erro(`Backup inválido: ${t} aponta para uma empresa que não está no backup.`);
   }
   const notasDe = new Map(tb.notas.map((n) => [n.id, n.prestador_id]));
@@ -283,7 +296,23 @@ export function validarConteudo(conteudo, { sentinelaAtual = indiceCego(SENTINEL
   unicos('notas', (l) => (texto(l.chave_cifrada) ? `${l.prestador_id}:${texto(l.chave_cifrada)}` : null));
   unicos('notas', (l) => (texto(l.id_dps_cifrado) ? `${l.ambiente}:${texto(l.id_dps_cifrado)}` : null));
   unicos('notas_tomadas', (l) => `${l.prestador_id}:${l.ambiente}:${texto(l.chave_cifrada)}`);
+  // Backup de antes da trava: duas manifestações conclusivas em andamento na mesma nota não cabem no banco. Fica a mais nova;
+  // a outra volta como resultado incerto (o app confere com a ACBr).
+  const conclusivas = new Set();
+  for (const l of [...tb.nfe_manifestacoes].sort((a, b) => (a.criado_em < b.criado_em ? 1 : -1))) {
+    if (!['enviando', 'pendente'].includes(l.situacao) || !['210200', '210220', '210240'].includes(l.tipo_evento)) continue;
+    const nota = `${l.prestador_id}:${texto(l.chave_cifrada)}`;
+    if (conclusivas.has(nota)) l.situacao = 'erro';
+    conclusivas.add(nota);
+  }
   unicos('contadores_dps', (l) => `${l.documento}:${l.ambiente}:${l.serie}`);
+  // A numeração é compartilhada com as outras contas do servidor que emitem pelo mesmo CNPJ: só vale a dos emitentes
+  // do próprio backup, e dentro da faixa.
+  const emitentes = new Set(tb.prestadores.map((p) => texto(p.documento_cifrado)));
+  for (const c of tb.contadores_dps) {
+    if (!emitentes.has(c.documento)) throw erro('Backup inválido: numeração de DPS de um CNPJ que não está no backup.');
+    if (c.ultimo < 0 || c.ultimo > MAX_NUMERO_DPS) throw erro('Backup inválido: numeração de DPS fora da faixa aceita.');
+  }
   const mesmaChave = conteudo.sentinelaIndice === sentinelaAtual;
   // Posição de leitura sem CNPJ identificado só volta no mesmo servidor (mesma chave de índice).
   const descartadas = tb.distribuicao_dfe.filter((l) => !l.documento_consulta && !(mesmaChave && l.indice_original));
@@ -292,6 +321,18 @@ export function validarConteudo(conteudo, { sentinelaAtual = indiceCego(SENTINEL
   unicos('distribuicao_dfe', (l) => `${l.prestador_id}:${l.ambiente}:${l.documento_consulta ? indiceCego(`nsu:${l.documento_consulta}`) : l.indice_original}`);
 
   const avisos = [...(Array.isArray(conteudo.avisos) ? conteudo.avisos.filter((a) => typeof a === 'string').slice(0, 50) : [])];
+  for (const p of tb.prestadores) {
+    for (const [coluna, campos] of [['contato_cifrado', CAMPOS_CONTATO], ['config_fiscal', CAMPOS_FISCAIS]]) {
+      let o;
+      try { o = json(p[coluna]); } catch { o = undefined; }
+      if (o === undefined || (o !== null && (typeof o !== 'object' || Array.isArray(o)))) throw erro(`Backup inválido: prestadores.${coluna} tem formato inesperado.`);
+      const extras = Object.keys(o || {}).filter((k) => !campos.includes(k));
+      if (extras.some((k) => IDENTIDADE_EMPRESA.has(k))) throw erro('Backup inválido: os dados de uma empresa foram alterados para ela se passar por outra.');
+      if (!extras.length) continue;
+      p[coluna] = JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => campos.includes(k))));
+      avisos.push(`prestadores.${coluna}: campo que esta versão não conhece ficou de fora (${extras.slice(0, 5).map((k) => k.slice(0, 40)).join(', ')}).`);
+    }
+  }
   if (descartadas.length) avisos.push(`${descartadas.length} posição(ões) de leitura na Receita não puderam ser recuperadas neste servidor: a próxima busca relê a fila desde o início (sem duplicar notas).`);
   return {
     esquema: conteudo.esquema, geradoEm: typeof conteudo.geradoEm === 'string' ? conteudo.geradoEm : null, app: typeof conteudo.app === 'string' ? conteudo.app : null,
@@ -403,6 +444,12 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   await db.run('DELETE FROM ia_config WHERE usuario_id = ?', usuarioId);
   await db.run('DELETE FROM email_config WHERE usuario_id = ?', usuarioId);
   await db.run('DELETE FROM certificados_procurador WHERE usuario_id = ?', usuarioId);
+  // Empresa ativa agora que não esteja (ou não esteja ativa) no backup: a busca automática dela sai da ACBr. As que
+  // continuam ativas depois da restauração são tiradas da fila sem nada ser desligado.
+  await agendarDesligamentoAcbr(db, { usuarioId });
+  // Cancelamentos já lidos na fila da Receita, de notas que o app ainda não conhecia: a fila não os repete, então
+  // atravessam a restauração (nas empresas que continuam existindo).
+  const cancelamentos = await db.all('SELECT c.prestador_id, c.chave_indice, c.visto_em FROM cancelamentos_sem_nota c JOIN prestadores p ON p.id = c.prestador_id WHERE p.usuario_id = ?', usuarioId);
   await db.run('DELETE FROM prestadores WHERE usuario_id = ?', usuarioId);
   await sondas?.aposApagar?.();
   // 2) Insere o backup, das empresas para as dependentes (as notas na ordem original de criação).
@@ -412,11 +459,16 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
     if (!linhas.length) continue;
     await inserirLote(db, nome, Object.keys(linhas[0]), linhas, sondas);
   }
-  // 3) Numeração das DPS: só sobe (GREATEST), nunca reaproveita número já usado.
+  const restauradas = new Set(tb.prestadores.map((p) => p.id));
+  for (const c of cancelamentos.filter((x) => restauradas.has(x.prestador_id))) {
+    await db.run('INSERT INTO cancelamentos_sem_nota (prestador_id, chave_indice, visto_em) VALUES (?,?,?) ON CONFLICT DO NOTHING', c.prestador_id, c.chave_indice, c.visto_em);
+  }
+  // 3) Numeração das DPS: só sobe (GREATEST), nunca reaproveita número já usado. A que já existe neste servidor (talvez
+  // usada por outra conta com o mesmo CNPJ) avança no máximo SALTO_NUMERO_DPS; num servidor novo, vale a do arquivo.
   for (const c of tb.contadores_dps) {
-    await db.run(`INSERT INTO contadores_dps (emitente_indice, ambiente, serie, ultimo) VALUES (?,?,?,?)
-      ON CONFLICT (emitente_indice, ambiente, serie) DO UPDATE SET ultimo = GREATEST(contadores_dps.ultimo, excluded.ultimo)`,
-    indiceCego(`emitente:${c.documento}`), c.ambiente, c.serie, c.ultimo);
+    c.aplicado = Number((await db.get(`INSERT INTO contadores_dps (emitente_indice, ambiente, serie, ultimo) VALUES (?,?,?,?)
+      ON CONFLICT (emitente_indice, ambiente, serie) DO UPDATE SET ultimo = GREATEST(contadores_dps.ultimo, LEAST(excluded.ultimo, contadores_dps.ultimo::bigint + ${SALTO_NUMERO_DPS}))
+      RETURNING ultimo`, indiceCego(`emitente:${c.documento}`), c.ambiente, c.serie, c.ultimo)).ultimo);
   }
   // 4) Auditoria: soma ao histórico atual o que só existe no backup (nada é apagado).
   const chave = (a) => canonico([a.criado_em, a.acao, a.entidade ?? null, a.entidade_id ?? null, a.prestador_id ?? null, a.detalhes ?? null]);
@@ -437,7 +489,7 @@ export async function verificarRestauracao(db, usuarioId, plano, { app } = {}) {
   }
   const contadores = new Map(depois.tabelas.contadores_dps.map((c) => [`${c.documento}:${c.ambiente}:${c.serie}`, c.ultimo]));
   for (const c of plano.tabelas.contadores_dps) {
-    if (!((contadores.get(`${c.documento}:${c.ambiente}:${c.serie}`) ?? -1) >= c.ultimo)) divergentes.push('contadores_dps');
+    if (!((contadores.get(`${c.documento}:${c.ambiente}:${c.serie}`) ?? -1) >= c.aplicado)) divergentes.push('contadores_dps');
   }
   const chave = (a) => canonico([a.criado_em, a.acao, a.entidade, a.entidade_id, a.prestador_id, a.detalhes]);
   const auditoria = new Set(depois.tabelas.auditoria.map(chave));
@@ -445,5 +497,9 @@ export async function verificarRestauracao(db, usuarioId, plano, { app } = {}) {
   if (divergentes.length) {
     throw new ErroApp(500, `A conferência depois da restauração encontrou diferenças (${divergentes.join(', ')}). Tudo foi desfeito; seus dados continuam como estavam.`, { codigo: 'BACKUP_VERIFICACAO' });
   }
-  return { contagens: Object.fromEntries(Object.entries(depois.manifesto).map(([n, m]) => [n, m.linhas])) };
+  return {
+    contagens: Object.fromEntries(Object.entries(depois.manifesto).map(([n, m]) => [n, m.linhas])),
+    avisos: plano.tabelas.contadores_dps.filter((c) => c.aplicado < c.ultimo).map((c) => `Numeração das DPS (série ${c.serie}): o backup traz o número ${c.ultimo}, muito acima do usado neste servidor. `
+      + `Ela avançou só até ${c.aplicado}: confira o número da última nota antes de emitir.`),
+  };
 }

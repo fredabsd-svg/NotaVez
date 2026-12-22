@@ -9,6 +9,7 @@ import { hojeBrasilia } from '../fiscal/dps.js';
 import { buscarMunicipios, buscarServicos, municipio, servicoNacional } from '../fiscal/tabelas.js';
 import { opcoesIbsCbs, inicioObrigatoriedade } from '../fiscal/ibscbs.js';
 import { escolherPacote } from '../fiscal/regras/index.js';
+import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
 import { resumoNota, comTomadorAtual, comServico, clonarNota } from '../routes/notas.js';
 import { perfilPublico, regimeDescricao, elegibilidadeDe, painelDe, certPublico, situacaoReceita, lerPerfil } from '../routes/perfil.js';
 import { lerServico } from '../routes/servicos.js';
@@ -138,6 +139,8 @@ function validacaoCurta(v) {
   return {
     ok: v.ok,
     erros: v.erros.map((e) => ({ campo: e.campo, mensagem: e.mensagem, regra: e.regra })),
+    // Diga à pessoa antes de emitir (não impede a emissão).
+    avisos: v.avisos?.length ? v.avisos : undefined,
     exigencias: {
       aliquotaIss: ex.aliquota ? { modo: ex.aliquota.modo, motivo: ex.aliquota.motivo, minimo: ex.aliquota.minimo, maximo: ex.aliquota.maximo, regra: ex.aliquota.regra } : undefined,
       retencaoIssPermitida: ex.retencaoPermitida, retencoesFederaisPermitidas: ex.retencoesFederaisPermitidas,
@@ -193,7 +196,7 @@ export function criarFerramentas(ctx) {
         certificado: certPublico(cert) || null,
         podeEmitir: eleg.podeEmitir, pendencias: eleg.pendencias.map((x) => ({ titulo: x.titulo, comoResolver: x.comoResolver })),
         avisos: eleg.itens.filter((x) => x.aviso).map((x) => x.aviso),
-        regrasVigentes: pacote ? { id: pacote.id, descricao: pacote.descricao, limiteReceitaAnual: pacote.limiteReceitaAnual || undefined } : null,
+        regrasVigentes: pacote ? { id: pacote.id, descricao: pacote.descricao, limiteReceitaAnual: (p.opSimpNac === '2' && limiteReceitaMei(hojeBrasilia().slice(0, 4))) || undefined } : null,
         receita: await situacaoReceita(repo, p),
         faturamento: await painelDe(repo, p),
       };

@@ -1,6 +1,6 @@
 // Salvar no OneDrive: de hora em hora, os XML e PDF das notas de todas as empresas da conta vão para o OneDrive,
 // separados por empresa, tipo de nota e mês.
-import { h, campo, aviso, dataHora, plural } from '../ui.js';
+import { h, campo, aviso, dataHora, plural, recarregarTela } from '../ui.js';
 import { api } from '../api.js';
 
 const ERROS_CONEXAO = {
@@ -11,7 +11,8 @@ const ERROS_CONEXAO = {
 
 export async function tela(_, query) {
   const { estado: e } = await api('GET', '/api/onedrive');
-  const reabrir = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  const daTela = h('span', { hidden: true }); // marca esta tela: ação que termina depois de a pessoa sair não recarrega outra
+  const reabrir = () => recarregarTela(daTela);
   if (query.conexao === 'ok') { aviso('OneDrive conectado. A primeira cópia começa na próxima rodada (ou toque em "Enviar agora").', 7000); history.replaceState(null, '', '#/onedrive'); }
   const erroConexao = query.conexao === 'erro' || query.conexao === 'cancelada'
     ? h('p', { class: 'cartao cartao-erro', role: 'alert' }, query.conexao === 'cancelada' ? 'Conexão cancelada: nada foi alterado.' : ERROS_CONEXAO[query.motivo] || 'Não foi possível conectar o OneDrive agora.')
@@ -32,7 +33,7 @@ export async function tela(_, query) {
       h('li', {}, `"${e.pastas.nfe_saida}" começa a ser preenchida quando a emissão de NF-e estiver no app.`)));
 
   if (!e.disponivel) {
-    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, erroConexao, explicacao,
+    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, daTela, erroConexao, explicacao,
       h('p', { class: 'cartao cartao-alerta' }, 'O botão ainda não foi ativado neste servidor. É o mesmo cadastro do app na Microsoft usado no "Entrar com a Microsoft" do e-mail das notas (passo a passo no guia "Entrar com Google e Microsoft").')) };
   }
 
@@ -42,7 +43,7 @@ export async function tela(_, query) {
   } }, e.conectado ? 'Conectar de novo' : 'Conectar o OneDrive');
 
   if (!e.conectado) {
-    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, erroConexao, explicacao,
+    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, daTela, erroConexao, explicacao,
       h('section', { class: 'cartao' }, h('p', {}, 'Entre com a conta Microsoft do escritório (pessoal ou Microsoft 365) e aceite a permissão de gravar arquivos.'), conectar)) };
   }
 
@@ -63,7 +64,7 @@ export async function tela(_, query) {
     } catch (err) { aviso(err.message, 8000); enviar.disabled = false; enviar.textContent = 'Enviar agora'; }
   } }, 'Enviar agora');
   const desconectar = h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {
-    if (!confirm('Desconectar o OneDrive? As cópias param; os arquivos que já estão no OneDrive continuam lá.')) return;
+    if (!confirm('Desconectar o OneDrive? As cópias param; os arquivos que já estão no OneDrive continuam lá. Se conectar de novo depois, todas as notas são copiadas outra vez (substituindo os mesmos arquivos).')) return;
     try { await api('DELETE', '/api/onedrive'); aviso('OneDrive desconectado.'); reabrir(); } catch (err) { aviso(err.message); }
   } }, 'Desconectar o OneDrive');
   const t = e.enviados || {};
@@ -71,13 +72,14 @@ export async function tela(_, query) {
 
   return {
     titulo: 'OneDrive', voltar: true,
-    node: h('div', { class: 'form-estreito' }, erroConexao,
+    node: h('div', { class: 'form-estreito' }, daTela, erroConexao,
       h('section', { class: 'cartao cartao-ok' },
         h('p', { style: 'margin-top:0' }, h('strong', {}, 'Conectado: '), e.nome ? `${e.nome} (${e.conta})` : e.conta),
         h('p', { class: 'suave' }, e.ultimaExportacaoEm ? `Última cópia: ${dataHora(e.ultimaExportacaoEm)} · ${plural(total, 'arquivo copiado', 'arquivos copiados')} até agora.` : 'A primeira cópia acontece na próxima rodada de hora em hora.'),
         h('ul', { class: 'suave' }, Object.entries(e.pastas).map(([k, nome]) => h('li', {}, `${nome}: ${plural(Number(t[k] || 0), 'arquivo', 'arquivos')}`)))),
       e.ultimoErro ? h('div', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'Última cópia com problema: '), e.ultimoErro,
         /[Cc]onecte de novo/.test(e.ultimoErro) ? h('div', {}, conectar) : null) : null,
+      e.aguardando ? h('p', { class: 'cartao cartao-alerta', role: 'status' }, `${plural(e.aguardando, 'arquivo ainda não foi copiado', 'arquivos ainda não foram copiados')} por causa de falhas (por exemplo, DANFE indisponível na ACBr). O app tenta de novo sozinho, no máximo uma vez por dia para cada um.`) : null,
       h('label', { class: 'caixa cartao', for: 'od-ativo' }, ativo, h('span', {}, h('strong', {}, 'Copiar de hora em hora'), h('span', { class: 'ajuda' }, 'Desmarque para pausar sem desconectar.'))),
       enviar,
       h('details', {}, h('summary', {}, 'Estrutura e pasta principal'), explicacao, pasta, salvarPasta),

@@ -3,6 +3,7 @@ import { agora, novoId } from './banco.js';
 import { ErroApp } from '../util/erros.js';
 import { XMLParser } from 'fast-xml-parser';
 import { cifrar, decifrar, decifrarJson, indiceCego } from '../security/cripto.js';
+import { hojeBrasilia } from '../fiscal/dps.js';
 
 // O CN do ICP-Brasil é "NOME:CPF" ou "RAZÃO:CNPJ": guarda só o nome (o documento já vai cifrado).
 export const nomeTitular = (cn) => String(cn || '').replace(/:[0-9A-Z]{11,14}$/i, '').trim() || null;
@@ -19,6 +20,16 @@ function contextoLegado(row) {
   } catch { return null; }
 }
 
+// Listas e buscas não usam os XMLs (quase 90% dos bytes de uma nota) nem o retrato do emitente: ficam no banco.
+const COLUNAS_LISTA = `id, prestador_id, situacao, origem_id, rascunho_cifrado, valor, competencia, ambiente, verificacoes, serie, n_dps, chave_cifrada, n_nfse,
+  nfse_xml_cifrado IS NOT NULL AS tem_xml, erros_json, alertas_json, tentativas, ultimo_envio_em, emitida_em, criado_em, atualizado_em, versao, canal, importada_conferida, cancelamento_cifrado`;
+
+// Contato e parâmetros fiscais ficam em JSON, e um backup restaurado pode trazer qualquer chave neles. Só estas
+// saem para o app: um "id" ou "usuarioId" ali faria a empresa passar por outra (até de outra conta).
+export const CAMPOS_CONTATO = ['email', 'fone'];
+export const CAMPOS_FISCAIS = ['regApTribSN', 'pTotTribSN', 'aliqIssSN', 'apuracao', 'cstPisCofins', 'aliqPis', 'aliqCofins', 'pTotTribFed', 'pTotTribEst', 'pTotTribMun', 'aliqIss'];
+const somente = (campos, o) => Object.fromEntries(campos.filter((c) => o?.[c] !== undefined).map((c) => [c, o[c]]));
+
 export function criarRepositorio(db) {
   const prestadorDe = (row) => row && {
     id: row.id,
@@ -31,14 +42,14 @@ export function criarRepositorio(db) {
     opSimpNac: row.op_simp_nac,
     regEspTrib: row.reg_esp_trib,
     inscricaoMunicipal: row.inscricao_municipal,
-    ...(decifrarJson(row.contato_cifrado) || {}),
+    ...somente(CAMPOS_CONTATO, decifrarJson(row.contato_cifrado)),
     serieDps: row.serie_dps,
     ambiente: row.ambiente,
     usaProcuracao: !!row.usa_procuracao,
-    ...(row.config_fiscal ? JSON.parse(row.config_fiscal) : {}),
+    ...somente(CAMPOS_FISCAIS, row.config_fiscal ? JSON.parse(row.config_fiscal) : null),
   };
 
-  const clienteDe = (row) => row && { id: row.id, ...decifrarJson(row.dados_cifrados), atualizadoEm: row.atualizado_em, usadoEm: row.usado_em };
+  const clienteDe = (row) => row && { ...decifrarJson(row.dados_cifrados), id: row.id, atualizadoEm: row.atualizado_em, usadoEm: row.usado_em };
 
   const servicoDe = (row) => row && {
     id: row.id, apelido: row.apelido, cTribNac: row.c_trib_nac, cTribMun: row.c_trib_mun, cNBS: row.c_nbs,
@@ -64,7 +75,7 @@ export function criarRepositorio(db) {
     idDps: decifrar(row.id_dps_cifrado),
     chaveAcesso: decifrar(row.chave_cifrada),
     nNfse: row.n_nfse,
-    temXml: !!row.nfse_xml_cifrado,
+    temXml: !!(row.tem_xml ?? row.nfse_xml_cifrado),
     // Cancelada pelo app (evento de cancelamento) ou substituída por outra NFS-e.
     cancelamento: row.cancelamento_cifrado ? decifrarJson(row.cancelamento_cifrado) : null,
     erros: row.erros_json ? JSON.parse(row.erros_json) : null,
@@ -80,7 +91,7 @@ export function criarRepositorio(db) {
   };
 
   const tomadaDe = (row) => row && {
-    id: row.id, ambiente: row.ambiente, nsu: row.nsu, chaveAcesso: decifrar(row.chave_cifrada), ...decifrarJson(row.resumo_cifrado),
+    ...decifrarJson(row.resumo_cifrado), id: row.id, ambiente: row.ambiente, nsu: row.nsu, chaveAcesso: decifrar(row.chave_cifrada),
     nNfse: row.n_nfse, competencia: row.competencia, emitidaEm: row.emitida_em, valor: row.valor, valorLiquido: row.valor_liquido,
     issRetido: !!row.iss_retido, situacao: row.situacao, baixadaEm: row.baixada_em,
   };
@@ -91,8 +102,10 @@ export function criarRepositorio(db) {
     prestador: async (id) => prestadorDe(await db.get('SELECT * FROM prestadores WHERE id = ?', id)),
     // Toda seleção de empresa passa pelo dono: o id vindo do app nunca basta.
     prestadorDoUsuarioPorId: async (usuarioId, id) => prestadorDe(await db.get('SELECT * FROM prestadores WHERE usuario_id = ? AND id = ?', usuarioId, String(id ?? ''))),
+    // Só o cadastro das empresas da conta (uma consulta): para quem não precisa dos números de cada uma.
+    cadastrosDoUsuario: async (usuarioId) => (await db.all('SELECT * FROM prestadores WHERE usuario_id = ? ORDER BY lower(nome), criado_em', usuarioId)).map(prestadorDe),
+    idsPorProcuracao: async (usuarioId) => (await db.all('SELECT id FROM prestadores WHERE usuario_id = ? AND usa_procuracao = 1', usuarioId)).map((r) => r.id),
     contarPrestadores: async (usuarioId) => (await db.get('SELECT count(*) n FROM prestadores WHERE usuario_id = ?', usuarioId)).n,
-    prestadorPorDocumento: async (usuarioId, documento) => prestadorDe(await db.get('SELECT * FROM prestadores WHERE usuario_id = ? AND documento_indice = ?', usuarioId, indiceCego(documento))),
     // Lista de empresas da conta com os números de cada uma (uma consulta por tabela, não por empresa).
     async listarPrestadores(usuarioId) {
       const certs = new Map((await db.all(`SELECT c.prestador_id, c.valido_ate FROM certificados c JOIN prestadores p ON p.id = c.prestador_id
@@ -101,7 +114,7 @@ export function criarRepositorio(db) {
           count(*) FILTER (WHERE n.situacao = 'rascunho') rascunhos, count(*) FILTER (WHERE n.situacao IN ('pendente','enviando')) pendentes,
           count(*) FILTER (WHERE n.situacao = 'emitida' AND substr(n.competencia, 1, 7) = ?) emitidas_mes,
           max(n.emitida_em) ultima_emissao
-        FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ? GROUP BY n.prestador_id`, agora().slice(0, 7), usuarioId)).map((r) => [r.prestador_id, r]));
+        FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ? GROUP BY n.prestador_id`, hojeBrasilia().slice(0, 7), usuarioId)).map((r) => [r.prestador_id, r]));
       // Mesmo critério da tela de tomadas: só as do ambiente atual da empresa.
       const tomadas = new Map((await db.all(`SELECT t.prestador_id, count(*) n FROM notas_tomadas t JOIN prestadores p ON p.id = t.prestador_id
         WHERE p.usuario_id = ? AND t.ambiente = p.ambiente GROUP BY t.prestador_id`, usuarioId)).map((r) => [r.prestador_id, r.n]));
@@ -124,38 +137,43 @@ export function criarRepositorio(db) {
     },
     // prestadorId nulo cria uma empresa nova na conta.
     async salvarPrestador(usuarioId, prestadorId, p) {
-      const atual = prestadorId ? await db.get('SELECT * FROM prestadores WHERE usuario_id = ? AND id = ?', usuarioId, prestadorId) : null;
-      if (prestadorId && !atual) throw new ErroApp(404, 'Empresa não encontrada.');
-      const outra = await db.get('SELECT id FROM prestadores WHERE usuario_id = ? AND documento_indice = ?', usuarioId, indiceCego(p.documento));
-      if (outra && outra.id !== atual?.id) throw new ErroApp(409, 'Este CNPJ já está cadastrado na sua conta.', { campos: { documento: 'Este CNPJ já está cadastrado na sua conta.' }, empresaId: outra.id });
-      if (atual && prestadorDe(atual).documento !== p.documento && (await db.all("SELECT * FROM notas WHERE prestador_id = ? AND situacao IN ('pendente','enviando')", atual.id)).some((n) => notaDe(n).contextoEmitente?.documento !== p.documento)) {
-        throw new ErroApp(409, 'Verifique as notas pendentes antes de mudar o CNPJ do perfil.');
-      }
-      // Com histórico fiscal (notas enviadas ou tomadas) ou certificado do CNPJ, o CNPJ não muda:
-      // o histórico e o certificado pertencem ao CNPJ antigo. Outro CNPJ = outra empresa.
-      if (atual && prestadorDe(atual).documento !== p.documento && (
-        // Rejeitada não conta: a própria rejeição (ex.: E0082) pode mandar corrigir o CNPJ.
-        await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao NOT IN ('rascunho','rejeitada') LIMIT 1", atual.id)
-        || await db.get('SELECT 1 FROM notas_tomadas WHERE prestador_id = ? LIMIT 1', atual.id)
-        || await db.get('SELECT 1 FROM certificados WHERE prestador_id = ? AND removido_em IS NULL LIMIT 1', atual.id))) {
-        throw new ErroApp(409, 'Esta empresa já tem notas ou certificado deste CNPJ e o CNPJ não pode ser trocado. Cadastre o novo CNPJ como outra empresa em Empresas › Adicionar empresa.',
-          { campos: { documento: 'O CNPJ não pode mudar depois de notas emitidas, notas tomadas ou certificado. Cadastre como outra empresa.' } });
-      }
-      const campos = [
-        p.tipoDocumento, cifrar(p.documento), indiceCego(p.documento), p.nome, p.municipioIbge, p.opSimpNac, p.regEspTrib ?? '0',
-        p.inscricaoMunicipal || null, cifrar({ email: p.email || null, fone: p.fone || null }), p.serieDps || '1', p.ambiente || 'producao_restrita',
-        JSON.stringify(p.fiscal || {}), agora(),
-      ];
-      if (atual) {
-        await db.run(`UPDATE prestadores SET tipo_documento=?, documento_cifrado=?, documento_indice=?, nome=?, municipio_ibge=?, op_simp_nac=?, reg_esp_trib=?,
-          inscricao_municipal=?, contato_cifrado=?, serie_dps=?, ambiente=?, config_fiscal=?, atualizado_em=?, versao=versao+1 WHERE id=?`, ...campos, atual.id);
-        return atual.id;
-      }
-      const id = novoId();
-      await db.run(`INSERT INTO prestadores (tipo_documento, documento_cifrado, documento_indice, nome, municipio_ibge, op_simp_nac, reg_esp_trib,
-        inscricao_municipal, contato_cifrado, serie_dps, ambiente, config_fiscal, atualizado_em, id, usuario_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ...campos, id, usuarioId, agora());
-      return id;
+      // Transação: dois cadastros do mesmo CNPJ ao mesmo tempo não podem passar juntos pela conferência abaixo.
+      return await db.transacao(async () => {
+        const atual = prestadorId ? await db.get('SELECT * FROM prestadores WHERE usuario_id = ? AND id = ?', usuarioId, prestadorId) : null;
+        if (prestadorId && !atual) throw new ErroApp(404, 'Empresa não encontrada.');
+        const outra = await db.get('SELECT id FROM prestadores WHERE usuario_id = ? AND documento_indice = ?', usuarioId, indiceCego(p.documento));
+        if (outra && outra.id !== atual?.id) throw new ErroApp(409, 'Este CNPJ já está cadastrado na sua conta.', { campos: { documento: 'Este CNPJ já está cadastrado na sua conta.' }, empresaId: outra.id });
+        if (atual && prestadorDe(atual).documento !== p.documento && (await db.all("SELECT * FROM notas WHERE prestador_id = ? AND situacao IN ('pendente','enviando')", atual.id)).some((n) => notaDe(n).contextoEmitente?.documento !== p.documento)) {
+          throw new ErroApp(409, 'Verifique as notas pendentes antes de mudar o CNPJ do perfil.');
+        }
+        // Com histórico fiscal (notas enviadas, tomadas ou NF-e recebidas), busca de NF-e na ACBr ou certificado do CNPJ, o CNPJ não muda:
+        // o histórico e o certificado pertencem ao CNPJ antigo. Outro CNPJ = outra empresa.
+        if (atual && prestadorDe(atual).documento !== p.documento && (
+          // Rejeitada não conta: a própria rejeição (ex.: E0082) pode mandar corrigir o CNPJ.
+          await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao NOT IN ('rascunho','rejeitada') LIMIT 1", atual.id)
+          || await db.get('SELECT 1 FROM notas_tomadas WHERE prestador_id = ? LIMIT 1', atual.id)
+          || await db.get('SELECT 1 FROM nfe_documentos WHERE prestador_id = ? LIMIT 1', atual.id)
+          || await db.get('SELECT 1 FROM nfe_distribuicao WHERE prestador_id = ? AND empresa_cadastrada_em IS NOT NULL', atual.id)
+          || await db.get('SELECT 1 FROM certificados WHERE prestador_id = ? AND removido_em IS NULL LIMIT 1', atual.id))) {
+          throw new ErroApp(409, 'Esta empresa já tem notas ou certificado deste CNPJ e o CNPJ não pode ser trocado. Cadastre o novo CNPJ como outra empresa em Empresas › Adicionar empresa.',
+            { campos: { documento: 'O CNPJ não pode mudar depois de notas emitidas, notas recebidas ou certificado. Cadastre como outra empresa.' } });
+        }
+        const campos = [
+          p.tipoDocumento, cifrar(p.documento), indiceCego(p.documento), p.nome, p.municipioIbge, p.opSimpNac, p.regEspTrib ?? '0',
+          p.inscricaoMunicipal || null, cifrar({ email: p.email || null, fone: p.fone || null }), p.serieDps || '1', p.ambiente || 'producao_restrita',
+          JSON.stringify(p.fiscal || {}), agora(),
+        ];
+        if (atual) {
+          await db.run(`UPDATE prestadores SET tipo_documento=?, documento_cifrado=?, documento_indice=?, nome=?, municipio_ibge=?, op_simp_nac=?, reg_esp_trib=?,
+            inscricao_municipal=?, contato_cifrado=?, serie_dps=?, ambiente=?, config_fiscal=?, atualizado_em=?, versao=versao+1 WHERE id=?`, ...campos, atual.id);
+          return atual.id;
+        }
+        const id = novoId();
+        await db.run(`INSERT INTO prestadores (tipo_documento, documento_cifrado, documento_indice, nome, municipio_ibge, op_simp_nac, reg_esp_trib,
+          inscricao_municipal, contato_cifrado, serie_dps, ambiente, config_fiscal, atualizado_em, id, usuario_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ...campos, id, usuarioId, agora());
+        return id;
+      });
     },
     // Só sai da conta a empresa que nunca enviou nota à Receita (o histórico fiscal fica).
     async removerPrestador(usuarioId, id) {
@@ -224,6 +242,7 @@ export function criarRepositorio(db) {
 
     // ---------- clientes ----------
     listarClientes: async (prestadorId) => (await db.all('SELECT * FROM clientes WHERE prestador_id = ? ORDER BY COALESCE(usado_em, atualizado_em) DESC', prestadorId)).map(clienteDe),
+    contarClientes: async (prestadorId) => (await db.get('SELECT count(*) n FROM clientes WHERE prestador_id = ?', prestadorId)).n,
     cliente: async (prestadorId, id) => clienteDe(await db.get('SELECT * FROM clientes WHERE prestador_id = ? AND id = ?', prestadorId, id)),
     clientePorDocumento: async (prestadorId, doc) => clienteDe(await db.get('SELECT * FROM clientes WHERE prestador_id = ? AND documento_indice = ?', prestadorId, indiceCego(doc))),
     async salvarCliente(prestadorId, id, dados) {
@@ -258,17 +277,26 @@ export function criarRepositorio(db) {
     // ---------- notas ----------
     nota: async (prestadorId, id) => notaDe(await db.get('SELECT * FROM notas WHERE prestador_id = ? AND id = ?', prestadorId, id)),
     notaPorId: async (id) => notaDe(await db.get('SELECT * FROM notas WHERE id = ?', id)),
+    // Notas citadas numa conversa do assistente, de qualquer empresa da conta (e só dela), com a empresa de cada uma.
+    async notasDaConta(usuarioId, ids) {
+      const unicos = [...new Set(ids)];
+      if (!unicos.length) return [];
+      return (await db.all(`SELECT l.*, p.nome AS empresa_nome, p.ambiente AS empresa_ambiente FROM (SELECT ${COLUNAS_LISTA} FROM notas WHERE id IN (${unicos.map(() => '?').join(',')})) l
+        JOIN prestadores p ON p.id = l.prestador_id WHERE p.usuario_id = ?`, ...unicos, usuarioId)).map((r) => ({ ...notaDe(r), empresa: { id: r.prestador_id, nome: r.empresa_nome, ambiente: r.empresa_ambiente } }));
+    },
     // competencia = AAAA-MM (um mês); de/ate = AAAA-MM-DD (período de competências, inclusive).
-    async listarNotas(prestadorId, { situacao, limite = 50, antesDe, competencia, de, ate } = {}) {
+    async listarNotas(prestadorId, { situacao, limite = 50, competencia, de, ate } = {}) {
       const where = ['prestador_id = ?'];
       const p = [prestadorId];
       if (situacao) { where.push('situacao = ?'); p.push(situacao); }
       if (competencia) { where.push('substr(competencia, 1, 7) = ?'); p.push(competencia); }
       if (de) { where.push('substr(competencia, 1, 10) >= ?'); p.push(de); }
       if (ate) { where.push('substr(competencia, 1, 10) <= ?'); p.push(ate); }
-      if (antesDe) { where.push('atualizado_em < ?'); p.push(antesDe); }
-      return (await db.all(`SELECT * FROM notas WHERE ${where.join(' AND ')} ORDER BY atualizado_em DESC, competencia DESC, ordem DESC LIMIT ?`, ...p, limite)).map(notaDe);
+      return (await db.all(`SELECT ${COLUNAS_LISTA} FROM notas WHERE ${where.join(' AND ')} ORDER BY atualizado_em DESC, competencia DESC, ordem DESC LIMIT ?`, ...p, limite)).map(notaDe);
     },
+    // Rascunho que já substitui esta nota (um por nota; o clone também aponta para a origem, mas sem o vínculo).
+    rascunhoSubstituto: async (prestadorId, original) => (await db.all(`SELECT ${COLUNAS_LISTA} FROM notas WHERE prestador_id = ? AND origem_id = ? AND situacao IN ('rascunho','rejeitada') ORDER BY atualizado_em DESC`,
+      prestadorId, original.id)).map(notaDe).find((n) => n.rascunho?.substituicao?.chave === original.chaveAcesso) || null,
     // Competências (AAAA-MM) com notas, da mais recente para a mais antiga: o filtro de mês da lista.
     mesesDasNotas: async (prestadorId, situacao) => (await db.all(`SELECT DISTINCT substr(competencia, 1, 7) AS mes FROM notas WHERE prestador_id = ? AND competencia IS NOT NULL${situacao ? ' AND situacao = ?' : ''} ORDER BY mes DESC`,
       ...[prestadorId, ...(situacao ? [situacao] : [])])).map((r) => r.mes),
@@ -334,6 +362,14 @@ export function criarRepositorio(db) {
       ...campos, id, prestadorId, canal === 'sincronizada' ? 'sincronizada' : 'emissor_nacional', agora());
       return id;
     },
+    // O XML trazido é de uma nota que a sincronização já tinha guardado: ela herda o cliente e o serviço salvos
+    // do rascunho que a originou, e o rascunho sai (emiti-lo criaria uma segunda nota).
+    concluirComExistente: async (prestadorId, existente, rascunhoId, rascunho) => await db.transacao(async () => {
+      const r = await db.run("DELETE FROM notas WHERE prestador_id = ? AND id = ? AND situacao IN ('rascunho','rejeitada')", prestadorId, rascunhoId);
+      if (r.changes !== 1) return false;
+      await db.run('UPDATE notas SET rascunho_cifrado = ?, versao = versao + 1 WHERE prestador_id = ? AND id = ?', cifrar(rascunho), prestadorId, existente.id);
+      return true;
+    }),
     removerRascunho: async (prestadorId, id) => (await db.run("DELETE FROM notas WHERE prestador_id = ? AND id = ? AND situacao IN ('rascunho','rejeitada')", prestadorId, id)).changes === 1,
     xmlDps: async (id) => decifrar((await db.get('SELECT dps_xml_cifrado x FROM notas WHERE id = ?', id))?.x),
     xmlNfse: async (id) => decifrar((await db.get('SELECT nfse_xml_cifrado x FROM notas WHERE id = ?', id))?.x),
@@ -386,12 +422,12 @@ export function criarRepositorio(db) {
     },
     notaPorChave: async (prestadorId, chave) => notaDe(await db.get('SELECT * FROM notas WHERE prestador_id = ? AND chave_indice = ?', prestadorId, indiceCego(chave))),
 
-    // Última consulta ao ADN de cada empresa (deu certo ou foi recusada), no ambiente atual dela: a fila da
+    // Última consulta ao ADN de cada empresa (deu certo, foi recusada ou ficou sem resposta), no ambiente atual dela: a fila da
     // sincronização automática começa por quem está há mais tempo sem consulta.
     async ultimasConsultasAdn() {
-      const linhas = await db.all(`SELECT d.prestador_id, max(d.sincronizado_em) sinc, max(d.falha_em) falha FROM distribuicao_dfe d
+      const linhas = await db.all(`SELECT d.prestador_id, max(d.sincronizado_em) sinc, max(d.falha_em) falha, max(d.tentativa_em) tentativa FROM distribuicao_dfe d
         JOIN prestadores p ON p.id = d.prestador_id AND d.ambiente = p.ambiente GROUP BY d.prestador_id`);
-      return new Map(linhas.map((r) => [r.prestador_id, [r.sinc, r.falha].filter(Boolean).sort().at(-1) || null]));
+      return new Map(linhas.map((r) => [r.prestador_id, [r.sinc, r.falha, r.tentativa].filter(Boolean).sort().at(-1) || null]));
     },
 
     // ---------- notas tomadas (recebidas pela empresa) ----------
@@ -401,21 +437,34 @@ export function criarRepositorio(db) {
         // A Receita recusou a última consulta (por procuração: sinal de procuração não vigente).
         recusadaEm: r?.falha_em ?? null, recusaMotivo: r?.falha_em ? decifrar(r.falha_cifrada) : null };
     },
-    gravarDistribuicao: async (prestadorId, ambiente, documento, ultimoNsu) => await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, sincronizado_em, leitura) VALUES (?,?,?,?,?,2)
-      ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET ultimo_nsu = GREATEST(distribuicao_dfe.ultimo_nsu, excluded.ultimo_nsu), sincronizado_em = excluded.sincronizado_em,
-        falha_em = NULL, falha_cifrada = NULL`,
-    prestadorId, ambiente, indiceCego(`nsu:${documento}`), ultimoNsu, agora()),
+    // Avança a posição só se a consulta ainda for a de `tentativa` (abaixo). Uma restauração de backup no meio dela apaga
+    // as notas já lidas e volta a posição: avançar por cima deixaria essas notas de fora para sempre.
+    gravarDistribuicao: async (prestadorId, ambiente, documento, ultimoNsu, tentativa) => (await db.run(`UPDATE distribuicao_dfe SET ultimo_nsu = GREATEST(ultimo_nsu, ?), sincronizado_em = ?,
+        falha_em = NULL, falha_cifrada = NULL WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND tentativa_em = ?`,
+    ultimoNsu, agora(), prestadorId, ambiente, indiceCego(`nsu:${documento}`), tentativa)).changes === 1,
     // A Receita respondeu recusando a consulta: guarda o motivo (cifrado) até a próxima consulta que der certo.
     registrarRecusaDistribuicao: async (prestadorId, ambiente, documento, motivo) => await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, leitura, falha_em, falha_cifrada) VALUES (?,?,?,0,2,?,?)
       ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET falha_em = excluded.falha_em, falha_cifrada = excluded.falha_cifrada`,
     prestadorId, ambiente, indiceCego(`nsu:${documento}`), agora(), cifrar(String(motivo || '').slice(0, 500))),
-    // Fila lida por uma versão que só guardava as notas tomadas: volta ao início uma única vez.
-    reiniciarLeitura: async (prestadorId, ambiente, documento) => (await db.run('UPDATE distribuicao_dfe SET ultimo_nsu = 0, leitura = 2 WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND leitura < 2',
-      prestadorId, ambiente, indiceCego(`nsu:${documento}`))).changes === 1,
+    // Começo de cada consulta: anota e devolve a hora, que identifica a consulta. Se ela ficar sem resposta (rede, tempo
+    // esgotado, 5xx), a empresa vai para o fim da fila da próxima rodada, em vez de segurar as outras; as telas não mostram como recusa.
+    async registrarTentativaAdn(prestadorId, ambiente, documento) {
+      const tentativa = agora();
+      await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, leitura, tentativa_em) VALUES (?,?,?,0,2,?)
+        ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET tentativa_em = excluded.tentativa_em`, prestadorId, ambiente, indiceCego(`nsu:${documento}`), tentativa);
+      return tentativa;
+    },
+    // Fila lida por uma versão que deixava notas para trás: volta ao início uma única vez.
+    reiniciarLeitura: async (prestadorId, ambiente, documento, versao = 2) => (await db.run('UPDATE distribuicao_dfe SET ultimo_nsu = 0, leitura = ? WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND leitura < ?',
+      versao, prestadorId, ambiente, indiceCego(`nsu:${documento}`), versao)).changes === 1,
     // Nota emitida pela empresa e cancelada no portal: sai dos totais, mas continua no histórico com o XML.
     // A nota cancelada fica onde estava na lista (a data de alteração não muda): só a situação troca.
     cancelarEmitida: async (prestadorId, chave) => (await db.run("UPDATE notas SET situacao = 'cancelada', versao = versao + 1 WHERE prestador_id = ? AND chave_indice = ? AND situacao = 'emitida'",
       prestadorId, indiceCego(chave))).changes === 1,
+    // Cancelamento de uma nota que ainda não está no app (ex.: pendente de confirmação): a fila da Receita não
+    // repete o evento, então ele fica anotado para quando a nota aparecer.
+    anotarCancelamento: async (prestadorId, chave) => await db.run('INSERT INTO cancelamentos_sem_nota (prestador_id, chave_indice, visto_em) VALUES (?,?,?) ON CONFLICT DO NOTHING', prestadorId, indiceCego(chave), agora()),
+    cancelamentoVisto: async (prestadorId, chave) => !!await db.get('SELECT 1 FROM cancelamentos_sem_nota WHERE prestador_id = ? AND chave_indice = ?', prestadorId, indiceCego(chave)),
     // Empresas com certificado válido para falar com a Receita (o próprio ou o do escritório, por procuração).
     async prestadoresComCertificado(usuarioId = null) {
       const agoraIso = agora();
@@ -439,7 +488,9 @@ export function criarRepositorio(db) {
       if (competencia) { where.push('substr(competencia, 1, 7) = ?'); p.push(competencia); }
       if (de) { where.push('substr(competencia, 1, 10) >= ?'); p.push(de); }
       if (ate) { where.push('substr(competencia, 1, 10) <= ?'); p.push(ate); }
-      return (await db.all(`SELECT * FROM notas_tomadas WHERE ${where.join(' AND ')} ORDER BY COALESCE(emitida_em, baixada_em) DESC LIMIT ?`, ...p, limite)).map(tomadaDe);
+      // Sem o XML: é quase todo o peso da nota, e a lista não o usa.
+      return (await db.all(`SELECT id, ambiente, nsu, chave_cifrada, resumo_cifrado, n_nfse, competencia, emitida_em, valor, valor_liquido, iss_retido, situacao, baixada_em
+        FROM notas_tomadas WHERE ${where.join(' AND ')} ORDER BY COALESCE(emitida_em, baixada_em) DESC LIMIT ?`, ...p, limite)).map(tomadaDe);
     },
     tomada: async (prestadorId, id) => tomadaDe(await db.get('SELECT * FROM notas_tomadas WHERE prestador_id = ? AND id = ?', prestadorId, id)),
     xmlTomada: async (prestadorId, id) => decifrar((await db.get('SELECT xml_cifrado x FROM notas_tomadas WHERE prestador_id = ? AND id = ?', prestadorId, id))?.x),

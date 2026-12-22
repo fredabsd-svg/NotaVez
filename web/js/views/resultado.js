@@ -86,8 +86,8 @@ function blocoCorrigir(n) {
     e.preventDefault();
     btnSubst.disabled = true;
     try {
-      const { nota } = await api('POST', `/api/notas/${n.id}/substituir`, { cMotivo: sMotivo.entrada.value, xMotivo: sDesc.entrada.value.trim() });
-      aviso('Nota substituta criada com os mesmos dados. Corrija o que precisar e emita.', 7000);
+      const { nota, naoCopiado } = await api('POST', `/api/notas/${n.id}/substituir`, { cMotivo: sMotivo.entrada.value, xMotivo: sDesc.entrada.value.trim() });
+      aviso(`Nota substituta criada com os mesmos dados. Corrija o que precisar e emita.${naoCopiado ? ` ${naoCopiado}` : ''}`, naoCopiado ? 12000 : 7000);
       ir(`/nota/${nota.id}`);
     } catch (err) {
       if (err instanceof ErroApi && err.dados?.campos) { sMotivo.erro(err.dados.campos.cMotivo); sDesc.erro(err.dados.campos.xMotivo); } else aviso(err.message, 7000);
@@ -245,12 +245,14 @@ function montar(n, { detalhe = false } = {}) {
     if (n.situacao !== 'pendente' && n.situacao !== 'enviando') {
       extras.push(h('button', {
         class: 'btn', type: 'button',
-        onclick: async () => {
+        onclick: async (ev) => {
+          const botao = ev.currentTarget;
+          botao.disabled = true; // dois toques criariam dois rascunhos
           try {
             const { nota } = await api('POST', `/api/notas/${n.id}/clonar`, {});
             aviso('Nova nota criada. Confira os campos destacados.');
             ir(`/nota/${nota.id}`);
-          } catch (e) { aviso(e.message); }
+          } catch (e) { aviso(e.message); botao.disabled = false; }
         },
       }, icone(ICONES.clonar), 'Clonar esta nota'));
     }

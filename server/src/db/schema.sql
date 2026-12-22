@@ -408,6 +408,16 @@ CREATE TABLE IF NOT EXISTS nfe_documentos (
   recebido_em TEXT,
   criado_em TEXT NOT NULL
 );
+-- Download do XML que falhou: espera antes de tentar de novo (cada vez maior), sem travar os outros documentos.
+ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS xml_tentativas INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS xml_proxima_em TEXT;
+-- NF-e completa: 1 = o destinatário é outro CNPJ/CPF (a empresa é transportadora ou está no autXML); 0 = é a empresa; NULL = ainda não conferido.
+ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS terceiro INTEGER;
+-- Última tentativa de leitura (deu certo ou não): a fila da rodada automática começa pela mais antiga.
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS ultima_tentativa_em TEXT;
+-- Quando a ACBr confirmou a configuração guardada aqui. NULL = não se sabe (backup restaurado, resposta perdida): a leitura
+-- seguinte envia tudo de novo.
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS acbr_confirmada_em TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_documentos_acbr ON nfe_documentos(prestador_id, acbr_id);
 CREATE INDEX IF NOT EXISTS ix_nfe_documentos_chave ON nfe_documentos(prestador_id, chave_indice);
 -- Manifestação do destinatário. Gravada como 'enviando' ANTES de chamar a ACBr; o índice parcial impede duas iguais
@@ -431,9 +441,24 @@ CREATE TABLE IF NOT EXISTS nfe_manifestacoes (
   criado_em TEXT NOT NULL,
   atualizado_em TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_acbr ON nfe_manifestacoes(acbr_id) WHERE acbr_id IS NOT NULL;
+-- Por empresa: o mesmo CNPJ pode passar de uma conta para outra, e a manifestação da ACBr tem de entrar nas duas.
+-- O índice novo é criado antes de o antigo (único no servidor inteiro) sair.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_empresa_acbr ON nfe_manifestacoes(prestador_id, acbr_id) WHERE acbr_id IS NOT NULL;
+DROP INDEX IF EXISTS ux_nfe_manifestacoes_acbr;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_ativa ON nfe_manifestacoes(prestador_id, chave_indice, tipo_evento)
   WHERE situacao IN ('enviando', 'pendente', 'registrado');
+-- Uma manifestação conclusiva em andamento por nota, mesmo que de outro tipo (Confirmação e Desconhecimento ao mesmo tempo).
+-- Se o banco já tiver duas, fica em andamento a mais nova; a outra vira resultado incerto, que o app confere com a ACBr.
+UPDATE nfe_manifestacoes m SET situacao = 'erro', motivo_status = 'Duas manifestações conclusivas em andamento: será conferida com a ACBr.'
+  WHERE m.situacao IN ('enviando', 'pendente') AND m.tipo_evento IN ('210200', '210220', '210240')
+    AND EXISTS (SELECT 1 FROM nfe_manifestacoes o WHERE o.prestador_id = m.prestador_id AND o.chave_indice = m.chave_indice AND o.situacao IN ('enviando', 'pendente')
+      AND o.tipo_evento IN ('210200', '210220', '210240') AND (o.criado_em, o.id) > (m.criado_em, m.id));
+DO $$ BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_conclusiva ON nfe_manifestacoes(prestador_id, chave_indice)
+    WHERE situacao IN ('enviando', 'pendente') AND tipo_evento IN ('210200', '210220', '210240');
+-- Outra gravada no mesmo instante: o deploy segue e o próximo cria o índice.
+EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'ux_nfe_manifestacoes_conclusiva fica para o próximo deploy';
+END $$;
 CREATE INDEX IF NOT EXISTS ix_nfe_manifestacoes_chave ON nfe_manifestacoes(prestador_id, chave_indice);
 -- Token da ACBr API (OAuth2 client_credentials): a ACBr emite no máximo 4 por hora, então ele é guardado (cifrado)
 -- e compartilhado por todas as instâncias do servidor. Não é dado de conta: fica fora do backup.
@@ -444,6 +469,18 @@ CREATE TABLE IF NOT EXISTS acbr_tokens (
   falha_em TEXT,
   falha_mensagem TEXT,
   atualizado_em TEXT NOT NULL
+);
+
+-- Empresa, conta ou certificado removidos do app: CNPJ cuja busca e Ciência automáticas ainda precisam ser desligadas na
+-- ACBr. A linha sai assim que a ACBr confirma (ou se o CNPJ voltar a ficar ativo no app). Sem vínculo com a conta.
+CREATE TABLE IF NOT EXISTS acbr_desligamentos (
+  documento_indice TEXT PRIMARY KEY,
+  documento_cifrado TEXT NOT NULL,
+  ambiente TEXT NOT NULL,
+  intervalo_horas INTEGER NOT NULL,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  proxima_em TEXT NOT NULL,
+  criado_em TEXT NOT NULL
 );
 
 -- Cópia das notas no OneDrive da conta (Microsoft Graph, permissão Files.ReadWrite). A conexão guarda só o refresh token
@@ -471,3 +508,27 @@ CREATE TABLE IF NOT EXISTS onedrive_envios (
   enviado_em TEXT NOT NULL,
   PRIMARY KEY (prestador_id, origem, ref_id, arquivo)
 );
+
+-- Cancelamento lido na fila da Receita antes de o app conhecer a nota (ex.: envio pendente de confirmação).
+CREATE TABLE IF NOT EXISTS cancelamentos_sem_nota (
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  chave_indice TEXT NOT NULL,
+  visto_em TEXT NOT NULL,
+  PRIMARY KEY (prestador_id, chave_indice)
+);
+-- Última tentativa de consulta à fila de notas da Receita, com ou sem resposta: ordena o rodízio das empresas.
+ALTER TABLE distribuicao_dfe ADD COLUMN IF NOT EXISTS tentativa_em TEXT;
+
+-- Arquivo que falhou (sem situação, ou com a da última cópia que deu certo): quando tentar de novo.
+ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS tentativas INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS proxima_em TEXT;
+-- Rodízio: a rodada seguinte começa pela empresa depois desta.
+ALTER TABLE onedrive_config ADD COLUMN IF NOT EXISTS ultima_empresa_id TEXT;
+-- Assistente: até quando a conversa está reservada para a resposta em andamento (uma por vez, em todas as instâncias).
+ALTER TABLE ia_conversas ADD COLUMN IF NOT EXISTS ocupada_ate TEXT;
+-- Buscas por conta, empresa ou nota que varriam a tabela inteira.
+CREATE INDEX IF NOT EXISTS ix_chamadas_api_nota ON chamadas_api(nota_id) WHERE nota_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_auditoria_usuario ON auditoria(usuario_id);
+CREATE INDEX IF NOT EXISTS ix_certificados_prestador ON certificados(prestador_id);
+CREATE INDEX IF NOT EXISTS ix_servicos_prestador ON servicos(prestador_id);
+CREATE INDEX IF NOT EXISTS ix_notas_emails_prestador ON notas_emails(prestador_id);

@@ -4,6 +4,9 @@
 export const somenteDigitos = (s) => String(s ?? '').replace(/\D/g, '');
 export const normalizarCnpj = (s) => String(s ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 
+// Chave de acesso da NFS-e: 50 posições, com a inscrição do emitente nas posições 10 a 23 (o CNPJ pode ter letras).
+export const chaveNfseValida = (c) => /^\d{9}[0-9A-Z]{14}\d{27}$/.test(String(c ?? ''));
+
 export function cpfValido(valor) {
   const c = somenteDigitos(valor);
   if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;

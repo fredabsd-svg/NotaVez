@@ -78,7 +78,10 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     const atual = await configBruta(usuarioId);
     await gravar(usuarioId, { tipo: provedor, conta, nomeConta: nome || '', refreshToken, remetenteEmail: conta, conectadoEm: agora(),
       remetenteNome: atual?.remetenteNome || '', responderPara: atual?.responderPara || '', copiaParaMim: atual ? atual.copiaParaMim !== false : true, ...guardarModelo(atual) });
-    if (ehOAuth(atual) && atual.refreshToken !== refreshToken) await oauth?.revogar(atual);
+    // A mesma conta conectada de novo: não revoga. No Google, revogar o token antigo desfaz a autorização inteira da conta
+    // para o app, inclusive o token que acabou de chegar.
+    const mesmaConta = atual?.tipo === provedor && atual.conta === conta;
+    if (ehOAuth(atual) && !mesmaConta) await oauth?.revogar(atual);
     await auditar(db, { usuarioId, acao: 'email.conta_conectada', detalhes: { provedor }, ip });
     return await configPublica(usuarioId);
   }

@@ -13,16 +13,27 @@ import { cifrar, decifrar, decifrarBuffer, decifrarJson, indiceCego } from '../s
 import { auditar } from '../security/auditoria.js';
 import { municipio } from '../fiscal/tabelas.js';
 import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
+import { proximaTentativa } from '../util/espera.js';
 import { acbrConfigurada, ambienteAcbr, ErroAcbr } from './acbr.js';
+import { criarDesligamentos } from './desligamento.js';
 import { extrairCamposXml } from './xml.js';
 import {
-  INTERVALOS_HORAS, JUSTIFICATIVA_MAX, JUSTIFICATIVA_MIN, PRAZO_CIENCIA_DIAS, PRAZO_MANIFESTACAO_DIAS, SITUACOES_PENDENTES, TIPOS_MANIFESTACAO,
+  CODIGOS_MANIFESTACAO, INTERVALOS_HORAS, JUSTIFICATIVA_MAX, JUSTIFICATIVA_MIN, PRAZO_CIENCIA_DIAS, PRAZO_MANIFESTACAO_DIAS, SITUACOES_PENDENTES, TIPOS_MANIFESTACAO,
   chaveValida, dataLimite, diasRestantesCiencia, diasRestantesPrazo, ehCodigoManifestacao, faixaPrazo, manifestacoesPossiveis, situacaoNota,
 } from './regras.js';
 
 const POR_PAGINA_ACBR = 100;
 const INTERVALO_MINIMO_LEITURA_MS = 5 * 60_000;
+const XMLS_POR_VEZ = 4;
+// Envio de manifestação sem resposta há mais que isto: a função foi encerrada no meio (ela dura no máximo 5 minutos).
+const ENVIO_INTERROMPIDO_MS = 10 * 60_000;
+const CONCLUSIVAS = CODIGOS_MANIFESTACAO.filter((c) => TIPOS_MANIFESTACAO[c].conclusiva);
+// Falhas da ACBr que valem para tudo (não são de um documento só): não adianta seguir para o próximo.
+const FALHAS_GERAIS = ['nao_configurada', 'autenticacao', 'creditos', 'limite'];
+export const falhaGeralAcbr = (e) => e instanceof ErroAcbr && FALHAS_GERAIS.includes(e.motivo);
 const somenteDigitos = (v) => String(v ?? '').replace(/\D/g, '');
+// CNPJ (que pode ter letras) ou CPF, sem pontuação.
+const documentoLimpo = (v) => String(v ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 14);
 const chaveLimpa = (v) => String(v ?? '').replace(/\s/g, '').toUpperCase();
 const chaveAceita = (v) => /^[0-9A-Z]{44}$/.test(v);
 const numeroOuNulo = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -46,8 +57,8 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
         : 'Envie o certificado A1 (e-CNPJ) da empresa em Dados da empresa › Certificado.' });
     } else {
       if (Date.parse(cert.validoAte) <= Date.now()) p.push({ id: 'certificado_validade', texto: 'O certificado digital da empresa está vencido: envie o novo.' });
-      const raizCert = somenteDigitos(cert.documento).slice(0, 8);
-      if (raizCert && raizCert !== somenteDigitos(prestador.documento).slice(0, 8)) {
+      const raizCert = documentoLimpo(cert.documento).slice(0, 8);
+      if (raizCert && raizCert !== documentoLimpo(prestador.documento).slice(0, 8)) {
         p.push({ id: 'certificado_cnpj', texto: 'O certificado enviado não é deste CNPJ. Na NF-e, a SEFAZ só entrega as notas ao certificado da própria empresa.' });
       }
     }
@@ -150,6 +161,19 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     distribuicao_automatica: c.ativa, distribuicao_intervalo_horas: c.intervaloHoras,
     ciencia_automatica: c.ativa && c.cienciaAutomatica, ambiente: ambienteAcbr(c.ambiente),
   });
+  // Deixa a ACBr igual à configuração guardada aqui. Só fica confirmada se ela não mudou enquanto a ACBr respondia (outra
+  // aba, outra instância, um backup restaurado); se mudou, envia a nova.
+  async function publicarConfiguracao(prestadorId, documento) {
+    for (let i = 0; i < 3; i++) {
+      const l = await linha(prestadorId);
+      if (!l) return;
+      await acbr.chamar('PUT', `/empresas/${documento}/distnfe`, { corpo: configuracaoAcbr({ ativa: !!l.ativa, cienciaAutomatica: !!l.ciencia_automatica, intervaloHoras: l.intervalo_horas, ambiente: l.ambiente }) });
+      const r = await db.run('UPDATE nfe_distribuicao SET acbr_confirmada_em = ? WHERE prestador_id = ? AND ativa = ? AND ciencia_automatica = ? AND intervalo_horas = ? AND ambiente = ?',
+        agora(), prestadorId, l.ativa, l.ciencia_automatica, l.intervalo_horas, l.ambiente);
+      if (r.changes) return;
+    }
+  }
+  const desligamentos = criarDesligamentos({ db, acbr, configuracaoAcbr, publicar: publicarConfiguracao });
 
   async function configurar(usuarioId, prestador, entrada = {}) {
     const c = {
@@ -175,44 +199,75 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
         prestador.id, c.ambiente, agora(), agora());
       l = await linha(prestador.id);
     }
+    let desligando = false;
+    // Até a ACBr responder, não se sabe o que está valendo lá.
+    const enviar = async () => {
+      await db.run('UPDATE nfe_distribuicao SET acbr_confirmada_em = NULL WHERE prestador_id = ?', prestador.id);
+      await acbr.chamar('PUT', `/empresas/${prestador.documento}/distnfe`, { corpo: configuracaoAcbr(c) });
+    };
     try {
       if (c.ativa) {
         await garantirEmpresaNaAcbr(prestador, cad);
         await db.run('UPDATE nfe_distribuicao SET cadastro_cifrado = ?, empresa_cadastrada_em = COALESCE(empresa_cadastrada_em, ?), atualizado_em = ? WHERE prestador_id = ?',
           cifrar(cad), agora(), agora(), prestador.id);
         await garantirCertificadoNaAcbr(prestador, l);
-        await acbr.chamar('PUT', `/empresas/${prestador.documento}/distnfe`, { corpo: configuracaoAcbr(c) });
+        desligando = await desligamentos.segurar(prestador.id, c);
+        try { await enviar(); } catch (e) {
+          // Recusa clara: a ACBr não ligou nada, então não há o que desligar depois.
+          if (!desligando && e instanceof ErroAcbr && e.motivo !== 'comunicacao') await desligamentos.cancelar(prestador.id);
+          throw e;
+        }
       } else if (l.empresa_cadastrada_em && acbrConfigurada()) {
         // Desliga a busca automática na ACBr (os documentos já lidos continuam no app).
-        await acbr.chamar('PUT', `/empresas/${prestador.documento}/distnfe`, { corpo: configuracaoAcbr(c) });
+        await enviar();
       }
     } catch (e) {
       await db.run('UPDATE nfe_distribuicao SET ultimo_erro_cifrado = ?, ultimo_erro_em = ?, atualizado_em = ? WHERE prestador_id = ?',
         cifrar(String(e.message || 'erro').slice(0, 1000)), agora(), agora(), prestador.id);
       throw e;
     }
-    await db.run(`UPDATE nfe_distribuicao SET ativa = ?, ambiente = ?, ciencia_automatica = ?, intervalo_horas = ?, configurada_em = ?,
+    // O NSU é de cada ambiente: trocou de ambiente, a leitura recomeça (o que já foi lido não se repete) e a que estiver em
+    // andamento perde a vez. Com um desligamento a caminho da ACBr, a configuração fica por confirmar (a leitura seguinte reenvia).
+    await db.run(`UPDATE nfe_distribuicao SET ultimo_nsu = CASE WHEN ambiente = ? THEN ultimo_nsu ELSE 0 END, cursor = CASE WHEN ambiente = ? THEN cursor END,
+      sincronizando_ate = CASE WHEN ambiente = ? THEN sincronizando_ate END, acbr_confirmada_em = ?, ativa = ?, ambiente = ?, ciencia_automatica = ?, intervalo_horas = ?, configurada_em = ?,
       ultimo_erro_cifrado = NULL, ultimo_erro_em = NULL, atualizado_em = ? WHERE prestador_id = ?`,
-    c.ativa ? 1 : 0, c.ambiente, c.cienciaAutomatica ? 1 : 0, c.intervaloHoras, agora(), agora(), prestador.id);
+    c.ambiente, c.ambiente, c.ambiente, desligando ? null : agora(), c.ativa ? 1 : 0, c.ambiente, c.cienciaAutomatica ? 1 : 0, c.intervaloHoras, agora(), agora(), prestador.id);
+    if (c.ativa) await desligamentos.cancelar(prestador.id);
     await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.configurada', entidade: 'prestador', entidadeId: prestador.id, detalhes: c });
     return estado(prestador);
   }
 
+  // Configuração que a ACBr não confirmou (backup restaurado, resposta perdida): cadastro, certificado e automação de novo.
+  // Devolve se o certificado foi enviado.
+  async function confirmarNaAcbr(prestador, l) {
+    const cad = l.cadastro_cifrado ? decifrarJson(l.cadastro_cifrado) : null;
+    if (cad) await garantirEmpresaNaAcbr(prestador, cad);
+    const enviado = await enviarCertificado(prestador, { ...l, certificado_enviado_id: null });
+    await publicarConfiguracao(prestador.id, prestador.documento);
+    return enviado;
+  }
+  // Certificado renovado na empresa: envia o novo à ACBr (vencido ou ausente aparece nas pendências).
+  const enviarCertificado = (prestador, l) => garantirCertificadoNaAcbr(prestador, l).catch((e) => { if (e.status === 422) return false; throw e; });
+
   // ------------------------------------------------------------------ leitura (sincronização) com a ACBr
+  const idAcbr = (x) => String(x?.id ?? '').slice(0, 100);
   async function gravarDocumentos(prestadorId, ambiente, docs) {
     let novos = 0;
+    // Os que já estão aqui saem numa consulta só (a cada rodada, quase todos já estão).
+    const ids = (docs || []).map(idAcbr).filter(Boolean);
+    const conhecidos = new Set((ids.length ? await db.all('SELECT acbr_id FROM nfe_documentos WHERE prestador_id = ? AND acbr_id = ANY(?::text[])', prestadorId, ids) : []).map((x) => x.acbr_id));
     for (const d of docs || []) {
-      if (!d?.id || !d.schema) continue;
+      if (!d?.id || !d.schema || conhecidos.has(idAcbr(d))) continue;
       const chave = d.chave_acesso && chaveAceita(chaveLimpa(d.chave_acesso)) ? chaveLimpa(d.chave_acesso) : null;
       const tipo = d.tipo_documento === 'evento' || d.tipo_documento === 'nota' ? d.tipo_documento : (/evento/i.test(d.schema) ? 'evento' : 'nota');
       const dados = {
-        emitenteDocumento: somenteDigitos(d.emitente_cpf_cnpj).slice(0, 14) || null, emitenteNome: corta(d.emitente_nome_razao_social, 200),
+        emitenteDocumento: documentoLimpo(d.emitente_cpf_cnpj) || null, emitenteNome: corta(d.emitente_nome_razao_social, 200),
         emitenteIe: corta(d.emitente_inscricao_estadual, 20), numeroProtocolo: corta(d.numero_protocolo, 20), digestValue: corta(d.digest_value, 60),
       };
       const r = await db.run(`INSERT INTO nfe_documentos (id, prestador_id, ambiente, acbr_id, nsu, esquema, tipo_documento, resumo, chave_cifrada, chave_indice,
           tipo_evento, numero_sequencial, data_evento, data_autorizacao, tipo_nfe, valor, dados_cifrados, recebido_em, criado_em)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (prestador_id, acbr_id) DO NOTHING`,
-      novoId(), prestadorId, ambiente, String(d.id).slice(0, 100), numeroOuNulo(d.nsu), String(d.schema).slice(0, 60), tipo,
+      novoId(), prestadorId, ambiente, idAcbr(d), numeroOuNulo(d.nsu), String(d.schema).slice(0, 60), tipo,
       (d.resumo ?? /^res/i.test(d.schema)) ? 1 : 0, chave ? cifrar(chave) : null, chave ? indiceCego(chave) : null,
       corta(d.tipo_evento, 10), numeroOuNulo(d.numero_sequencial), isoOuNulo(d.data_evento), isoOuNulo(d.data_recebimento),
       numeroOuNulo(d.tipo_nfe), typeof d.valor_nfe === 'number' && Number.isFinite(d.valor_nfe) ? d.valor_nfe.toFixed(2) : null,
@@ -222,14 +277,19 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     return novos;
   }
 
+  // NF-e completa em que a empresa não é a destinatária: a SEFAZ também entrega a nota à transportadora e aos CNPJ do
+  // autXML (comum em escritórios de contabilidade). 1 = de terceiros; 0 = da empresa; null = resumo ou evento.
+  const deTerceiro = (prestador, doc, campos) => (doc.tipo_documento !== 'nota' || doc.resumo ? null
+    : campos.destinatarioDocumento === undefined || documentoLimpo(campos.destinatarioDocumento) === documentoLimpo(prestador.documento) ? 0 : 1);
+
   // Baixa o XML de um documento (gratuito na primeira vez) e guarda cifrado, completando os campos que faltavam.
-  async function baixarEGuardarXml(doc) {
+  async function baixarEGuardarXml(prestador, doc) {
     const xml = await acbr.chamar('GET', `/distribuicao/nfe/documentos/${encodeURIComponent(doc.acbr_id)}/xml`, { resposta: 'texto' });
     if (!xml || !xml.includes('<')) throw new ErroApp(502, 'A ACBr API devolveu um XML vazio para este documento.');
     const c = extrairCamposXml(xml);
     const atuais = decifrarJson(doc.dados_cifrados) || {};
     const dados = {
-      emitenteDocumento: atuais.emitenteDocumento || (c.emitenteDocumento ? somenteDigitos(c.emitenteDocumento).slice(0, 14) : null),
+      emitenteDocumento: atuais.emitenteDocumento || (c.emitenteDocumento ? documentoLimpo(c.emitenteDocumento) : null),
       emitenteNome: atuais.emitenteNome || corta(c.emitenteNome, 200), emitenteIe: atuais.emitenteIe || corta(c.emitenteIe, 20),
       numeroProtocolo: atuais.numeroProtocolo || corta(c.numeroProtocolo, 20), digestValue: atuais.digestValue || corta(c.digestValue, 60),
       numero: atuais.numero || c.numero || null, serie: atuais.serie || c.serie || null,
@@ -238,14 +298,49 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     await db.run(`UPDATE nfe_documentos SET xml_cifrado = ?, xml_sha256 = ?, xml_baixado_em = ?, dados_cifrados = ?,
         chave_cifrada = COALESCE(chave_cifrada, ?), chave_indice = COALESCE(chave_indice, ?),
         data_emissao = COALESCE(data_emissao, ?), data_autorizacao = COALESCE(data_autorizacao, ?), tipo_nfe = COALESCE(tipo_nfe, ?), valor = COALESCE(valor, ?),
-        tipo_evento = COALESCE(tipo_evento, ?), numero_sequencial = COALESCE(numero_sequencial, ?), data_evento = COALESCE(data_evento, ?)
+        tipo_evento = COALESCE(tipo_evento, ?), numero_sequencial = COALESCE(numero_sequencial, ?), data_evento = COALESCE(data_evento, ?),
+        terceiro = ?, xml_tentativas = 0, xml_proxima_em = NULL
       WHERE id = ?`,
     cifrar(xml), createHash('sha256').update(xml).digest('hex'), agora(), cifrar(dados), chave ? cifrar(chave) : null, chave ? indiceCego(chave) : null,
-    c.dataEmissao ?? null, c.dataAutorizacao ?? null, c.tipoNfe ?? null, c.valor ?? null, corta(c.tipoEvento, 10), c.numeroSequencial ?? null, c.dataEvento ?? null, doc.id);
+    c.dataEmissao ?? null, c.dataAutorizacao ?? null, c.tipoNfe ?? null, c.valor ?? null, corta(c.tipoEvento, 10), c.numeroSequencial ?? null, c.dataEvento ?? null, deTerceiro(prestador, doc, c), doc.id);
     return xml;
   }
 
+  // XMLs que faltam (os completos primeiro), alguns de cada vez. O documento que falha espera cada vez mais para ser
+  // tentado de novo e não trava os outros; falha geral da ACBr encerra a leitura.
+  async function baixarXmls(prestador, limite, prazo, r) {
+    const semXml = await db.all(`SELECT * FROM nfe_documentos WHERE prestador_id = ? AND xml_cifrado IS NULL AND (xml_proxima_em IS NULL OR xml_proxima_em <= ?)
+      ORDER BY resumo ASC, COALESCE(recebido_em, criado_em) DESC LIMIT ?`, prestador.id, agora(), limite);
+    for (let i = 0; i < semXml.length; i += XMLS_POR_VEZ) {
+      if (Date.now() > prazo) { r.situacao = 'parcial'; return; }
+      const grupo = semXml.slice(i, i + XMLS_POR_VEZ);
+      const erros = (await Promise.all(grupo.map((d) => baixarEGuardarXml(prestador, d).then(() => null, (e) => ({ d, e }))))).filter(Boolean);
+      r.xmlsBaixados += grupo.length - erros.length;
+      const geral = erros.find(({ e }) => falhaGeralAcbr(e));
+      if (geral) throw geral.e;
+      for (const { d } of erros) await db.run('UPDATE nfe_documentos SET xml_tentativas = xml_tentativas + 1, xml_proxima_em = ? WHERE id = ?', proximaTentativa(d.xml_tentativas + 1), d.id);
+      r.xmlsComFalha += erros.length;
+      if (erros.length === grupo.length && erros.every(({ e }) => e.motivo === 'comunicacao')) throw erros[0].e;
+    }
+  }
+
+  // Notas completas guardadas antes de o app conferir o destinatário: confere pelo XML guardado, uma única vez.
+  async function conferirDestinatarios(prestador) {
+    const docs = await db.all(`SELECT id, tipo_documento, resumo, xml_cifrado FROM nfe_documentos WHERE prestador_id = ? AND tipo_documento = 'nota' AND resumo = 0
+      AND terceiro IS NULL AND xml_cifrado IS NOT NULL LIMIT 200`, prestador.id);
+    const porValor = { 0: [], 1: [] };
+    for (const d of docs) porValor[deTerceiro(prestador, d, extrairCamposXml(decifrar(d.xml_cifrado)))].push(d.id);
+    for (const [v, ids] of Object.entries(porValor)) if (ids.length) await db.run('UPDATE nfe_documentos SET terceiro = ? WHERE id = ANY(?::text[])', Number(v), ids);
+  }
+
   const SITUACOES_FINAIS = ['registrado', 'rejeitado'];
+  // A ACBr tem duas manifestações que aqui não podem valer ao mesmo tempo (a mesma repetida, ou outra conclusiva ainda em
+  // andamento): fica a que já estava, e esta guarda o identificador para ser atualizada quando puder. Não derruba a leitura.
+  async function repetida(e, id, m) {
+    if (!violacaoUnica(e)) throw e;
+    await db.run("UPDATE nfe_manifestacoes SET acbr_id = ?, situacao = 'erro', motivo_status = 'Repetida: já há outra desta nota registrada ou em andamento.', atualizado_em = ? WHERE id = ?", String(m.id), agora(), id);
+    return 'sem_mudanca';
+  }
   // Grava uma manifestação vinda da ACBr, associando-a à local quando existir.
   async function gravarManifestacaoAcbr(prestadorId, ambiente, m) {
     if (!m?.id || !m.chave_acesso || !m.tipo_evento) return 'ignorada';
@@ -257,17 +352,21 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     const existente = await db.get('SELECT id, situacao FROM nfe_manifestacoes WHERE acbr_id = ? AND prestador_id = ?', String(m.id), prestadorId);
     if (existente) {
       if (existente.situacao === situacao && SITUACOES_FINAIS.includes(situacao)) return 'sem_mudanca';
-      await db.run(`UPDATE nfe_manifestacoes SET situacao = ?, codigo_status = COALESCE(?, codigo_status), motivo_status = COALESCE(?, motivo_status),
-        numero_protocolo = COALESCE(?, numero_protocolo), data_registro = COALESCE(?, data_registro), atualizado_em = ? WHERE id = ?`,
-      situacao, ...valores, agora(), existente.id);
+      try {
+        await db.run(`UPDATE nfe_manifestacoes SET situacao = ?, codigo_status = COALESCE(?, codigo_status), motivo_status = COALESCE(?, motivo_status),
+          numero_protocolo = COALESCE(?, numero_protocolo), data_registro = COALESCE(?, data_registro), atualizado_em = ? WHERE id = ?`,
+        situacao, ...valores, agora(), existente.id);
+      } catch (e) { return await repetida(e, existente.id, m); }
       return existente.situacao === situacao ? 'sem_mudanca' : 'atualizada';
     }
     // Envio local cujo resultado ficou incerto (sem o identificador da ACBr): associa.
     const semId = await db.get(`SELECT id FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND tipo_evento = ? AND acbr_id IS NULL
       AND situacao IN ('enviando', 'pendente', 'erro') ORDER BY criado_em DESC LIMIT 1`, prestadorId, indice, String(m.tipo_evento));
     if (semId) {
-      await db.run(`UPDATE nfe_manifestacoes SET acbr_id = ?, situacao = ?, codigo_status = ?, motivo_status = ?, numero_protocolo = ?, data_registro = ?,
-        atualizado_em = ? WHERE id = ?`, String(m.id), situacao, ...valores, agora(), semId.id);
+      try {
+        await db.run(`UPDATE nfe_manifestacoes SET acbr_id = ?, situacao = ?, codigo_status = ?, motivo_status = ?, numero_protocolo = ?, data_registro = ?,
+          atualizado_em = ? WHERE id = ?`, String(m.id), situacao, ...valores, agora(), semId.id);
+      } catch (e) { return await repetida(e, semId.id, m); }
       return 'atualizada';
     }
     // Feita fora do app ou automaticamente pela ACBr (ciência automática).
@@ -284,28 +383,53 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     }
   }
 
+  // Envio sem resposta e sem o identificador da ACBr (a função foi encerrada no meio): não fica "em andamento" para
+  // sempre. Vira resultado incerto, que o app confere com a ACBr antes de qualquer novo envio.
+  const corteInterrompidos = () => new Date(Date.now() - ENVIO_INTERROMPIDO_MS).toISOString();
+  const soltarInterrompidos = (prestadorId) => db.run(`UPDATE nfe_manifestacoes SET situacao = 'erro', atualizado_em = ?,
+      motivo_status = 'Envio interrompido (sem resposta da ACBr): será conferido antes de um novo envio.'
+    WHERE prestador_id = ? AND acbr_id IS NULL AND situacao IN ('enviando', 'pendente') AND atualizado_em < ?`, agora(), prestadorId, corteInterrompidos());
+
   // Traz da ACBr as manifestações (inclusive as automáticas) e atualiza as que estavam pendentes.
-  async function reconciliarManifestacoes(prestador, l, prazo) {
+  // `desde`: conferência de um envio incerto feito nessa data. Lê até passar dela (ou até o fim da lista) e falha se não conseguir.
+  async function reconciliarManifestacoes(prestador, l, prazo, { desde = null } = {}) {
     let atualizadas = 0;
+    let completa = false;
     const ambiente = ambienteAcbr(l.ambiente);
-    for (let pagina = 0; pagina < 5 && Date.now() < prazo; pagina++) {
+    for (let pagina = 0; !completa && (desde || pagina < 5) && Date.now() < prazo; pagina++) {
       const lista = await acbr.chamar('GET', '/distribuicao/nfe/manifestacoes', {
         query: { cpf_cnpj: prestador.documento, ambiente, $top: POR_PAGINA_ACBR, $skip: pagina * POR_PAGINA_ACBR },
       });
       const dados = lista?.data ?? [];
+      // As já concluídas aqui saem numa consulta só.
+      const ids = dados.map(idAcbr).filter(Boolean);
+      const concluidas = new Set((ids.length ? await db.all("SELECT acbr_id, situacao FROM nfe_manifestacoes WHERE prestador_id = ? AND acbr_id = ANY(?::text[]) AND situacao IN ('registrado', 'rejeitado')",
+        prestador.id, ids) : []).map((x) => `${x.acbr_id}:${x.situacao}`));
       let conhecidas = 0;
       for (const m of dados) {
+        if (concluidas.has(`${m?.id}:${m?.status}`)) { conhecidas++; continue; }
         const r = await gravarManifestacaoAcbr(prestador.id, l.ambiente, m);
         if (r === 'atualizada' || r === 'nova') atualizadas++;
         if (r === 'sem_mudanca') conhecidas++;
       }
-      if (dados.length < POR_PAGINA_ACBR || conhecidas === dados.length) break;
+      const [primeira, ultima] = [dados[0], dados.at(-1)].map((m) => Date.parse(m?.created_at));
+      completa = dados.length < POR_PAGINA_ACBR || (desde ? primeira >= ultima && ultima < Date.parse(desde) : conhecidas === dados.length);
     }
-    // Pendentes com identificador: uma a uma.
-    const pendentes = await db.all("SELECT id, acbr_id, chave_cifrada, tipo_evento FROM nfe_manifestacoes WHERE prestador_id = ? AND situacao = 'pendente' AND acbr_id IS NOT NULL LIMIT 20", prestador.id);
+    if (desde) {
+      if (!completa) throw new ErroAcbr('comunicacao', 'Não deu tempo de conferir todas as manifestações na ACBr.');
+      return atualizadas;
+    }
+    // Pendentes com identificador: uma a uma, as conferidas há mais tempo primeiro. A falha de uma não derruba a leitura.
+    const pendentes = await db.all(`SELECT id, acbr_id, chave_cifrada, tipo_evento FROM nfe_manifestacoes WHERE prestador_id = ? AND situacao = 'pendente' AND acbr_id IS NOT NULL
+      ORDER BY atualizado_em LIMIT 20`, prestador.id);
     for (const p of pendentes) {
       if (Date.now() > prazo) break;
-      const m = await acbr.chamar('GET', `/distribuicao/nfe/manifestacoes/${encodeURIComponent(p.acbr_id)}`);
+      let m;
+      try { m = await acbr.chamar('GET', `/distribuicao/nfe/manifestacoes/${encodeURIComponent(p.acbr_id)}`); } catch (e) {
+        if (falhaGeralAcbr(e) || e.motivo === 'comunicacao') break;
+        if (e.motivo === 'nao_encontrado') await db.run("UPDATE nfe_manifestacoes SET situacao = 'erro', motivo_status = 'A ACBr não tem mais este envio.', atualizado_em = ? WHERE id = ?", agora(), p.id);
+        continue;
+      }
       if ((await gravarManifestacaoAcbr(prestador.id, l.ambiente, { chave_acesso: decifrar(p.chave_cifrada), tipo_evento: p.tipo_evento, ...m, id: p.acbr_id })) === 'atualizada') atualizadas++;
     }
     return atualizadas;
@@ -314,21 +438,32 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
   // Lê da ACBr os documentos novos (por NSU, com retomada), baixa os XMLs que faltam e atualiza as manifestações.
   // Nunca pede nova consulta à SEFAZ: só lê o que a ACBr já distribuiu (não consome créditos).
   async function sincronizar(prestador, { forcar = false, prazoMs = 40_000, limiteXml = 30 } = {}) {
-    const base = { situacao: 'concluida', documentosNovos: 0, xmlsBaixados: 0, manifestacoesAtualizadas: 0, certificadoAtualizado: false };
+    const base = { situacao: 'concluida', documentosNovos: 0, xmlsBaixados: 0, xmlsComFalha: 0, manifestacoesAtualizadas: 0, certificadoAtualizado: false };
     const atual = await linha(prestador.id);
     if (!atual?.empresa_cadastrada_em) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de atualizar.');
     if (!forcar && atual.ultima_sincronizacao_em && Date.now() - emMs(atual.ultima_sincronizacao_em) < INTERVALO_MINIMO_LEITURA_MS) return { ...base, situacao: 'ignorada' };
     // Trava: só uma leitura por empresa ao mesmo tempo (vale para todas as instâncias).
     const ate = new Date(Date.now() + 3 * 60_000).toISOString();
-    const trava = await db.run('UPDATE nfe_distribuicao SET sincronizando_ate = ? WHERE prestador_id = ? AND (sincronizando_ate IS NULL OR sincronizando_ate < ?)', ate, prestador.id, agora());
+    const trava = await db.run('UPDATE nfe_distribuicao SET sincronizando_ate = ?, ultima_tentativa_em = ? WHERE prestador_id = ? AND (sincronizando_ate IS NULL OR sincronizando_ate < ?)',
+      ate, agora(), prestador.id, agora());
     if (!trava.changes) return { ...base, situacao: 'em_andamento' };
     const l = await linha(prestador.id);
     const prazo = Date.now() + prazoMs;
     const ambiente = ambienteAcbr(l.ambiente);
     const r = { ...base };
+    let aviso = null;
+    // Só grava quem ainda tem a trava: um backup restaurado (ou a troca de ambiente) no meio da leitura recomeça do ponto
+    // dele, e o NSU daqui pularia as notas que saíram junto.
+    const gravar = async (campos, ...valores) => (await db.run(`UPDATE nfe_distribuicao SET ${campos} WHERE prestador_id = ? AND sincronizando_ate = ?`, ...valores, prestador.id, ate)).changes === 1;
     try {
-      // Certificado renovado na empresa: envia o novo à ACBr (vencido ou ausente aparece nas pendências).
-      if (l.ativa) r.certificadoAtualizado = await garantirCertificadoNaAcbr(prestador, l).catch((e) => { if (e.status === 422) return false; throw e; });
+      if (l.ativa && l.acbr_confirmada_em) r.certificadoAtualizado = await enviarCertificado(prestador, l);
+      else if (l.ativa) {
+        // Recusa da configuração não impede a leitura do que já chegou: aparece como aviso e é tentada de novo na próxima.
+        try { r.certificadoAtualizado = await confirmarNaAcbr(prestador, l); } catch (e) {
+          if (!(e instanceof ErroAcbr) || falhaGeralAcbr(e) || e.motivo === 'comunicacao') throw e;
+          aviso = `A ACBr não aceitou a configuração da busca automática: ${e.message}`;
+        }
+      }
 
       // 1) Documentos novos a partir do último NSU (com retomada se a leitura for longa).
       const cursor = l.cursor ? JSON.parse(l.cursor) : { nsu: Number(l.ultimo_nsu), pular: 0, maiorNsu: Number(l.ultimo_nsu) };
@@ -343,8 +478,8 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
         for (const d of dados) if (typeof d.nsu === 'number' && d.nsu > cursor.maiorNsu) cursor.maiorNsu = d.nsu;
         if (dados.length < POR_PAGINA_ACBR) { completo = true; break; }
       }
-      if (completo) await db.run('UPDATE nfe_distribuicao SET ultimo_nsu = ?, cursor = NULL WHERE prestador_id = ?', cursor.maiorNsu, prestador.id);
-      else { await db.run('UPDATE nfe_distribuicao SET cursor = ? WHERE prestador_id = ?', JSON.stringify(cursor), prestador.id); r.situacao = 'parcial'; }
+      if (!completo) r.situacao = 'parcial';
+      if (!(completo ? await gravar('ultimo_nsu = ?, cursor = NULL', cursor.maiorNsu) : await gravar('cursor = ?', JSON.stringify(cursor)))) return { ...r, situacao: 'interrompida' };
 
       // 2) Os mais recentes sem filtro de NSU (consultas por chave podem trazer NSU antigo ou nulo).
       if (Date.now() < prazo) {
@@ -352,42 +487,38 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
         r.documentosNovos += await gravarDocumentos(prestador.id, l.ambiente, recentes?.data ?? []);
       }
 
-      // 3) XMLs ainda não guardados (os completos primeiro).
-      const semXml = await db.all('SELECT * FROM nfe_documentos WHERE prestador_id = ? AND xml_cifrado IS NULL ORDER BY resumo ASC, COALESCE(recebido_em, criado_em) DESC LIMIT ?',
-        prestador.id, limiteXml);
-      for (const d of semXml) {
-        if (Date.now() > prazo) { r.situacao = 'parcial'; break; }
-        await baixarEGuardarXml(d);
-        r.xmlsBaixados++;
-      }
+      // 3) XMLs ainda não guardados e, nas notas completas, se a empresa é mesmo a destinatária.
+      await baixarXmls(prestador, limiteXml, prazo, r);
+      if (Date.now() < prazo) await conferirDestinatarios(prestador);
 
       // 4) Manifestações (inclusive as feitas automaticamente pela ACBr ou fora do app).
       if (Date.now() < prazo) r.manifestacoesAtualizadas = await reconciliarManifestacoes(prestador, l, prazo);
+      await soltarInterrompidos(prestador.id);
 
-      await db.run('UPDATE nfe_distribuicao SET ultima_sincronizacao_em = ?, ultimo_erro_cifrado = NULL, ultimo_erro_em = NULL, sincronizando_ate = NULL, atualizado_em = ? WHERE prestador_id = ?',
-        agora(), agora(), prestador.id);
+      await gravar('ultima_sincronizacao_em = ?, ultimo_erro_cifrado = ?, ultimo_erro_em = ?, sincronizando_ate = NULL, atualizado_em = ?',
+        agora(), aviso ? cifrar(aviso.slice(0, 1000)) : null, aviso ? agora() : null, agora());
       return r;
     } catch (e) {
-      await db.run('UPDATE nfe_distribuicao SET ultimo_erro_cifrado = ?, ultimo_erro_em = ?, sincronizando_ate = NULL, atualizado_em = ? WHERE prestador_id = ?',
-        cifrar(String(e.message || 'erro').slice(0, 1000)), agora(), agora(), prestador.id);
+      await gravar('ultimo_erro_cifrado = ?, ultimo_erro_em = ?, sincronizando_ate = NULL, atualizado_em = ?', cifrar(String(e.message || 'erro').slice(0, 1000)), agora(), agora());
       throw e;
     }
   }
 
-  // Rodada automática (cron de hora em hora): todas as empresas ativas de todas as contas, até o prazo; as que faltarem
-  // ficam para a próxima rodada (as mais antigas primeiro).
+  // Rodada automática: todas as empresas ativas de todas as contas, até o prazo; as que faltarem ficam para a próxima
+  // rodada. Começa por quem espera há mais tempo desde a última tentativa: a que sempre falha não passa na frente.
   async function sincronizarTodas({ ateMs = Date.now() + 120_000 } = {}) {
     if (!acbrConfigurada()) return { empresas: 0, concluidas: 0, falhas: 0, restantes: 0, configurada: false };
+    const desligadas = await desligamentos.processar({ ateMs: Date.now() + (ateMs - Date.now()) * 0.2 });
     const ids = await db.all(`SELECT prestador_id FROM nfe_distribuicao WHERE empresa_cadastrada_em IS NOT NULL AND (ativa = 1 OR cursor IS NOT NULL)
-      ORDER BY ultima_sincronizacao_em ASC NULLS FIRST`);
-    const res = { empresas: ids.length, concluidas: 0, falhas: 0, restantes: 0 };
+      ORDER BY COALESCE(ultima_tentativa_em, ultima_sincronizacao_em) ASC NULLS FIRST`);
+    const res = { empresas: ids.length, concluidas: 0, falhas: 0, restantes: 0, ...(desligadas.desligadas || desligadas.falhas ? { desligamentos: desligadas } : {}) };
     for (const { prestador_id: id } of ids) {
       const resta = ateMs - Date.now();
       if (resta < 8_000) { res.restantes++; continue; }
       try {
         const p = await repo.prestador(id);
         if (!p) continue;
-        await sincronizar(p, { prazoMs: Math.min(resta - 5_000, 30_000) });
+        await sincronizar(p, { prazoMs: Math.min(resta - 5_000, 30_000), limiteXml: 100 });
         res.concluidas++;
       } catch { res.falhas++; }
     }
@@ -447,21 +578,21 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
         WHERE d.prestador_id = ? AND d.ambiente = ? AND d.tipo_documento = 'nota' AND d.chave_indice IS NOT NULL
         ORDER BY d.chave_indice, d.resumo ASC, d.nsu DESC NULLS LAST
       )
-      SELECT n.id, n.chave_cifrada, n.chave_indice, n.data_emissao, n.data_autorizacao, n.recebido_em, n.criado_em, n.tipo_nfe, n.valor, n.dados_cifrados,
+      SELECT n.id, n.chave_cifrada, n.chave_indice, n.data_emissao, n.data_autorizacao, n.recebido_em, n.criado_em, n.tipo_nfe, n.valor, n.dados_cifrados, n.terceiro,
         COALESCE((SELECT array_agg(DISTINCT ev.tipo_evento) FROM nfe_documentos ev WHERE ev.prestador_id = n.prestador_id AND ev.chave_indice = n.chave_indice
           AND ev.tipo_documento = 'evento' AND ev.tipo_evento IS NOT NULL), '{}') AS eventos,
         COALESCE((SELECT array_agg(DISTINCT m.tipo_evento) FROM nfe_manifestacoes m WHERE m.prestador_id = n.prestador_id AND m.chave_indice = n.chave_indice
           AND m.situacao = 'registrado'), '{}') AS registradas,
         COALESCE((SELECT array_agg(DISTINCT m.tipo_evento) FROM nfe_manifestacoes m WHERE m.prestador_id = n.prestador_id AND m.chave_indice = n.chave_indice
-          AND m.situacao IN ('enviando', 'pendente')), '{}') AS em_andamento,
+          AND m.situacao IN ('enviando', 'pendente') AND (m.acbr_id IS NOT NULL OR m.atualizado_em >= ?)), '{}') AS em_andamento,
         EXISTS (SELECT 1 FROM nfe_documentos c WHERE c.prestador_id = n.prestador_id AND c.chave_indice = n.chave_indice AND c.tipo_documento = 'nota' AND c.resumo = 0) AS completa
-      FROM notas n`, prestadorId, ambiente);
+      FROM notas n`, prestadorId, ambiente, corteInterrompidos());
     const hoje = new Date();
     return linhas.map((l) => {
       const eventos = Array.isArray(l.eventos) ? l.eventos : [];
       const registradas = [...new Set([...(Array.isArray(l.registradas) ? l.registradas : []), ...eventos.filter((c) => String(c).startsWith('2102'))])];
       const emAndamento = Array.isArray(l.em_andamento) ? l.em_andamento : [];
-      const situacao = situacaoNota(eventos, registradas);
+      const situacao = l.terceiro ? 'terceiro' : situacaoNota(eventos, registradas);
       const pendente = SITUACOES_PENDENTES.includes(situacao);
       const autorizacao = l.data_autorizacao || l.data_emissao;
       const dias = pendente ? diasRestantesPrazo(autorizacao, hoje) : null;
@@ -469,7 +600,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
         id: l.id, chaveIndice: l.chave_indice, chaveCifrada: l.chave_cifrada, dadosCifrados: l.dados_cifrados,
         dataEmissao: l.data_emissao, dataAutorizacao: l.data_autorizacao, recebidoEm: l.recebido_em || l.criado_em,
         tipoNfe: l.tipo_nfe, valor: l.valor, completa: !!l.completa,
-        situacao, cancelada: situacao === 'cancelada', eventos, registradas, emAndamento,
+        situacao, terceiro: !!l.terceiro, cancelada: situacaoNota(eventos, registradas) === 'cancelada', eventos, registradas, emAndamento,
         diasRestantes: dias, faixaPrazo: faixaPrazo(dias),
         possiveis: manifestacoesPossiveis(situacao, emAndamento),
         cienciaNoPrazo: (diasRestantesCiencia(autorizacao, hoje) ?? 0) >= 0,
@@ -482,13 +613,15 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     const limite = dataLimite(n.dataAutorizacao || n.dataEmissao, PRAZO_MANIFESTACAO_DIAS);
     const chave = n.chaveCifrada ? decifrar(n.chaveCifrada) : null;
     // Série e número também estão na própria chave (posições 23-25 e 26-34): aparecem antes do XML completo chegar.
+    // O CNPJ do emitente também: vale o da chave quando tem letras (as primeiras versões do app guardavam só os números).
+    const cnpjComLetras = /[A-Z]/.test(chave?.slice(6, 20) || '') ? chave.slice(6, 20) : null;
     const daChave = chave && chave.length === 44 ? { serie: String(Number(chave.slice(22, 25))), numero: String(Number(chave.slice(25, 34))) } : {};
     return {
       id: n.id, chaveAcesso: chave,
-      emitente: { documento: d.emitenteDocumento || null, nome: d.emitenteNome || null, ie: d.emitenteIe || null },
+      emitente: { documento: cnpjComLetras || d.emitenteDocumento || null, nome: d.emitenteNome || null, ie: d.emitenteIe || null },
       numero: d.numero || daChave.numero || null, serie: d.serie || daChave.serie || null,
       dataEmissao: n.dataEmissao, dataAutorizacao: n.dataAutorizacao, valor: n.valor, tipoNfe: n.tipoNfe, completa: n.completa,
-      situacao: n.situacao, cancelada: n.cancelada, emAndamento: n.emAndamento.length > 0,
+      situacao: n.situacao, terceiro: n.terceiro, cancelada: n.cancelada, emAndamento: n.emAndamento.length > 0,
       diasRestantes: n.diasRestantes, faixaPrazo: n.faixaPrazo, limiteConclusiva: SITUACOES_PENDENTES.includes(n.situacao) && limite ? limite.toISOString() : null,
       possiveis: n.possiveis, cienciaNoPrazo: n.cienciaNoPrazo,
     };
@@ -516,9 +649,9 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     let publicas = lista.map(publica);
     const termo = semAcento(busca).trim();
     if (termo) {
-      const dig = termo.replace(/\D/g, '');
+      const codigos = [termo.replace(/\D/g, ''), termo.replace(/[^0-9a-z]/g, '')].filter((c) => c.length >= 3);
       publicas = publicas.filter((x) => semAcento(x.emitente.nome).includes(termo)
-        || (dig.length >= 3 && [x.emitente.documento, x.chaveAcesso, x.numero].some((v) => String(v || '').includes(dig))));
+        || [x.emitente.documento, x.chaveAcesso, x.numero].some((v) => codigos.some((c) => String(v || '').toLowerCase().includes(c))));
     }
     // Com o filtro de prazo, a mais urgente primeiro; sem ele, a mais recente primeiro.
     publicas.sort(vence !== null && vence !== '' || situacao === 'vencidas'
@@ -577,14 +710,25 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     let { nota } = await notaPorDocumento(prestador, documentoId);
     const chave = decifrar(nota.chaveCifrada);
 
-    // Envio anterior com resultado incerto: confere com a ACBr antes de enviar de novo.
-    const incerta = await db.get("SELECT 1 AS x FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND acbr_id IS NULL AND situacao = 'erro' LIMIT 1", prestador.id, nota.chaveIndice);
-    if (incerta) {
-      await reconciliarManifestacoes(prestador, l, Date.now() + 15_000).catch(() => 0);
+    // Envio anterior com resultado incerto: confere com a ACBr antes de enviar de novo (sem conseguir conferir, não envia).
+    await soltarInterrompidos(prestador.id);
+    const incerta = await db.get("SELECT min(criado_em) AS desde FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND acbr_id IS NULL AND situacao = 'erro'", prestador.id, nota.chaveIndice);
+    if (incerta?.desde) {
+      // Uma hora de folga para a diferença entre os relógios.
+      try { await reconciliarManifestacoes(prestador, l, Date.now() + 20_000, { desde: new Date(Date.parse(incerta.desde) - 3600_000).toISOString() }); } catch {
+        throw new ErroApp(503, 'Um envio anterior desta nota ficou sem resposta e não foi possível conferi-lo agora com a ACBr. Nada foi enviado: tente de novo em alguns minutos.');
+      }
       ({ nota } = await notaPorDocumento(prestador, documentoId));
+      // A ACBr não tem o envio, mas ele é recente: ainda pode chegar lá. Até passar a espera, nada é enviado por cima.
+      const recente = await db.get("SELECT max(criado_em) AS em FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND acbr_id IS NULL AND situacao = 'erro'", prestador.id, nota.chaveIndice);
+      const falta = recente?.em ? Date.parse(recente.em) + ENVIO_INTERROMPIDO_MS - Date.now() : 0;
+      if (falta > 0) {
+        throw new ErroApp(503, `Um envio anterior desta nota ficou sem resposta há pouco e ainda pode ser registrado. Nada foi enviado: tente de novo em ${Math.ceil(falta / 60_000)} min.`);
+      }
     }
     if (!nota.possiveis.includes(codigo)) {
-      const motivo = nota.situacao === 'cancelada' ? 'a nota foi cancelada pelo emitente.'
+      const motivo = nota.terceiro ? 'a empresa não é a destinatária desta nota (transportadora ou autorizada a baixar o XML).'
+        : nota.situacao === 'cancelada' ? 'a nota foi cancelada pelo emitente.'
         : nota.emAndamento.length ? 'já há uma manifestação desta nota sendo processada. Aguarde o resultado.'
           : nota.situacao === 'ciencia' && codigo === '210210' ? 'a Ciência da Operação já foi registrada.' : 'a nota já tem manifestação conclusiva registrada.';
       throw new ErroApp(409, `${tipo.nome} não pode ser registrada: ${motivo}`);
@@ -595,8 +739,14 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
       await db.run(`INSERT INTO nfe_manifestacoes (id, prestador_id, ambiente, chave_cifrada, chave_indice, tipo_evento, justificativa_cifrada, situacao, criado_por, criado_em, atualizado_em)
         VALUES (?,?,?,?,?,?,?,'enviando',?,?,?)`, id, prestador.id, l.ambiente, cifrar(chave), nota.chaveIndice, codigo, justificativa ? cifrar(justificativa) : null, usuarioId, agora(), agora());
     } catch (e) {
-      if (violacaoUnica(e)) throw new ErroApp(409, 'Esta manifestação já foi enviada ou está em andamento.');
+      if (violacaoUnica(e)) throw new ErroApp(409, 'Já há uma manifestação desta nota enviada ou em andamento.');
       throw e;
+    }
+    // Outra instância pode ter concluído a dela entre a conferência e a gravação acima.
+    if (tipo.conclusiva && await db.get("SELECT 1 AS x FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND tipo_evento = ANY(?::text[]) AND situacao = 'registrado' LIMIT 1",
+      prestador.id, nota.chaveIndice, CONCLUSIVAS)) {
+      await db.run('DELETE FROM nfe_manifestacoes WHERE id = ?', id);
+      throw new ErroApp(409, `${tipo.nome} não pode ser registrada: a nota já tem manifestação conclusiva registrada.`);
     }
 
     let resposta;
@@ -604,14 +754,9 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
       resposta = await acbr.chamar('POST', '/distribuicao/nfe/manifestacoes', {
         corpo: { cpf_cnpj: prestador.documento, ambiente: ambienteAcbr(l.ambiente), chave_acesso: chave, tipo_evento: codigo, ...(justificativa ? { justificativa } : {}) },
       });
-      // A ACBr responde 'pendente' e conclui em instantes: espera um pouco pelo resultado.
-      const fim = Date.now() + 15_000;
-      while (resposta?.id && (resposta.status ?? 'pendente') === 'pendente' && Date.now() < fim) {
-        await new Promise((r) => setTimeout(r, 1500));
-        resposta = { ...(await acbr.chamar('GET', `/distribuicao/nfe/manifestacoes/${encodeURIComponent(resposta.id)}`)), id: resposta.id };
-      }
     } catch (e) {
-      const incerto = e instanceof ErroAcbr && e.motivo === 'incerto';
+      // Só a recusa clara da ACBr é "rejeitado"; o resto deixa o resultado em dúvida.
+      const incerto = !(e instanceof ErroAcbr) || e.motivo === 'incerto';
       await db.run('UPDATE nfe_manifestacoes SET situacao = ?, motivo_status = ?, atualizado_em = ? WHERE id = ?',
         incerto ? 'erro' : 'rejeitado',
         `${incerto ? 'Resultado incerto (sem resposta da ACBr): será conferido antes de um novo envio. ' : ''}${String(e.message || 'erro')}`.slice(0, 800), agora(), id);
@@ -620,7 +765,15 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
       throw e;
     }
     if (resposta?.id) {
-      await db.run('UPDATE nfe_manifestacoes SET acbr_id = ?, atualizado_em = ? WHERE id = ?', String(resposta.id), agora(), id);
+      // A ACBr aceitou o envio: guarda o identificador já. Daqui em diante, falha ao consultar o resultado nunca vira
+      // recusa: fica "pendente" e a leitura seguinte confere.
+      await db.run("UPDATE nfe_manifestacoes SET acbr_id = ?, situacao = 'pendente', atualizado_em = ? WHERE id = ?", String(resposta.id), agora(), id);
+      // A ACBr responde 'pendente' e conclui em instantes: espera um pouco pelo resultado.
+      const fim = Date.now() + 15_000;
+      while ((resposta.status ?? 'pendente') === 'pendente' && Date.now() < fim) {
+        await new Promise((r) => setTimeout(r, 1500));
+        try { resposta = { ...(await acbr.chamar('GET', `/distribuicao/nfe/manifestacoes/${encodeURIComponent(resposta.id)}`)), id: resposta.id }; } catch { break; }
+      }
       await gravarManifestacaoAcbr(prestador.id, l.ambiente, { ...resposta, chave_acesso: chave, tipo_evento: codigo });
     } else {
       await db.run('UPDATE nfe_manifestacoes SET situacao = ?, motivo_status = ?, atualizado_em = ? WHERE id = ?', resposta?.status || 'pendente', corta(resposta?.motivo_status, 1000), agora(), id);
@@ -642,23 +795,27 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
   // XML guardado; se ainda não foi baixado, baixa (gratuito na primeira vez) e guarda.
   async function xml(prestador, id) {
     const d = await documento(prestador, id);
-    const conteudo = d.xml_cifrado ? decifrar(d.xml_cifrado) : await baixarEGuardarXml(d);
+    const conteudo = d.xml_cifrado ? decifrar(d.xml_cifrado) : await baixarEGuardarXml(prestador, d);
     const base = nomeBase(d);
     const nome = d.tipo_documento === 'evento' ? `NFe-${base}-evento-${d.tipo_evento || ''}.xml` : `NFe-${base}${/^res/i.test(d.esquema) ? '-resumo' : ''}.xml`;
-    return { nome, xml: conteudo };
+    const terceiro = deTerceiro(prestador, d, extrairCamposXml(conteudo));
+    if (terceiro !== null && d.terceiro === null) await db.run('UPDATE nfe_documentos SET terceiro = ? WHERE id = ?', terceiro, d.id);
+    return { nome, xml: conteudo, terceiro: !!terceiro };
   }
 
   // DANFE gerado pela ACBr (só da NF-e completa, depois da Ciência ou da Confirmação). Não é guardado.
-  async function pdf(prestador, id) {
+  // `opcoes`: tempo e insistência da chamada (a cópia no OneDrive tem as próprias novas tentativas).
+  async function pdf(prestador, id, opcoes = {}) {
     let d = await documento(prestador, id);
     if (d.tipo_documento === 'nota' && !/^procNFe/i.test(d.esquema) && d.chave_indice) {
       d = await db.get("SELECT * FROM nfe_documentos WHERE prestador_id = ? AND chave_indice = ? AND tipo_documento = 'nota' AND resumo = 0 ORDER BY criado_em DESC LIMIT 1",
         prestador.id, d.chave_indice) || d;
     }
     if (!/^procNFe/i.test(d.esquema)) throw invalido('O DANFE só fica disponível com a NF-e completa: registre a Ciência ou a Confirmação e atualize.');
-    const conteudo = await acbr.chamar('GET', `/distribuicao/nfe/documentos/${encodeURIComponent(d.acbr_id)}/pdf`, { resposta: 'binario' });
+    const conteudo = await acbr.chamar('GET', `/distribuicao/nfe/documentos/${encodeURIComponent(d.acbr_id)}/pdf`, { ...opcoes, resposta: 'binario' });
     return { nome: `DANFE-${nomeBase(d)}.pdf`, pdf: conteudo };
   }
 
-  return { estado, configurar, sincronizar, sincronizarTodas, buscarNaSefaz, listar, detalhe, manifestar, xml, pdf, contarNotas };
+  return { estado, configurar, sincronizar, sincronizarTodas, buscarNaSefaz, listar, detalhe, manifestar, xml, pdf, contarNotas,
+    desligarRemovidas: desligamentos.processar };
 }

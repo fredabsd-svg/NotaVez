@@ -4,13 +4,20 @@ import { comCache, buscarServicoNacional, servicoNacionalPorCodigo } from '../st
 import { aplicar } from '../rascunho.js';
 import { ir } from '../app.js';
 
-export async function usarNaNota(notaId, s, { manterDescricao = false, descricaoAtual = '' } = {}) {
+// O que o serviço salvo preenche na nota. O valor só entra se a pessoa ainda não digitou um (vazio, ou igual ao
+// valor de costume do serviço que estava escolhido).
+export function camposDoServico(s, r, servicos = []) {
+  const doAnterior = servicos.find((x) => x.id === r.servicoId)?.valorPadrao;
+  const semValorDigitado = !r.valor || (doAnterior && Number(doAnterior) === Number(r.valor));
+  return {
+    servicoId: s.id || null, cTribNac: s.cTribNac, cTribMun: s.cTribMun || null, cNBS: s.cNBS || null, cIndOp: s.cIndOp || null, cClassTrib: s.cClassTrib || null,
+    descricao: s.descricao || '',
+    ...(s.valorPadrao && semValorDigitado ? { valor: Number(s.valorPadrao).toFixed(2) } : {}),
+  };
+}
+export async function usarNaNota(notaId, s, servicos = []) {
   const nac = await servicoNacionalPorCodigo(s.cTribNac);
-  await aplicar(notaId, {
-    servicoId: s.id || null, cTribNac: s.cTribNac, cTribMun: s.cTribMun || null, cNBS: s.cNBS || null, cIndOp: null, cClassTrib: null,
-    ...(manterDescricao && descricaoAtual ? {} : { descricao: s.descricao || '' }),
-    ...(s.valorPadrao ? { valor: s.valorPadrao } : {}),
-  }, { servicoNacional: nac, servicoApelido: s.apelido || null });
+  await aplicar(notaId, (r) => camposDoServico(s, r, servicos), { servicoNacional: nac, servicoApelido: s.apelido || null });
 }
 
 export async function lista(_, query) {
@@ -19,7 +26,7 @@ export async function lista(_, query) {
   const itens = servicos.map((s) => h('li', {}, h('button', {
     class: 'item', type: 'button',
     onclick: async () => {
-      if (para) { await usarNaNota(para, s); ir(`/nota/${para}`, { substituir: true }); } else ir(`/servicos/${s.id}`);
+      if (para) { await usarNaNota(para, s, servicos); ir(`/nota/${para}`, { substituir: true }); } else ir(`/servicos/${s.id}`);
     },
   },
   h('div', { class: 'item-corpo' },
@@ -95,8 +102,7 @@ export async function formulario({ id }, query) {
     class: 'btn btn-texto btn-perigo', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o serviço "${s.apelido}"?`)) return;
-      await api('DELETE', `/api/servicos/${id}`);
-      history.back();
+      try { await api('DELETE', `/api/servicos/${id}`); aviso('Serviço excluído.'); history.back(); } catch (e) { aviso(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message, 7000); }
     },
   }, 'Excluir serviço') : null;
   return { titulo: id ? 'Editar serviço' : 'Novo serviço', tarefa: true, aba: 'servicos', voltar: true, node: h('div', {}, form, excluir) };
