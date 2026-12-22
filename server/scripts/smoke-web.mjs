@@ -82,17 +82,25 @@ try {
   await page.goto(`${base}/#/nota/${nota.id}/revisao`);
   await page.getByRole('button', { name: 'Emitir nota', exact: true }).click();
   await page.getByRole('heading', { name: 'Emitida (simulação)', exact: true }).waitFor();
+  // Enviar ao cliente em um toque: WhatsApp (mensagem curta e PDF) ou e-mail.
+  await page.getByRole('button', { name: 'WhatsApp', exact: true }).waitFor();
+  assert.match(await page.getByRole('link', { name: 'E-mail', exact: true }).getAttribute('href'), new RegExp(`#/notas/${nota.id}/email$`));
   const pdf = await ctx.request.get(`${base}/api/notas/${nota.id}/danfse`);
   assert.equal(pdf.status(), 200);
   assert.equal((await pdf.body()).subarray(0, 5).toString(), '%PDF-');
   const xml = await ctx.request.get(`${base}/api/notas/${nota.id}/xml`);
   assert.equal(xml.status(), 200);
   assert.match(await xml.text(), /<NFSe/);
-  // Início: resumo das notas emitidas (por competência), limite anual do MEI e notas recentes.
+  // Início: primeiro as ações e as notas recentes; o resumo (por competência) e o limite do MEI ficam num cartão recolhível.
   await page.goto(`${base}/#/`);
-  await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByRole('heading', { name: 'Notas recentes' }).waitFor();
+  assert.equal(await page.getByText('Limite anual do MEI').first().isVisible(), false, 'resumo recolhido por padrão');
+  await page.getByText('Resumo das notas emitidas').click();
+  await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByText('Notas de teste, sem validade').waitFor();
+  // A escolha de deixar aberto fica guardada neste aparelho.
+  await page.reload();
+  await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByRole('link', { name: /150,00 em 1 nota emitida/ }).click();
   // A barra do mês abre as emitidas daquela competência; a lista vem agrupada por mês, com o total.
   await page.getByText('Emitidas no mês:').waitFor();

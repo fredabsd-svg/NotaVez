@@ -12,10 +12,13 @@ export function pendenciasCartao(eleg, { compacto = false } = {}) {
     h('p', {}, 'Você já pode preparar notas. Elas ficam como rascunho até tudo estar pronto:'),
     h('ul', { class: 'check' }, eleg.pendencias.map((p) => h('li', {}, h('span', { class: 'nao', 'aria-hidden': 'true' }, '✕'),
       h('span', {}, h('strong', {}, p.titulo), h('br'), h('span', { class: 'suave' }, p.comoResolver))))),
-    // Sem A1 ainda dá para emitir: no site oficial, com usuário e senha ou gov.br.
-    eleg.pendencias.some((p) => String(p.id).startsWith('cert'))
-      ? h('p', { class: 'suave' }, 'Sem certificado? Você pode emitir pelo Emissor Nacional com usuário e senha ou gov.br: crie a nota e, na revisão, toque em "Emitir pelo Emissor Nacional".')
-      : null,
+    // Sem A1 ainda dá para emitir: pelo certificado do escritório (procuração) ou no site oficial, com usuário e senha ou gov.br.
+    eleg.pendencias.some((p) => p.id === 'certificado')
+      ? h('p', { class: 'suave' }, 'Sem o certificado da empresa? O escritório pode emitir com o certificado dele, por procuração eletrônica: ',
+        h('a', { href: '#/procurador' }, 'Certificado do escritório'), '. Ou emita pelo Emissor Nacional com usuário e senha ou gov.br: crie a nota e, na revisão, toque em "Emitir pelo Emissor Nacional".')
+      : eleg.pendencias.some((p) => String(p.id).startsWith('cert'))
+        ? h('p', { class: 'suave' }, 'Enquanto isso, você pode emitir pelo Emissor Nacional com usuário e senha ou gov.br: crie a nota e, na revisão, toque em "Emitir pelo Emissor Nacional".')
+        : null,
     compacto ? null : h('a', { class: 'btn btn-pequeno', href: '#/perfil' }, 'Resolver nos dados da empresa'));
 }
 
@@ -48,6 +51,20 @@ function cartaoLimite(pn) {
     h('p', { class: 'limite-nota' }, `Conta só as notas emitidas por aqui: vendas sem nota também entram no limite. No ano de abertura do MEI, o limite é de ${moeda(pn.limiteAnual.porMesNoAnoDeAbertura)} por mês de atividade.`));
 }
 
+// O resumo fica recolhido por padrão (a tela abre pelo que se faz: alerta, nova nota, clonar e recentes);
+// a escolha de abrir ou fechar fica guardada neste aparelho.
+const CHAVE_RESUMO = 'notavez:inicio:resumo-aberto';
+const resumoAbertoSalvo = () => { try { return localStorage.getItem(CHAVE_RESUMO) === '1'; } catch { return false; } };
+const guardarResumoAberto = (v) => { try { localStorage.setItem(CHAVE_RESUMO, v ? '1' : '0'); } catch { /* sem armazenamento: só não lembra */ } };
+
+// Percentual do limite anual do MEI já emitido por aqui (null quando não se aplica).
+function pctLimiteMei(dados) {
+  const pn = dados.painel;
+  if (!pn?.limiteAnual || dados.perfil?.opSimpNac !== '2') return null;
+  const limite = Number(pn.limiteAnual.valor);
+  return limite > 0 ? (Number(pn.ano.total) / limite) * 100 : null;
+}
+
 // Resumo do mês e do ano, por competência, só do ambiente atual da empresa.
 function painel(dados) {
   const pn = dados.painel;
@@ -69,9 +86,16 @@ function painel(dados) {
         h('span', { class: 'barra-fill', style: `height:${maior > 0 && Number(m.total) > 0 ? Math.max(4, Math.round((Number(m.total) / maior) * ALTURA_BARRA)) : 0}px` })),
       h('span', { 'aria-hidden': 'true' }, nomeMes(m.mes, { curto: true })));
   };
-  return h('section', { 'aria-labelledby': 'h-resumo' },
-    h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-resumo' }, 'Notas emitidas'),
-      testes ? h('span', { class: 'selo selo-teste' }, 'Notas de teste, sem validade') : null),
+  const pct = pctLimiteMei(dados);
+  // Perto do limite do MEI (80% ou mais), o cartão abre sozinho: o aviso não pode ficar escondido.
+  const perto = pct !== null && pct >= 80;
+  const textoPct = pct === null ? null : `${pct > 0 && pct < 1 ? 'menos de 1' : Math.round(pct)}% do limite do MEI`;
+  return h('details', { class: 'resumo-inicio', open: perto || resumoAbertoSalvo(), ontoggle: (e) => { if (!perto) guardarResumoAberto(e.target.open); } },
+    h('summary', {},
+      h('span', { class: 'resumo-titulo' }, h('strong', {}, 'Resumo das notas emitidas'),
+        h('span', { class: 'resumo-linha' }, [`${moeda(atual.total)} em ${soMes(atual.mes)}`, `${moeda(pn.ano.total)} em ${pn.ano.ano}`].join(' · '),
+          textoPct ? h('span', { class: perto ? 'resumo-atencao' : '' }, ` · ${textoPct}`) : null))),
+    testes ? h('p', { class: 'suave', style: 'margin:0' }, 'Notas de teste, sem validade.') : null,
     // Valores na casa do milhão não cabem lado a lado no celular: um indicador por linha.
     h('div', { class: `painel${[atual.total, pn.ano.total].some((v) => moeda(v).length > 13) ? ' uma-coluna' : ''}` },
       h('div', { class: 'cartao kpi' },
@@ -176,7 +200,9 @@ export async function tela() {
         : dados.elegibilidade && !dados.elegibilidade.podeEmitir
           // Uma linha no Início; a lista completa fica em Dados da empresa.
           ? h('a', { class: 'alerta-linha', href: '#/perfil' },
-            h('span', {}, `Falta pouco para emitir pelo app: ${plural(dados.elegibilidade.pendencias.length, 'item pendente', 'itens pendentes')}. Enquanto isso, prepare a nota e emita pelo Emissor Nacional.`), h('b', { class: 'alerta-acao' }, 'Ver ›'))
+            h('span', {}, dados.elegibilidade.pendencias[0]?.id === 'certificado'
+              ? `Para emitir pelo app, falta o certificado digital (o da empresa ou o do escritório, por procuração)${dados.elegibilidade.pendencias.length > 1 ? ` e mais ${plural(dados.elegibilidade.pendencias.length - 1, 'item', 'itens')}` : ''}. Enquanto isso, prepare a nota e emita pelo Emissor Nacional.`
+              : `Falta pouco para emitir pelo app: ${plural(dados.elegibilidade.pendencias.length, 'item pendente', 'itens pendentes')}. Enquanto isso, prepare a nota e emita pelo Emissor Nacional.`), h('b', { class: 'alerta-acao' }, 'Ver ›'))
           : alertaReceita || alertaCertificado,
       h('div', { class: 'acoes-inicio' },
         h('a', { class: 'btn btn-primario btn-grande', href: '#/nova' }, icone(ICONES.mais), 'Nova nota'),
@@ -186,13 +212,15 @@ export async function tela() {
           : null),
       rejeitadaRecente ? h('a', { class: 'alerta-linha', href: `#/notas/${rejeitadaRecente.id}` },
         h('span', {}, `A última nota enviada (${rejeitadaRecente.clienteNome || 'sem cliente'}, ${moeda(rejeitadaRecente.valor)}) foi rejeitada.`), h('b', { class: 'alerta-acao' }, 'Corrigir ›')) : null,
-      painel(dados),
+      // Primeiro o que se faz todo dia (as notas recentes); o resumo com gráfico e limite do MEI vem recolhido depois.
       h('div', { class: 'inicio-colunas' },
-        dados.recentes?.length
-          ? h('section', { 'aria-labelledby': 'h-recentes' },
-            h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-recentes' }, 'Notas recentes'), h('a', { href: '#/notas' }, 'Ver todas')),
-            h('ul', { class: 'lista' }, dados.recentes.map((n) => h('li', {}, linhaNota(n, { compacta: true })))))
-          : null,
+        h('div', {},
+          dados.recentes?.length
+            ? h('section', { 'aria-labelledby': 'h-recentes' },
+              h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-recentes' }, 'Notas recentes'), h('a', { href: '#/notas' }, 'Ver todas')),
+              h('ul', { class: 'lista' }, dados.recentes.map((n) => h('li', {}, linhaNota(n, { compacta: true })))))
+            : null,
+          painel(dados)),
         h('section', { 'aria-labelledby': 'h-atalhos' },
           h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-atalhos' }, 'Atalhos')),
           h('ul', { class: 'atalhos' },

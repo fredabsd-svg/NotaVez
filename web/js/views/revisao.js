@@ -4,6 +4,7 @@ import { rascunhoLocal, removerLocal, contextoConta, conferirContexto } from '..
 import { salvarAgora } from '../rascunho.js';
 import { ir, estado } from '../app.js';
 import { pendenciasCartao } from './inicio.js';
+import { destinoDoErro } from '../corrigir.js';
 
 const CAMPO_TELA = {
   competencia: 'Competência', valor: 'Valor', descricao: 'Descrição', tributacao: 'Tributação', servico: 'Serviço',
@@ -111,9 +112,14 @@ export async function tela({ id }) {
   const erros = validacao.erros.length
     ? h('div', { class: 'cartao cartao-erro', role: 'alert' },
       h('h2', { style: 'font-size:19px;margin-top:0' }, 'Corrija antes de emitir'),
-      h('ul', {}, validacao.erros.map((e) => h('li', {}, h('strong', {}, `${CAMPO_TELA[e.campo] || 'Nota'}: `), e.mensagem,
-        e.regra && /^E\d{4}$/.test(e.regra) ? h('span', { class: 'suave' }, ` (regra ${e.regra})`) : null))),
-      h('a', { class: 'btn btn-pequeno', href: `#/nota/${id}` }, 'Corrigir'))
+      h('ul', {}, validacao.erros.map((e) => {
+        // Cada erro leva ao lugar que o corrige (cadastro do cliente, Dados da empresa ou o campo da nota).
+        const d = destinoDoErro(e, { notaId: id, clienteId: nota.rascunho?.clienteId, porProcuracao: !!estado.conta?.empresaPorProcuracao });
+        return h('li', { class: 'erro-item' }, h('strong', {}, `${CAMPO_TELA[e.campo] || 'Nota'}: `), e.mensagem,
+          e.regra && /^E\d{4}$/.test(e.regra) ? h('span', { class: 'suave' }, ` (regra ${e.regra})`) : null,
+          d ? h('a', { class: 'erro-corrigir', href: d.href }, `${d.rotulo} ›`) : null);
+      })),
+      validacao.erros.some((e) => !destinoDoErro(e, { notaId: id })) ? h('a', { class: 'btn btn-pequeno', href: `#/nota/${id}` }, 'Corrigir') : null)
     : null;
 
   const botao = h('button', { class: 'btn btn-primario btn-grande', type: 'button', disabled: !pode }, 'Emitir nota');

@@ -1,6 +1,7 @@
 import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade, comEmpresa } from '../api.js';
 import { ir, estado } from '../app.js';
+import { destinoDoErro } from '../corrigir.js';
 
 // Abre o PDF numa nova aba; se o servidor recusar (ex.: XML ainda não obtido),
 // fecha a aba e mostra a mensagem aqui, em vez de uma página de erro.
@@ -17,6 +18,57 @@ async function abrirDanfse(e, n) {
     aba?.close();
     aviso(err.message);
   }
+}
+
+// ----- WhatsApp -----
+// Celular no formato do WhatsApp (55 + DDD + 9 + 8 dígitos). Telefone fixo ou incompleto: abre sem contato,
+// e a pessoa escolhe a conversa.
+export function celularWhatsapp(fone) {
+  let d = String(fone || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (d.length === 11) d = `55${d}`;
+  return /^55[1-9]{2}9\d{8}$/.test(d) ? d : null;
+}
+
+// Mensagem curta, no tom do e-mail: número, valor, a que se refere e onde conferir.
+export function mensagemWhatsapp(n) {
+  const desc = String(n.descricao || n.rascunho?.descricao || '').split('\n')[0].trim();
+  const curta = desc.length > 120 ? `${desc.slice(0, 117).trimEnd()}…` : desc;
+  const partes = [`Olá! Segue a nota fiscal de serviço${n.nNfse ? ` nº ${n.nNfse}` : ''}, no valor de ${moeda(n.valor)}${curta ? `, referente a: ${curta}` : ''}.`];
+  if (n.documentos?.consultaPublica) partes.push(`Para conferir na Receita: ${n.documentos.consultaPublica}`);
+  return partes.join('\n\n');
+}
+
+// O PDF só vai junto onde o aparelho compartilha arquivos (celular, em geral). Ele é preparado ao abrir a tela:
+// o compartilhamento precisa acontecer logo depois do toque, sem esperar o servidor.
+const pdfVazio = () => new File([''], 'nota.pdf', { type: 'application/pdf' });
+const compartilhaArquivo = () => { try { return !!navigator.canShare?.({ files: [pdfVazio()] }); } catch { return false; } };
+
+function botaoWhatsapp(n) {
+  const texto = mensagemWhatsapp(n);
+  const celular = celularWhatsapp(n.tomadorExibicao?.fone);
+  const comPdf = compartilhaArquivo();
+  let pdf = null;
+  if (comPdf) {
+    pdf = fetch(`/api/notas/${n.id}/danfse`, { credentials: 'same-origin', headers: cabecalhosIdentidade() })
+      .then((r) => (r.ok ? r.blob() : null)).catch(() => null);
+  }
+  const porLink = () => window.open(`https://wa.me/${celular || ''}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+  return h('button', {
+    class: 'btn btn-primario btn-grande', type: 'button',
+    onclick: async () => {
+      if (!comPdf) { porLink(); return; }
+      const blob = await pdf;
+      if (!blob) { porLink(); return; }
+      const arquivo = new File([blob], `NFS-e ${n.nNfse || n.chaveAcesso || n.id}.pdf`, { type: 'application/pdf' });
+      try {
+        await navigator.share({ files: [arquivo], text: texto });
+      } catch (e) {
+        if (e?.name === 'AbortError') return; // a pessoa fechou a janela de compartilhar
+        if (e?.name === 'NotAllowedError') { aviso('O PDF ficou pronto. Toque de novo em "WhatsApp".'); return; }
+        porLink();
+      }
+    },
+  }, icone(ICONES.conversa), 'WhatsApp');
 }
 
 const MOTIVOS_SUBST = [['99', 'Outros (correção de valor, descrição, cliente…)'], ['01', 'Desenquadramento do Simples Nacional'], ['02', 'Enquadramento no Simples Nacional'],
@@ -77,14 +129,17 @@ function blocoCorrigir(n) {
 // Depois de emitir, a próxima ação vem primeiro: enviar ao cliente; PDF e XML ao lado; dados depois.
 function blocoEmitida(n, detalhe) {
   return [
-    // E-mail ao cliente com o PDF e o XML (texto escrito pela IA, tudo editável antes de enviar).
-    h('a', { class: 'btn btn-primario btn-grande', href: `#/notas/${n.id}/email` }, icone(ICONES.email), 'Enviar ao cliente'),
+    // Enviar ao cliente em um toque: WhatsApp (mensagem curta e o PDF) ou e-mail (PDF e XML, texto editável).
+    h('div', { class: 'acoes-par acoes-envio' }, botaoWhatsapp(n),
+      h('a', { class: 'btn btn-grande', href: `#/notas/${n.id}/email` }, icone(ICONES.email), 'E-mail')),
     n.emails?.length ? h('p', { class: 'suave em-ja-enviado' }, icone(ICONES.email),
       `Enviada por e-mail em ${dataHora(n.emails[0].enviadoEm)} para ${n.emails[0].para.join(', ')}${n.emails.length > 1 ? ` (e mais ${n.emails.length - 1} envio${n.emails.length > 2 ? 's' : ''})` : ''}.`) : null,
     h('div', { class: 'acoes-par' },
       n.documentos?.danfse ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe') : null,
       n.documentos?.xml !== undefined ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML') : null),
-    h('p', { class: 'suave' }, '"Enviar ao cliente" manda por e-mail o DANFSe (PDF) e o XML, com uma mensagem que você revisa antes. O DANFSe é a versão para imprimir da NFS-e, gerada a partir do XML oficial, no modelo da NT 008, com QR Code para conferir a nota.'),
+    h('p', { class: 'suave' }, compartilhaArquivo()
+      ? '"WhatsApp" envia o DANFSe (PDF) com uma mensagem curta: escolha a conversa do cliente. "E-mail" manda o PDF e o XML.'
+      : 'Neste aparelho, o WhatsApp leva uma mensagem curta com o link para conferir a nota; o PDF não vai junto (use "Ver DANFSe" para anexar). "E-mail" manda o PDF e o XML.'),
     n.homologacao ? h('p', { class: 'cartao cartao-alerta' }, 'Ambiente de testes: esta nota não tem validade jurídica, e o DANFSe traz esse aviso.') : null,
     h('dl', { class: 'dados cartao' },
       h('div', {}, h('dt', {}, 'Número da NFS-e'), h('dd', {}, n.nNfse || '—')),
@@ -112,7 +167,7 @@ function montar(n, { detalhe = false } = {}) {
   const orientacao = {
     // XML trazido pela pessoa: o app não falou com a Receita sobre esta nota.
     // XML trazido pela pessoa ou vindo da Receita na sincronização: o app não emitiu esta nota.
-    emitida: n.canal === 'emissor_nacional' || n.canal === 'sincronizada' ? n.aviso : 'A Receita confirmou a sua NFS-e. Envie ao cliente por e-mail.',
+    emitida: n.canal === 'emissor_nacional' || n.canal === 'sincronizada' ? n.aviso : 'A Receita confirmou a sua NFS-e. Envie ao cliente por WhatsApp ou e-mail.',
     cancelada: `${n.cancelamento ? n.aviso : 'Esta NFS-e foi cancelada na Receita. Ela não vale como nota fiscal e não entra nos totais.'} O XML e o DANFSe ficam guardados, com a marca "CANCELADA".`,
     rejeitada: 'A Receita recusou. Nenhuma nota fiscal foi emitida. Veja o motivo, corrija e envie de novo.',
     pendente: 'A Receita não confirmou a tempo. A nota pode ter sido emitida ou não. NÃO emita de novo: vamos consultar a Receita antes de qualquer reenvio.',
@@ -138,9 +193,15 @@ function montar(n, { detalhe = false } = {}) {
   }
   if (n.situacao === 'rejeitada' || n.situacao === 'rascunho') {
     if (n.erros?.length) {
-      acoes.push(h('div', { class: 'cartao cartao-erro' }, h('ul', { class: 'lista-simples' }, n.erros.map((e) => h('li', { style: 'margin:8px 0' },
-        h('strong', {}, e.mensagem), e.proximoPasso ? h('p', { style: 'margin:4px 0' }, 'O que fazer: ', e.proximoPasso) : null,
-        e.codigo && e.codigo !== 'NAO_ENVIADA' ? h('p', { class: 'suave', style: 'margin:0' }, `Código oficial ${e.codigo}${e.oficial && e.oficial !== e.mensagem ? `: ${e.oficial}` : ''}`) : null)))));
+      const ctxErro = { notaId: n.id, clienteId: n.rascunho?.clienteId, porProcuracao: !!estado.conta?.empresaPorProcuracao };
+      acoes.push(h('div', { class: 'cartao cartao-erro' }, h('ul', { class: 'lista-simples' }, n.erros.map((e) => {
+        const d = destinoDoErro(e, ctxErro);
+        return h('li', { style: 'margin:8px 0' },
+          h('strong', {}, e.mensagem), e.proximoPasso ? h('p', { style: 'margin:4px 0' }, 'O que fazer: ', e.proximoPasso) : null,
+          // Direto ao campo que corrige: o endereço do cliente, o certificado, a alíquota…
+          d ? h('a', { class: 'erro-corrigir', href: d.href }, `${d.rotulo} ›`) : null,
+          e.codigo && e.codigo !== 'NAO_ENVIADA' ? h('p', { class: 'suave', style: 'margin:0' }, `Código oficial ${e.codigo}${e.oficial && e.oficial !== e.mensagem ? `: ${e.oficial}` : ''}`) : null);
+      }))));
     }
     acoes.push(h('a', { class: 'btn btn-primario', href: `#/nota/${n.id}` }, n.situacao === 'rejeitada' ? 'Corrigir e enviar de novo' : 'Abrir rascunho'));
   }

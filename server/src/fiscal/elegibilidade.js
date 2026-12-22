@@ -54,5 +54,8 @@ export function avaliarElegibilidade(prestador, certificado, { convenioEmissor =
   item('ambiente', ambiente === 'producao_restrita' || config.producaoLiberada, 'Ambiente liberado',
     'A produção ainda não foi liberada neste servidor. Use o ambiente de testes (produção restrita).');
 
+  // O certificado (ou a procuração do escritório) é o primeiro passo: é o que mais demora para resolver.
+  const ehCertificado = (i) => String(i.id).startsWith('certificado');
+  itens.sort((a, b) => Number(!ehCertificado(a)) - Number(!ehCertificado(b)));
   return { podeEmitir: itens.every((i) => i.ok), ambiente, itens, pendencias: itens.filter((i) => !i.ok) };
 }

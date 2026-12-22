@@ -4,6 +4,7 @@ import { buscarMunicipio } from '../store.js';
 import { estado, carregarConta, ir } from '../app.js';
 import { copiarTexto } from '../ui.js';
 import { consultaAutomatica } from '../cnpj.js';
+import { levarAoCampo } from '../corrigir.js';
 
 function checklist(eleg) {
   return h('ul', { class: 'check' }, eleg.itens.map((i) => h('li', {},
@@ -266,7 +267,7 @@ function escolhaAssinatura(dados) {
   return h('div', { role: 'group', 'aria-label': 'Como esta empresa assina as notas' }, ...(dados.procurador ? [procuracao, proprio] : [proprio, procuracao]));
 }
 
-export async function tela() {
+export async function tela(_params, query = {}) {
   const dados = await api('GET', '/api/perfil');
   const p = dados.perfil || {};
   const node = h('div');
@@ -302,6 +303,7 @@ export async function tela() {
 
   // A Receita recusou a última consulta por procuração: aparece antes de tudo, porque as notas seriam recusadas.
   const recusada = usaProc && dados.receita?.recusadaEm;
+  const certPendente = !!dados.perfil && dados.elegibilidade.pendencias.some((i) => i.id === 'certificado');
   anexar(node,
     recusada ? h('section', { class: 'cartao cartao-erro', role: 'alert' },
       h('strong', {}, 'A Receita recusou a consulta por procuração desta empresa'),
@@ -309,7 +311,8 @@ export async function tela() {
       h('p', {}, 'Enquanto a procuração eletrônica NFS-e para o escritório não estiver vigente, as notas desta empresa serão recusadas. Confira no Portal de Serviços da Receita e consulte de novo.'),
       h('a', { class: 'btn btn-pequeno', href: '#certificado', onclick: (e) => { e.preventDefault(); document.getElementById('certificado')?.scrollIntoView({ behavior: 'smooth' }); } }, 'Ver a procuração')) : null,
     h('section', { class: 'cartao' }, h('h2', { style: 'font-size:19px;margin-top:0' }, dados.elegibilidade.podeEmitir ? (recusada ? 'Dados prontos para emitir' : 'Tudo pronto para emitir') : 'O que falta para emitir'), checklist(dados.elegibilidade)),
-    h('h3', {}, 'Dados fiscais'), formPerfil,
+    // Sem certificado (nem procuração), ele é o primeiro passo: vem antes dos dados fiscais.
+    certPendente ? null : [h('h3', {}, 'Dados fiscais'), formPerfil],
     h('h3', { id: 'certificado' }, 'Certificado digital'),
     h('details', { class: 'cartao' }, h('summary', {}, 'Por que preciso do certificado?'),
       h('p', {}, 'A Receita só aceita notas enviadas por aplicativos quando são assinadas com um certificado digital ICP-Brasil: o do próprio CNPJ (e-CNPJ) ou, desde 1º/11/2026, o de um procurador com procuração eletrônica NFS-e da empresa. O login gov.br e o usuário e senha do Portal servem para o Emissor Nacional no site, não para outros aplicativos.'),
@@ -321,6 +324,7 @@ export async function tela() {
     !dados.perfil ? h('p', { class: 'suave' }, 'Salve o perfil primeiro.')
       : usaProc ? h('details', {}, h('summary', {}, 'Certificado próprio desta empresa (opcional)'), statusCert, formCert)
         : cert ? h('details', {}, h('summary', {}, 'Trocar certificado'), formCert) : formCert,
+    certPendente ? [h('h3', {}, 'Dados fiscais'), formPerfil] : null,
     h('h3', {}, 'Empresa'),
     h('button', {
       class: 'btn btn-texto btn-perigo', type: 'button',
@@ -335,5 +339,7 @@ export async function tela() {
       },
     }, 'Remover empresa da conta'),
   );
+  // Vindo de um erro de certificado: a tela abre na seção do certificado.
+  if (query.secao === 'certificado') levarAoCampo(node.querySelector('#certificado'));
   return { titulo: 'Dados da empresa', aba: 'perfil', voltar: true, node };
 }

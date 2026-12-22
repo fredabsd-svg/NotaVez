@@ -4,6 +4,7 @@ import { comCache, buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
 import { ir } from '../app.js';
 import { consultaAutomatica } from '../cnpj.js';
+import { levarAoCampo } from '../corrigir.js';
 
 async function escolherParaNota(notaId, c) {
   try {
@@ -203,6 +204,10 @@ export async function formulario({ id }, query) {
       history.back();
     },
   }, 'Excluir cliente') : null;
+
+  // Vindo de um erro da nota: abre o endereço ou põe o cursor no campo que corrige.
+  if (query.campo === 'endereco') { blocoEndereco.open = true; levarAoCampo(cep.entrada); } else if (query.campo === 'documento') levarAoCampo(doc.entrada);
+  else if (query.campo === 'email') levarAoCampo(email.entrada); else if (query.campo === 'fone') levarAoCampo(fone.entrada);
 
   return { titulo: id ? 'Editar cliente' : 'Novo cliente', tarefa: true, aba: 'clientes', voltar: true, node: h('div', {}, form, excluir) };
 }

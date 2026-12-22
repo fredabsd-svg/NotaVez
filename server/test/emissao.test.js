@@ -74,6 +74,8 @@ test('sem certificado: só rascunho, com a lista do que falta', async () => {
   const perfil = await u.api('GET', '/api/perfil');
   assert.equal(perfil.body.elegibilidade.podeEmitir, false);
   assert.ok(perfil.body.elegibilidade.pendencias.some((p) => p.id === 'certificado'));
+  assert.equal(perfil.body.elegibilidade.pendencias[0].id, 'certificado', 'o certificado é o primeiro passo da lista');
+  assert.equal(perfil.body.elegibilidade.itens[0].id, 'certificado', 'e também do checklist completo');
   const nota = await novoRascunho(u);
   assert.equal(nota.situacao, 'rascunho');
   const e = await u.api('POST', `/api/notas/${nota.id}/emitir`);
@@ -803,4 +805,23 @@ test('NT 009: se a Receita trocar o leiaute, a recusa de esquema (E1235) faz a M
     sefin.estado.leiaute = 'nt004';
     esquecerLeiautesAceitos();
   }
+});
+
+test('nova nota: sugere o serviço da última nota emitida para o cliente', async () => {
+  const u = await usuarioPronto('sugestao@exemplo.com');
+  const vazio = await u.api('GET', `/api/clientes/${u.clienteId}/sugestao`);
+  assert.equal(vazio.status, 200);
+  assert.equal(vazio.body.sugestao, null, 'sem nota emitida, sem sugestão');
+  const nota = await novoRascunho(u, { descricao: 'Manutenção do site em novembro' });
+  assert.equal((await u.api('POST', `/api/notas/${nota.id}/emitir`)).status, 200);
+  const s = (await u.api('GET', `/api/clientes/${u.clienteId}/sugestao`)).body.sugestao;
+  assert.equal(s.cTribNac, '010101');
+  assert.equal(s.servicoId, u.servicoId);
+  assert.equal(s.apelido, 'Site');
+  assert.equal(s.descricao, 'Criação e manutenção de site', 'a descrição vem do serviço salvo (modelo), não do mês da nota');
+  assert.equal(s.valor, '350.00');
+  assert.ok(s.nNfse);
+  // Outro titular não vê a sugestão (nem o cliente).
+  const outro = await usuarioPronto('sugestao-outro@exemplo.com');
+  assert.equal((await outro.api('GET', `/api/clientes/${u.clienteId}/sugestao`)).status, 404);
 });
