@@ -17,6 +17,7 @@ import QRCode from 'qrcode';
 import { XMLParser } from 'fast-xml-parser';
 import { municipio } from '../tabelas.js';
 import * as D from './descricoes.js';
+import { chaveNfseValida } from '../../util/documentos.js';
 
 const CM = 72 / 2.54;
 const LOGO = readFileSync(new URL('./logo-nfse.png', import.meta.url));
@@ -349,7 +350,7 @@ function blocoPessoa(pg, titulo, p, y, { fone = true, im = true } = {}) {
 export async function gerarDanfse(xml, { marcaDagua = null } = {}) {
   const inf = lerXmlNfse(xml);
   const c = montarConteudo(inf);
-  if (!/^\d{50}$/.test(c.chave)) throw new Error('Chave de acesso ausente ou inválida no XML da NFS-e.');
+  if (!chaveNfseValida(c.chave)) throw new Error('Chave de acesso ausente ou inválida no XML da NFS-e.');
 
   const doc = new PDFDocument({
     size: 'A4', layout: 'portrait', margin: 0, autoFirstPage: true, compress: true,

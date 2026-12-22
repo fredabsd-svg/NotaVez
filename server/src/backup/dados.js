@@ -57,7 +57,7 @@ export const TABELAS = [
       col('iss_retido', I, true, 0), col('situacao', T, true, 'normal'), col('xml_cifrado', C, true), col('baixada_em', T, true)],
     indices: { chave_indice: (l) => indiceCego(texto(l.chave_cifrada)) } },
   // Posição da leitura no ADN. O índice é HMAC de "nsu:<CNPJ consultado>": sai o CNPJ (para recalcular em outro servidor).
-  { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice'],
+  { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice', 'tentativa_em'],
     colunas: [col('prestador_id', T, true), col('ambiente', T, true), col('documento_consulta'), col('indice_original'), col('ultimo_nsu', I, true, 0),
       col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C)] },
   // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup.
@@ -129,7 +129,7 @@ async function colunasDoBanco(db, tabela) {
 // OneDrive: a conexão se refaz em um toque, e o registro do que já foi copiado é técnico (sem ele, os arquivos só são
 // enviados de novo, substituindo os mesmos).
 export const FORA_DO_BACKUP = ['sessoes', 'recuperacoes_senha', 'aparelhos_confiaveis', 'govbr_fluxos', 'email_oauth_fluxos', 'backups', 'backup_operacoes',
-  'onedrive_config', 'onedrive_envios'];
+  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota'];
 
 // Confere que o backup cobre todas as colunas do banco (coluna nova sem regra = backup incompleto: recusa) e
 // toda tabela com dados de conta ou de empresa (tabela nova esquecida aqui também recusa).

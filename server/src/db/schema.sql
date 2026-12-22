@@ -471,3 +471,13 @@ CREATE TABLE IF NOT EXISTS onedrive_envios (
   enviado_em TEXT NOT NULL,
   PRIMARY KEY (prestador_id, origem, ref_id, arquivo)
 );
+
+-- Cancelamento lido na fila da Receita antes de o app conhecer a nota (ex.: envio pendente de confirmação).
+CREATE TABLE IF NOT EXISTS cancelamentos_sem_nota (
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  chave_indice TEXT NOT NULL,
+  visto_em TEXT NOT NULL,
+  PRIMARY KEY (prestador_id, chave_indice)
+);
+-- Última tentativa de consulta à fila de notas da Receita, com ou sem resposta: ordena o rodízio das empresas.
+ALTER TABLE distribuicao_dfe ADD COLUMN IF NOT EXISTS tentativa_em TEXT;

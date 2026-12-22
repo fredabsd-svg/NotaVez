@@ -1,4 +1,4 @@
-import { h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico } from '../ui.js';
+import { lerValor, h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { salvarLocal, removerLocal, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
 import { carregar, salvar, salvarAgora, rascunhoVazio, aplicar } from '../rascunho.js';
@@ -69,7 +69,7 @@ export async function tela({ id }, query = {}) {
   const marcador = (campoNome) => {
     if (!r.revisar.includes(campoNome)) return null;
     const cx = h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) revisado(campoNome); } });
-    marcadores[campoNome] = h('label', { class: 'caixa revisar' }, cx, h('span', {}, h('strong', {}, 'Nota clonada: '), `confira ${REVISAO[campoNome]} e marque aqui.`));
+    marcadores[campoNome] = h('label', { class: 'caixa revisar' }, cx, h('span', {}, h('strong', {}, r.substituicao ? 'Nota substituta: ' : 'Nota clonada: '), `confira ${REVISAO[campoNome]} e marque aqui.`));
     return marcadores[campoNome];
   };
 
@@ -78,10 +78,8 @@ export async function tela({ id }, query = {}) {
     rotulo: 'Valor do serviço (R$)', valor: r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '',
     atributos: { inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off' },
     oninput: (e) => {
-      const v = e.target.value.replace(/[^\d,.]/g, '');
-      const n = /,\d{0,2}$/.test(v) ? v.replace(/\./g, '').replace(',', '.') : v.replace(/,/g, '');
-      r.valor = Number.isFinite(Number(n)) && n !== '' ? Number(n).toFixed(2) : '';
-      previa.textContent = r.valor ? moeda(r.valor) : '';
+      r.valor = lerValor(e.target.value);
+      previa.textContent = r.valor ? moeda(r.valor) : e.target.value.trim() ? 'Não entendi este valor. Use, por exemplo, 1.500,00.' : '';
       revisado('valor'); persistir();
     },
   });
@@ -226,10 +224,8 @@ export async function tela({ id }, query = {}) {
     const salvarRf = () => { r.retencoesFederais = { ...rf }; revisado('tributacao'); persistir(); };
     const valorTexto = (v) => (v ? Number(v).toFixed(2).replace('.', ',') : '');
     const lerValor = (v) => {
-      const t = String(v).trim();
-      if (!t) return null;
-      const n = Number(/,\d{1,2}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, ''));
-      return Number.isFinite(n) && n > 0 ? n.toFixed(2) : null;
+      const n = lerValor(v);
+      return Number(n) > 0 ? n : null;
     };
     const caixa = (k, rotulo) => h('label', { class: 'caixa', style: 'margin:6px 0' },
       h('input', { type: 'checkbox', checked: !!rf[k], onchange: (e) => { rf[k] = e.target.checked; salvarRf(); } }), h('span', {}, rotulo));

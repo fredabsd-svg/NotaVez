@@ -23,6 +23,16 @@ export const anexar = (el, ...filhos) => { el.append(...filhos.flat().filter((f)
 
 export const moeda = (v) => (v === null || v === undefined || v === '' ? '—'
   : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+// Valor em reais digitado: "1500", "1.500", "1.500,00", "1500,5". Ponto seguido de três dígitos é milhar.
+// Mesma leitura do servidor (server/src/util/entrada.js). O que não dá para ler com certeza volta vazio.
+export function lerValor(v) {
+  const s = String(v ?? '').trim().replace(/[R$\s]/g, '').replace(/[.,]$/, '');
+  let n = null;
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s) || /^\d*,\d{1,2}$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));
+  else if (/^\d{1,3}(,\d{3})+\.\d{1,2}$/.test(s)) n = Number(s.replace(/,/g, ''));
+  else if (/^(\d+(\.\d+)?|\.\d+)$/.test(s)) n = Number(s);
+  return n !== null && Number.isFinite(n) ? n.toFixed(2) : '';
+}
 export const data = (iso) => {
   if (!iso) return '—';
   const [a, m, d] = String(iso).slice(0, 10).split('-');

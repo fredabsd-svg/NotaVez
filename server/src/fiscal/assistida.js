@@ -8,7 +8,8 @@ import { XMLParser } from 'fast-xml-parser';
 import { SignedXml } from 'xml-crypto';
 import forge from 'node-forge';
 import { municipio, servicoNacional } from './tabelas.js';
-import { formatarDocumento, somenteDigitos } from '../util/documentos.js';
+import { formatarDocumento, somenteDigitos, chaveNfseValida } from '../util/documentos.js';
+import { MOTIVOS_SUBSTITUICAO } from '../util/entrada.js';
 import { ErroApp } from '../util/erros.js';
 import { validarXsdQualquer } from './xsd.js';
 
@@ -123,7 +124,16 @@ export function roteiroEmissor({ prestador, nota, validacao }) {
     if (ibs.imovel) valores.push(...camposImovel(ibs.imovel.cib ? { tipo: 'cib', ...ibs.imovel } : { tipo: 'endereco', ...ibs.imovel }, 'do imóvel', 'IBS/CBS — imóvel — '));
   }
 
-  return [pessoas, servico, secao('Valores', 'Terceira tela: valor e tributação. Confira os totais calculados pelo site.', valores),
+  // Substituição: no site ela parte da nota original. Emitida como nota comum, as duas ficariam valendo.
+  const s = r.substituicao;
+  const substituicao = s ? secao('Substituição', 'Não faça uma emissão comum: no site, abra a NFS-e original em "Notas emitidas" e escolha "Substituir". Emitida como nota nova, as duas ficam valendo.', [
+    s.nNfse ? campo('NFS-e a substituir (número)', s.nNfse) : null,
+    campo('NFS-e a substituir (chave de acesso)', s.chave),
+    campo('Motivo', MOTIVOS_SUBSTITUICAO[s.cMotivo] || MOTIVOS_SUBSTITUICAO['99'], { copiar: false }),
+    s.xMotivo ? campo('Descrição do motivo', s.xMotivo) : null,
+  ]) : null;
+
+  return [...(substituicao ? [substituicao] : []), pessoas, servico, secao('Valores', 'Terceira tela: valor e tributação. Confira os totais calculados pelo site.', valores),
     secao('Emitir', 'Última tela: confira o resumo, emita e baixe o XML da NFS-e para trazer aqui.', [])];
 }
 
@@ -197,6 +207,47 @@ function camposImovel(o, de, prefixo = '') {
   return [...ident, o.inscImobFisc ? campo(`${prefixo}Inscrição imobiliária fiscal`, o.inscImobFisc) : null];
 }
 
+// Retenções federais, IBS/CBS e percentual do Simples que a nota já tem: a substituta e o clone partem deles.
+// tpRetPisCofins (NT 007): 3 = os três; 4 = PIS/COFINS; 5 = PIS; 6 = COFINS; 7 = COFINS/CSLL; 8 = CSLL; 9 = PIS/CSLL.
+// Nas notas anteriores à NT 007, 1 = PIS/COFINS retidos (nos próprios vPis e vCofins) e a CSLL vinha à parte.
+const RETIDOS = { 1: 'pc', 3: 'pcl', 4: 'pc', 5: 'p', 6: 'c', 7: 'cl', 8: 'l', 9: 'pl' };
+function retencoesDoXml(fed) {
+  if (!fed) return null;
+  const pc = fed.piscofins || {};
+  const tipo = txt(pc.tpRetPisCofins);
+  const csll = Number(txt(fed.vRetCSLL)) || 0;
+  const antiga = tipo === '1' || tipo === '2';
+  const quais = `${RETIDOS[tipo] || ''}${antiga && csll > 0 ? 'l' : ''}`;
+  const contribuicoes = csll + (tipo === '1' ? (Number(txt(pc.vPis)) || 0) + (Number(txt(pc.vCofins)) || 0) : 0);
+  const reais = (v) => (Number(v) > 0 ? Number(v).toFixed(2) : null);
+  const r = { pis: quais.includes('p'), cofins: quais.includes('c'), csll: quais.includes('l'),
+    valorContribuicoes: quais ? reais(contribuicoes) : null, irrf: reais(txt(fed.vRetIRRF)), cp: reais(txt(fed.vRetCP)) };
+  return quais || r.irrf || r.cp ? r : null;
+}
+
+// O que a nota tem e este app não sabe emitir. Substituí-la aqui trocaria uma nota certa por outra incompleta.
+function gruposNaoReproduzidos(dps) {
+  const mun = dps.valores?.trib?.tribMun || {};
+  const ibs = dps.IBSCBS || {};
+  const ibsTrib = ibs.valores?.trib || {};
+  const tem = (o) => o !== undefined && o !== null;
+  return [
+    [tem(dps.toma?.NIF) || tem(dps.toma?.cNaoNIF) || tem(dps.toma?.end?.endExt), 'cliente no exterior'],
+    [tem(dps.interm), 'intermediário do serviço'],
+    [!['1', null].includes(txt(dps.tpEmit)), 'emissão feita pelo tomador ou pelo intermediário'],
+    [!['0', null].includes(txt(dps.prest?.regTrib?.regEspTrib)), 'regime especial de tributação'],
+    [tem(dps.serv?.comExt), 'comércio exterior'],
+    [tem(dps.serv?.atvEvento), 'dados de evento'],
+    [tem(dps.valores?.vDescCondIncond), 'desconto'],
+    [tem(dps.valores?.vDedRed), 'dedução ou redução da base do ISS'],
+    [!['1', null].includes(txt(mun.tribISSQN)), 'imunidade, exportação ou não incidência do ISS'],
+    [tem(mun.exigSusp), 'exigibilidade do ISS suspensa'],
+    [tem(mun.BM), 'benefício municipal'],
+    [txt(mun.tpRetISSQN) === '3', 'ISS retido pelo intermediário'],
+    [tem(ibs.dest) || !['0', null].includes(txt(ibs.indDest)) || tem(ibs.valores?.gReeRepRes) || tem(ibsTrib.gIBSCBS?.gTribRegular) || tem(ibsTrib.gIBSCBS?.gDif), 'grupos especiais do IBS/CBS'],
+  ].filter(([ha]) => ha).map(([, nome]) => nome);
+}
+
 export async function lerNfseImportada(xml, { exigirAssinatura = true, fonteOficial = false } = {}) {
   if (typeof xml !== 'string' || xml.length < 200 || xml.length > 900_000) throw new ErroApp(422, 'Envie o arquivo XML da NFS-e baixado do Emissor Nacional.');
   let doc;
@@ -204,7 +255,7 @@ export async function lerNfseImportada(xml, { exigirAssinatura = true, fonteOfic
   const inf = doc?.NFSe?.infNFSe;
   const dps = inf?.DPS?.infDPS;
   const chave = String(inf?.['@Id'] || '').replace(/^NFS/, '');
-  if (!inf || !dps || !/^\d{50}$/.test(chave)) throw new ErroApp(422, 'Este arquivo não é o XML de uma NFS-e do padrão nacional. No Emissor Nacional, use "Baixar XML" na nota emitida.');
+  if (!inf || !dps || !chaveNfseValida(chave)) throw new ErroApp(422, 'Este arquivo não é o XML de uma NFS-e do padrão nacional. No Emissor Nacional, use "Baixar XML" na nota emitida.');
   // Estrutura do leiaute oficial (NFSe = um infNFSe + a assinatura): impede esconder outro
   // infNFSe ao lado do assinado e ler dados de um nó que a assinatura não cobre.
   const comAssinatura = /<(\w+:)?Signature[\s>]/.test(xml.slice(xml.lastIndexOf('infNFSe>')));
@@ -215,7 +266,7 @@ export async function lerNfseImportada(xml, { exigirAssinatura = true, fonteOfic
   // A chave carrega o município emissor, a inscrição do emitente e o número da NFS-e:
   // precisam bater com o próprio conteúdo (chave inventada ou trocada é recusada).
   const emit = docDe(inf.emit) || docDe(dps.prest);
-  const inscricao = emit && /^\d+$/.test(emit.documento) ? emit.documento.padStart(14, '0') : null;
+  const inscricao = emit ? String(emit.documento).padStart(14, '0') : null;
   if ((inscricao && chave.slice(9, 23) !== inscricao) || (txt(inf.nNFSe) && Number(chave.slice(23, 36)) !== Number(txt(inf.nNFSe)))
     || (txt(dps.cLocEmi) && chave.slice(0, 7) !== txt(dps.cLocEmi))) {
     throw new ErroApp(422, 'A chave de acesso deste XML não corresponde ao emitente, ao município ou ao número da nota. Baixe o XML de novo no Emissor Nacional.');
@@ -237,6 +288,9 @@ export async function lerNfseImportada(xml, { exigirAssinatura = true, fonteOfic
     ambiente: txt(dps.tpAmb) === '1' ? 'producao' : 'producao_restrita',
     emitente: docDe(inf.emit) || docDe(dps.prest),
     assinatura,
+    naoReproduz: gruposNaoReproduzidos(dps),
+    // Texto livre que não vai para a substituta nem para o clone (não muda imposto: a tela só avisa).
+    temInfoComplementar: dps.serv?.infoCompl !== undefined,
     rascunho: {
       clienteId: null,
       tomador: tomDoc ? {
@@ -256,6 +310,14 @@ export async function lerNfseImportada(xml, { exigirAssinatura = true, fonteOfic
       obra: obraDoXml(dps.serv?.obra) || obraDoXml(dps.IBSCBS?.imovel) || obraDoXml([].concat(dps.IBSCBS?.imovel?.gUnidImob || [])[0], txt(dps.IBSCBS?.imovel?.cMun)),
       issRetido: !!tpRet && tpRet !== '1',
       pAliq: txt(dps.valores?.trib?.tribMun?.pAliq),
+      pTotTribSN: txt(dps.valores?.trib?.totTrib?.pTotTribSN),
+      retencoesFederais: retencoesDoXml(dps.valores?.trib?.tribFed),
+      // cClassTrib: dentro de gIBSCBS no leiaute atual; direto em trib na NT 009.
+      cIndOp: txt(dps.IBSCBS?.cIndOp),
+      cClassTrib: txt(dps.IBSCBS?.valores?.trib?.gIBSCBS?.cClassTrib) || txt(dps.IBSCBS?.valores?.trib?.cClassTrib),
+      indFinal: txt(dps.IBSCBS?.indFinal),
+      // Nota que já nasceu substituindo outra: o vínculo aparece no histórico.
+      substituicao: chaveNfseValida(txt(dps.subst?.chSubstda)) ? { notaId: null, chave: txt(dps.subst.chSubstda), nNfse: null, cMotivo: txt(dps.subst.cMotivo) || '99', xMotivo: txt(dps.subst.xMotivo) } : null,
       revisar: [],
     },
   };

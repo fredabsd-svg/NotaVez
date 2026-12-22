@@ -17,9 +17,9 @@ export function botaoImportarXml({ notaId = null, texto = 'Enviar o XML da nota 
     if (!f) return;
     botao.disabled = true;
     try {
-      const { nota } = await api('POST', '/api/notas/importar', { xml: await f.text(), ...(notaId ? { notaId } : {}) });
+      const { nota, aviso: alerta } = await api('POST', '/api/notas/importar', { xml: await f.text(), ...(notaId ? { notaId } : {}) });
       if (notaId) await removerLocal(notaId).catch(() => {});
-      aviso(`NFS-e nº ${nota.nNfse || ''} guardada no histórico.`);
+      aviso(alerta || `NFS-e nº ${nota.nNfse || ''} guardada no histórico.`, alerta ? 15000 : undefined);
       ir(`/notas/${nota.id}`, { substituir: !!notaId });
     } catch (e) {
       if (e instanceof ErroApi && e.dados?.notaId) { aviso(e.message); ir(`/notas/${e.dados.notaId}`); return; }

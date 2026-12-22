@@ -12,7 +12,7 @@
 // IBS/CBS:        grupo informado sempre (permitido desde 01/01/2026, E0850; exigido pelo
 //                 Ato Conjunto RFB/CGIBS nº 4/2026, alterado pelo nº 7/2026: 01/10/2026 em geral,
 //                 01/01/2027 ou 01/03/2027 em alguns serviços — ver inicioObrigatoriedade).
-import { validarComum, validarConvenioEmissor, tomadorIdentificado, percentual, arredondarBancario } from './comum.js';
+import { validarComum, tomadorIdentificado, percentual, arredondarBancario } from './comum.js';
 import { retencoes, camposRetencao, validarRetencoes, totalRetido } from './retencoes.js';
 import { resolverIbsCbs } from '../ibscbs.js';
 import { municipio } from '../tabelas.js';
@@ -110,7 +110,7 @@ export const pacote = {
   validar(ctx) {
     const e = validarComum(ctx);
     const add = (campo, mensagem, regra) => e.push({ campo, mensagem, regra });
-    const { prestador, nota, parametros } = ctx;
+    const { prestador, nota } = ctx;
     const vServ = Number(nota.valor) || 0;
 
     // Perfil: PIS/COFINS da apuração própria e percentuais aproximados (Lei 12.741/2012).
@@ -145,7 +145,6 @@ export const pacote = {
     // IBS/CBS
     for (const x of resolverIbsCbs(nota).erros) e.push(x);
 
-    validarConvenioEmissor(e, parametros);
     return e;
   },
 };

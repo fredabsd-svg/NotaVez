@@ -1,5 +1,6 @@
 // Montagem do XML da DPS conforme DPS_v1.01.xsd (ordem dos elementos importa).
 import { municipio, servicoNacional } from './tabelas.js';
+import { semTipografia } from '../util/texto.js';
 
 export const NS_NFSE = 'http://www.sped.fazenda.gov.br/nfse';
 export const VERSAO_LEIAUTE = '1.01';
@@ -7,8 +8,8 @@ export const VERSAO_LEIAUTE = '1.01';
 const esc = (s) => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-// Remove caracteres de controle proibidos pelo XML e espaços nas pontas.
-const limpo = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
+// Remove caracteres de controle proibidos pelo XML e espaços nas pontas; aspas e traços "de Word" viram os comuns.
+const limpo = (s) => semTipografia(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
 const el = (nome, valor) => (valor === undefined || valor === null || valor === '' ? '' : `<${nome}>${esc(limpo(valor))}</${nome}>`);
 
 // Identificador de 45 posições: "DPS" + cLocEmi(7) + tpInsc(1) + inscrição(14) + série(5) + nDPS(15).
@@ -20,8 +21,10 @@ export function idDps({ cLocEmi, tipoDocumento, documento, serie, nDPS }) {
 
 // Data/hora no fuso de Brasília (sem horário de verão desde 2019). Recuamos
 // 60 s para respeitar E0008 (dhEmi ≤ dhProc) mesmo com relógio adiantado.
+// Na virada do dia o recuo para à meia-noite: não joga a emissão para o dia anterior ao da competência (E0015).
 export function dataHoraBrasilia(d = new Date(), recuoMs = 60_000) {
-  const t = new Date(d.getTime() - recuoMs - 3 * 3600_000);
+  const local = d.getTime() - 3 * 3600_000;
+  const t = new Date(Math.max(local - recuoMs, Math.floor(local / 86_400_000) * 86_400_000));
   return `${t.toISOString().slice(0, 19)}-03:00`;
 }
 export const hojeBrasilia = (d = new Date()) => new Date(d.getTime() - 3 * 3600_000).toISOString().slice(0, 10);

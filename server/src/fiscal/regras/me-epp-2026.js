@@ -10,7 +10,7 @@
 //   regApTribSN = 2/3: proibida se o convênio do município de incidência estiver ativo (E0635),
 //                      obrigatória se não estiver (E0640) — por isso consultamos os parâmetros municipais.
 //   Nunca acima de 5% (E0595).
-import { validarComum, validarConvenioEmissor, tomadorIdentificado, percentual, municipioIncidencia } from './comum.js';
+import { validarComum, tomadorIdentificado, percentual, municipioIncidencia } from './comum.js';
 import { retencoes, camposRetencao, validarRetencoes, totalRetido, haRetencaoFederal } from './retencoes.js';
 import { municipio } from '../tabelas.js';
 
@@ -80,7 +80,7 @@ export const pacote = {
   validar(ctx) {
     const e = validarComum(ctx);
     const add = (campo, mensagem, regra) => e.push({ campo, mensagem, regra });
-    const { prestador, nota, parametros } = ctx;
+    const { prestador, nota } = ctx;
     const v = valores(prestador, nota);
 
     if (!['1', '2', '3'].includes(v.regApTribSN)) add('perfil.regime', 'Informe no perfil como sua empresa apura os tributos no Simples.', 'E0166');
@@ -105,7 +105,6 @@ export const pacote = {
     // Retenções federais (INSS, IRRF, PIS, COFINS e CSLL), feitas por cliente pessoa jurídica.
     validarRetencoes(nota, add);
 
-    validarConvenioEmissor(e, parametros);
     return e;
   },
 };

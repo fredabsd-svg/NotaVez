@@ -213,13 +213,15 @@ export async function rotasPerfil(app) {
     const p = req.prestador;
     if (!p) return { perfil: null, elegibilidade: avaliarElegibilidade(null, null) };
     const cert = await repo.certificadoEmissao(p);
-    const ultima = await repo.ultimaEnviada(p.id);
-    const ultimaEmitida = await repo.ultimaEmitida(p.id);
+    // Consultas independentes saem juntas: o Início espera a mais lenta, não a soma delas.
     // Contagens e totais por consulta agregada: nada de carregar (e decifrar) centenas de notas para contar.
-    const porSituacao = await repo.contarNotasPorSituacao(p.id);
+    const [ultima, ultimaEmitida, porSituacao, elegibilidade, receita, painel, recentes] = await Promise.all([
+      repo.ultimaEnviada(p.id), repo.ultimaEmitida(p.id), repo.contarNotasPorSituacao(p.id), elegibilidadeDe(emissao, p, cert),
+      situacaoReceita(repo, p), painelDe(repo, p), repo.listarNotas(p.id, { limite: 5 }),
+    ]);
     return {
       perfil: perfilPublico(p),
-      elegibilidade: await elegibilidadeDe(emissao, p, cert),
+      elegibilidade,
       ultima: ultima && await resumoNota(repo, p, ultima),
       podeClonar: !!ultimaEmitida,
       // É esta que "Clonar a última nota" copia (pode não ser a última enviada, se esta foi rejeitada).
@@ -229,14 +231,14 @@ export async function rotasPerfil(app) {
       // Por procuração, quem assina é o certificado do escritório: é ele que precisa ser trocado.
       certificadoDoEscritorio: !!cert?.procurador,
       // A Receita recusou a última consulta (por procuração: sinal de que ela não está vigente).
-      receita: await situacaoReceita(repo, p),
+      receita,
       rascunhos: porSituacao.rascunho || 0,
       pendentes: (porSituacao.pendente || 0) + (porSituacao.enviando || 0),
       rejeitadas: porSituacao.rejeitada || 0,
       emitidas: porSituacao.emitida || 0,
-      painel: await painelDe(repo, p),
+      painel,
       // As mais recentes de qualquer situação, para a lista curta do Início.
-      recentes: await Promise.all((await repo.listarNotas(p.id, { limite: 5 })).map((n) => resumoNota(repo, p, n))),
+      recentes: await Promise.all(recentes.map((n) => resumoNota(repo, p, n))),
     };
   });
 }

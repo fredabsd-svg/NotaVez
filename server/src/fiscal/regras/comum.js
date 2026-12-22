@@ -3,6 +3,7 @@
 // ANEXO_I-SEFIN_ADN-DPS_NFSe v1.01 que ela antecipa.
 import { municipio, servicoNacional } from '../tabelas.js';
 import { cnpjValido, cpfValido } from '../../util/documentos.js';
+import { caractereRecusado } from '../../util/texto.js';
 
 const temAlgumCampo = (en) => ['cep', 'municipioIbge', 'logradouro', 'numero', 'bairro', 'complemento'].some((k) => (en?.[k] || '').trim?.());
 export const enderecoCompleto = (en) => !!en && /^\d{8}$/.test(en.cep || '') && /^\d{7}$/.test(en.municipioIbge || '')
@@ -119,14 +120,16 @@ export function validarComum({ prestador, nota, hoje }) {
   } else if (s?.incidencia === 'ET') {
     add('tomador', 'Este serviço exige identificar o cliente com endereço.', 'Anexo I');
   }
+  // Emoji ou letra de outro alfabeto: a Receita recusa o arquivo inteiro. Diz qual campo corrigir, antes de gastar um número.
+  const enderecoTexto = (en) => [en?.logradouro, en?.numero, en?.complemento, en?.bairro].filter(Boolean).join(' ');
+  for (const [campo, onde, texto] of [['descricao', 'na descrição', desc],
+    ...(tomadorIdentificado(t) ? [['tomador.nome', 'no nome do cliente', t.nome], ['tomador.endereco', 'no endereço do cliente', enderecoTexto(t.endereco)]] : []),
+    ['obra', 'no endereço da obra ou do imóvel', enderecoTexto(nota.obra?.endereco)]]) {
+    const c = caractereRecusado(texto);
+    if (c) add(campo, `O caractere "${c}" ${onde} não é aceito pela Receita. Apague ou troque por texto comum.`, 'XSD');
+  }
   return e;
 }
-
-// Convênio do município emissor (E0037–E0039): quem decide é a Receita, no envio. A LC 214/2025 obriga
-// todos os municípios a aderir ao padrão nacional e, desde 01/11/2026, o Simples emite por ele em qualquer
-// município (Res. CGSN 191/2026). Por isso a consulta prévia nunca bloqueia: se a Receita recusar, nenhuma
-// nota é gerada e a mensagem dela explica o que fazer. (Mantida para não mudar a assinatura dos pacotes.)
-export function validarConvenioEmissor() {}
 
 // Arredondamento bancário (half-even), adotado pela NT 007 para vPis/vCofins.
 export function arredondarBancario(v) {

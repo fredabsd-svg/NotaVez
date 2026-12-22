@@ -19,6 +19,8 @@ export function lerArquivoXml(valor) {
   return txt.startsWith('<') ? txt : null;
 }
 
+const PRAZO_CONVENIO_MS = 6_000;
+
 // Erros de rede que garantem que a requisição não foi processada.
 const ANTES_DO_ENVIO = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
 
@@ -52,8 +54,11 @@ export function criarClienteSefin({ baseUrl, baseParametros, baseAdn, rotasParam
   const baseParam = baseParametros ? new URL(baseParametros.endsWith('/') ? baseParametros : `${baseParametros}/`) : null;
   const rota = (modelo, valores) => modelo.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(valores[k] ?? ''));
 
-  function requisitar(metodo, caminho, corpo, raiz = base) {
-    return new Promise((resolve) => {
+  // `prazoMs`: tempo total da chamada (conexão + resposta). O `timeout` do Node conta só inatividade, em cada fase.
+  function requisitar(metodo, caminho, corpo, raiz = base, prazoMs = null) {
+    return new Promise((concluir) => {
+      let relogio = null;
+      const resolve = (r) => { clearTimeout(relogio); concluir(r); };
       const url = new URL(caminho.replace(/^\//, ''), raiz);
       const dados = corpo ? Buffer.from(JSON.stringify(corpo)) : null;
       let conectado = false;
@@ -76,8 +81,10 @@ export function criarClienteSefin({ baseUrl, baseParametros, baseAdn, rotasParam
       });
       req.on('socket', (s) => {
         if (!s.connecting && s.encrypted) conectado = true; // socket reaproveitado (keep-alive)
-        s.once('secureConnect', () => { conectado = true; });
+        // Só na conexão nova: no keep-alive o mesmo socket volta a cada chamada e acumularia ouvintes.
+        else s.once('secureConnect', () => { conectado = true; });
       });
+      if (prazoMs) relogio = setTimeout(() => req.destroy(Object.assign(new Error('Tempo de resposta esgotado'), { code: 'ETIMEDOUT' })), prazoMs);
       req.on('timeout', () => req.destroy(Object.assign(new Error('Tempo de resposta esgotado'), { code: 'ETIMEDOUT' })));
       req.on('error', (e) => resolve({ erroRede: e, conectado, ms: Date.now() - inicio }));
       if (dados) req.write(dados);
@@ -201,8 +208,12 @@ export function criarClienteSefin({ baseUrl, baseParametros, baseAdn, rotasParam
       ];
       const tentativas = [];
       let ultima = { http: null, ms: 0 };
+      // Consulta informativa, feita com a pessoa esperando a tela: as rotas dividem um prazo curto.
+      const ate = Date.now() + Math.min(PRAZO_CONVENIO_MS, timeoutMs);
       for (const [raiz, caminho] of candidatas) {
-        const r = await requisitar('GET', caminho, undefined, raiz);
+        const resta = ate - Date.now();
+        if (resta < 200) { tentativas.push('prazo'); break; }
+        const r = await requisitar('GET', caminho, undefined, raiz, resta);
         ultima = { http: r.status ?? null, ms: r.ms };
         if (r.erroRede) { tentativas.push(r.erroRede.code || 'rede'); continue; }
         tentativas.push(`http_${r.status}`);
@@ -216,18 +227,6 @@ export function criarClienteSefin({ baseUrl, baseParametros, baseAdn, rotasParam
         if ([200, 400, 404].includes(r.status) && mensagem) return { ...ultima, situacao: 'inexistente', mensagem };
       }
       return { ...ultima, situacao: 'desconhecido', motivo: tentativas.join(',') || 'sem_endereco' };
-    },
-
-    /** Alíquota de ISS parametrizada (informativa: o Nota Sem Stress não a envia quando o município é conveniado). */
-    async consultarAliquota(municipio, servico, competencia) {
-      if (!baseParam) return { tipo: 'falha' };
-      const r = await requisitar('GET', rota(rotasParametros.aliquota || '/{municipio}/{servico}/{competencia}/aliquota', { municipio, servico, competencia }), undefined, baseParam);
-      if (r.erroRede || r.status !== 200) return { tipo: 'falha', http: r.status ?? null };
-      const mapa = pegar(r.json, 'aliquotas', 'Aliquotas') || {};
-      const lista = Object.values(mapa).flat().filter(Boolean);
-      const vigente = lista.find((a) => (pegar(a, 'DtIni', 'dtIni') || '') <= competencia && (!pegar(a, 'DtFim', 'dtFim') || pegar(a, 'DtFim', 'dtFim') >= competencia)) || lista[0];
-      const aliq = vigente ? Number(pegar(vigente, 'Aliq', 'aliq', 'aliquota')) : NaN;
-      return Number.isFinite(aliq) ? { tipo: 'ok', aliquota: aliq } : { tipo: 'falha', http: r.status };
     },
 
     /**

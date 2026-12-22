@@ -86,8 +86,8 @@ function blocoCorrigir(n) {
     e.preventDefault();
     btnSubst.disabled = true;
     try {
-      const { nota } = await api('POST', `/api/notas/${n.id}/substituir`, { cMotivo: sMotivo.entrada.value, xMotivo: sDesc.entrada.value.trim() });
-      aviso('Nota substituta criada com os mesmos dados. Corrija o que precisar e emita.', 7000);
+      const { nota, naoCopiado } = await api('POST', `/api/notas/${n.id}/substituir`, { cMotivo: sMotivo.entrada.value, xMotivo: sDesc.entrada.value.trim() });
+      aviso(`Nota substituta criada com os mesmos dados. Corrija o que precisar e emita.${naoCopiado ? ` ${naoCopiado}` : ''}`, naoCopiado ? 12000 : 7000);
       ir(`/nota/${nota.id}`);
     } catch (err) {
       if (err instanceof ErroApi && err.dados?.campos) { sMotivo.erro(err.dados.campos.cMotivo); sDesc.erro(err.dados.campos.xMotivo); } else aviso(err.message, 7000);

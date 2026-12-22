@@ -111,7 +111,7 @@ export async function rotasEmpresas(app) {
   // que têm certificado válido. Roda em segundo plano; a tela acompanha pelo andamento.
   app.post('/empresas/sincronizar', async (req) => {
     const antes = tomadas.situacaoLote(req.usuario.id);
-    const lote = await tomadas.iniciarLote(req.usuario.id, { aguardar: config.serverless });
+    const lote = await tomadas.iniciarLote(req.usuario.id, { aguardar: config.serverless, ...(config.serverless ? { ateMs: Date.now() + 240_000 } : {}) });
     if (!antes.emAndamento) await auditar(db, { usuarioId: req.usuario.id, acao: 'empresas.sincronizacao_iniciada', detalhes: { empresas: lote.total }, ip: req.ip });
     return lote;
   });
