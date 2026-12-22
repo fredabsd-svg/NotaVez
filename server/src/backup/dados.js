@@ -437,6 +437,9 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   // Empresa ativa agora que não esteja (ou não esteja ativa) no backup: a busca automática dela sai da ACBr. As que
   // continuam ativas depois da restauração são tiradas da fila sem nada ser desligado.
   await agendarDesligamentoAcbr(db, { usuarioId });
+  // Cancelamentos já lidos na fila da Receita, de notas que o app ainda não conhecia: a fila não os repete, então
+  // atravessam a restauração (nas empresas que continuam existindo).
+  const cancelamentos = await db.all('SELECT c.prestador_id, c.chave_indice, c.visto_em FROM cancelamentos_sem_nota c JOIN prestadores p ON p.id = c.prestador_id WHERE p.usuario_id = ?', usuarioId);
   await db.run('DELETE FROM prestadores WHERE usuario_id = ?', usuarioId);
   await sondas?.aposApagar?.();
   // 2) Insere o backup, das empresas para as dependentes (as notas na ordem original de criação).
@@ -445,6 +448,10 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
     const linhas = tb[nome].map((l) => paraBanco(t, l, usuarioId));
     if (!linhas.length) continue;
     await inserirLote(db, nome, Object.keys(linhas[0]), linhas, sondas);
+  }
+  const restauradas = new Set(tb.prestadores.map((p) => p.id));
+  for (const c of cancelamentos.filter((x) => restauradas.has(x.prestador_id))) {
+    await db.run('INSERT INTO cancelamentos_sem_nota (prestador_id, chave_indice, visto_em) VALUES (?,?,?) ON CONFLICT DO NOTHING', c.prestador_id, c.chave_indice, c.visto_em);
   }
   // 3) Numeração das DPS: só sobe (GREATEST), nunca reaproveita número já usado. A que já existe neste servidor (talvez
   // usada por outra conta com o mesmo CNPJ) avança no máximo SALTO_NUMERO_DPS; num servidor novo, vale a do arquivo.

@@ -159,6 +159,44 @@ test('emissão assistida: o XML de uma nota já sincronizada encerra o rascunho,
   assert.equal((await u.ok('GET', '/api/notas')).notas.length, 1);
 });
 
+test('XML de outra nota, escolhido por engano, não apaga um rascunho que ainda não foi emitido', async () => {
+  const m = await montar(); const u = await m.conta('engano@x.com'); const outro = await m.conta('site2@x.com');
+  const pendente = await u.rascunho({ valor: '9999.00' });
+  const antiga = await outro.emitir((await outro.rascunho()).id);
+  m.sefin.distribuirGerada((await m.app.ctx.repo.notaPorId(antiga.id)).idDps);
+  await u.ok('POST', '/api/notas/sincronizar', {});
+  config.demo = true;
+  try { assert.equal((await u.api('POST', '/api/notas/importar', { xml: await m.app.ctx.repo.xmlNfse(antiga.id), notaId: pendente.id })).status, 409); } finally { config.demo = false; }
+  assert.equal((await u.nota(pendente.id)).valor, '9999.00');
+});
+
+test('retenções e grupos lidos do XML: CSLL sem o tipo, códigos antigos, desconto zerado e serviço no exterior', async () => {
+  const m = await montar(); const u = await m.conta('xml@x.com', PRESUMIDO);
+  const n = await u.emitir((await u.rascunho({ cNBS: '115021000', valor: '10000.00' })).id);
+  const xml = await m.app.ctx.repo.xmlNfse(n.id);
+  const ler = (x) => lerNfseImportada(x, { exigirAssinatura: false, fonteOficial: true });
+  const fed = (conteudo) => ler(xml.replace(/<tribFed>[\s\S]*<\/tribFed>/, `<tribFed>${conteudo}</tribFed>`)).then((r) => r.rascunho.retencoesFederais);
+  assert.deepEqual(await fed('<vRetCSLL>100.00</vRetCSLL>'), { pis: false, cofins: false, csll: true, valorContribuicoes: '100.00', irrf: null, cp: null });
+  assert.equal((await fed('<piscofins><CST>01</CST><vPis>65.00</vPis><vCofins>300.00</vCofins><tpRetPisCofins>3</tpRetPisCofins></piscofins><vRetCSLL>465.00</vRetCSLL>')).valorContribuicoes, '465.00');
+  assert.deepEqual(await fed('<piscofins><CST>01</CST><vPis>65.00</vPis><vCofins>300.00</vCofins><tpRetPisCofins>1</tpRetPisCofins></piscofins>'), { pis: true, cofins: true, csll: false, valorContribuicoes: '365.00', irrf: null, cp: null });
+  assert.equal(await fed('<piscofins><CST>01</CST><vPis>65.00</vPis><vCofins>300.00</vCofins><tpRetPisCofins>0</tpRetPisCofins></piscofins>'), null);
+  assert.deepEqual((await ler(xml.replace('</vServPrest>', '</vServPrest><vDescCondIncond><vDescIncond>0.00</vDescIncond></vDescCondIncond>'))).naoReproduz, []);
+  assert.deepEqual((await ler(xml.replace(/<cLocPrestacao>\d+<\/cLocPrestacao>/g, '<cPaisPrestacao>US</cPaisPrestacao>'))).naoReproduz, ['serviço prestado no exterior']);
+});
+
+test('sozinho, o app reenvia uma nota pendente poucas vezes; a pessoa pode sempre', async () => {
+  const m = await montar(); const u = await m.conta('teto@x.com');
+  const n = await u.rascunho();
+  m.sefin.estado.cenario.push('erro500');
+  const v = await u.ok('POST', `/api/notas/${n.id}/validar`, {});
+  await u.api('POST', `/api/notas/${n.id}/emitir`, { versao: v.versao, revisao: v.revisao });
+  const { db, emissao } = m.app.ctx;
+  await db.run("UPDATE notas SET tentativas = 4, situacao = 'pendente', processamento_ate = NULL, proxima_verificacao_em = NULL WHERE id = ?", n.id);
+  await emissao.verificarPendentes();
+  assert.equal((await u.nota(n.id)).situacao, 'pendente');
+  assert.equal((await u.ok('POST', `/api/notas/${n.id}/verificar`, {})).nota.situacao, 'emitida');
+});
+
 test('emissão assistida de uma substituta: o roteiro traz a nota original', async () => {
   const m = await montar(); const u = await m.conta('roteiro@x.com');
   const o = await u.emitir((await u.rascunho()).id);
