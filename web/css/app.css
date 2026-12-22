@@ -264,6 +264,7 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 .busca-receita { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: var(--esp-1) var(--esp-3); flex-wrap: wrap; margin: var(--esp-3) 0; }
 .busca-receita > p { margin: 0; flex: 1 1 200px; }
 .busca-receita .btn { margin: 0; flex: none; }
+@media (max-width: 599.98px) { .busca-receita { flex-direction: column-reverse; align-items: stretch; gap: var(--esp-2); } .busca-receita > p { flex: none; } }
 .cabecalho-acoes > p { margin: 0; flex: 1 1 200px; }
 /* Certificado do escritório no topo da lista de empresas: o escritório trabalha por procuração. */
 .cartao-escritorio { border: 1px solid var(--borda); border-radius: var(--raio); background: var(--cartao); margin: 0 0 var(--esp-3); }

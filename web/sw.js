@@ -1,7 +1,7 @@
 // Service worker: guarda só a "casca" do app (HTML, CSS, JS, ícones) para abrir
 // sem internet. Respostas da API NUNCA são guardadas aqui (dados fiscais e pessoais).
 // A versão termina com o resumo do conteúdo da casca: "npm run versao-web" (em server/) atualiza, e um teste confere.
-const VERSAO = 'notavez-v34-b306cb2d';
+const VERSAO = 'notavez-v34-63e19404';
 const CASCA = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/arranque.js', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/store.js', '/js/rascunho.js', '/js/corrigir.js', '/js/trocar-empresa.js',
