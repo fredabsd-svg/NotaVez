@@ -250,6 +250,9 @@ test('NF-e completa de outro destinatário (transportadora, autXML): fora das pe
   await ler(p);
   // A segunda é de uma leitura antiga, de quando o app ainda não conferia o destinatário.
   await db.run('UPDATE nfe_documentos SET terceiro = NULL WHERE prestador_id = ? AND acbr_id = ?', p.id, terceiros[1].id);
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  await od.exportarConta(usuarioId);
+  assert.ok(noOneDrive(/NF-e 51 /).length === 2 && noOneDrive(/NF-e 5[23] /).length === 0, noOneDrive(/./).join('\n'));
   await ler(p);
   for (const d of terceiros) {
     const x = await notaDe(p, d);
@@ -302,4 +305,134 @@ test('token da ACBr: a trava lê o que a outra instância gravou (READ COMMITTED
   await assert.rejects(criarAcbr({ db: falso, fetch: acbr.fetch }).obterToken(), (e) => e.code === '40001');
   assert.equal(opcoes?.isolamento, 'READ COMMITTED');
   assert.equal(escritas.length, 1);
+});
+
+// ------------------------------------------------------------------------------------------------ OneDrive
+test('DANFE indisponível na ACBr: o XML vai assim mesmo, as outras empresas não esperam e o PDF não é pedido sem parar', async () => {
+  const { usuarioId } = await conta();
+  const p1 = await empresa(usuarioId, { nome: 'PRIMEIRA' }); const p2 = await empresa(usuarioId, { nome: 'SEGUNDA', ativar: null });
+  for (let i = 0; i < 6; i++) acbr.notaCompleta(acbr.novaNota(p1.documento, { numero: 6000 + i }));
+  await ler(p1);
+  await tomada(p2, 1);
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  const pdfs = () => acbr.estado.chamadas.filter((c) => /\/pdf$/.test(c.caminho)).length;
+  const antes = pdfs();
+  const voltar = acbr.falharSempre((m, c) => /\/pdf$/.test(c), 402);
+  const r = await od.exportarConta(usuarioId);
+  assert.equal(r.falhas, 1);
+  assert.equal(noOneDrive(/PRIMEIRA.*\.xml$/).length, 6);
+  assert.equal(noOneDrive(/SEGUNDA.*NFS-e Tomadas/).length, 2);
+  assert.equal(pdfs() - antes, 1, 'a primeira falha geral da ACBr encerra os DANFE da rodada');
+  voltar();
+  await od.exportarConta(usuarioId);
+  assert.equal(noOneDrive(/PRIMEIRA.*\.pdf$/).length, 5, 'o que falhou espera; os outros vão');
+  await db.run('UPDATE onedrive_envios SET proxima_em = ? WHERE proxima_em IS NOT NULL', new Date(Date.now() - 1000).toISOString());
+  await od.exportarConta(usuarioId);
+  assert.equal(noOneDrive(/PRIMEIRA.*\.pdf$/).length, 6);
+  assert.equal((await od.estado(usuarioId)).enviados.nfe_entrada, 12);
+});
+
+test('rodízio: a rodada seguinte começa pela empresa depois da última atendida', async () => {
+  const { usuarioId } = await conta();
+  const ps = [await empresa(usuarioId, { nome: 'UM', ativar: null }), await empresa(usuarioId, { nome: 'DOIS', ativar: null })];
+  for (const p of ps) for (let i = 1; i <= 3; i++) await tomada(p, i);
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  const umaNota = () => { let fim = false; nuvem.aoGravar = (c) => { if (c.endsWith('.pdf')) fim = true; }; const agora = Date.now; const ate = agora() + 60_000;
+    Date.now = () => (fim ? ate + 1 : agora()); return od.exportarConta(usuarioId, { ateMs: ate }).finally(() => { Date.now = agora; nuvem.aoGravar = null; }); };
+  assert.equal((await umaNota()).restantes, true);
+  assert.deepEqual([noOneDrive(/\/UM - /).length, noOneDrive(/\/DOIS - /).length], [2, 0]);
+  await db.run('UPDATE onedrive_config SET exportando_ate = NULL');
+  await umaNota();
+  assert.deepEqual([noOneDrive(/\/UM - /).length, noOneDrive(/\/DOIS - /).length], [2, 2]);
+});
+
+test('milhares de NF-e já copiadas: uma consulta por empresa (não uma por nota) e o prazo vale também entre empresas', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  for (let i = 0; i < 40; i++) acbr.novaNota(p.documento, { numero: 7000 + i });
+  await nfe.sincronizar(p, { forcar: true, limiteXml: 100 });
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 40);
+  let consultas = 0;
+  const originais = { ...db };
+  for (const k of ['get', 'all']) db[k] = (...a) => { consultas++; return originais[k](...a); };
+  try { assert.equal((await od.exportarConta(usuarioId)).arquivos, 0); } finally { Object.assign(db, originais); }
+  assert.ok(consultas < 15, `${consultas} consultas`);
+  assert.equal((await od.exportarConta(usuarioId, { ateMs: Date.now() - 1 })).restantes, true);
+});
+
+test('outra conta Microsoft: tudo é copiado de novo; a mesma conta: não; a cópia em andamento da conexão antiga para', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId, { ativar: null });
+  for (let i = 1; i <= 3; i++) await tomada(p, i);
+  await od.conectar(usuarioId, { conta: 'pessoal@x', nome: 'P', refreshToken: 'rt-p' });
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 6);
+  await od.conectar(usuarioId, { conta: 'pessoal@x', nome: 'P', refreshToken: 'rt-p2' });
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 0, 'conectar de novo a mesma conta não recopia');
+  await od.desconectar(usuarioId);
+  await od.conectar(usuarioId, { conta: 'escritorio@x', nome: 'E', refreshToken: 'rt-e' });
+  // No meio desta cópia, a pessoa troca de conta outra vez.
+  let trocou = false;
+  nuvem.aoGravar = async () => { if (!trocou) { trocou = true; await new Promise((r) => setTimeout(r, 5)); await od.conectar(usuarioId, { conta: 'final@x', nome: 'F', refreshToken: 'rt-f' }); } };
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 0);
+  nuvem.arquivos.clear();
+  assert.equal((await od.estado(usuarioId)).conta, 'final@x');
+  assert.equal((await od.estado(usuarioId)).ultimoErro, null, 'o fim da cópia antiga não mexe na conexão nova');
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 6);
+  assert.equal(nuvem.arquivos.size, 6);
+});
+
+test('mês da NF-e pela data local do XML; matriz e filial de nome comprido em pastas separadas', async () => {
+  const { usuarioId } = await conta();
+  const nome = 'ASSOCIACAO DOS PRODUTORES RURAIS E AGRICULTORES FAMILIARES DO ASSENTAMENTO SANTA CLARA DO VALE DO RIO ARAGUAIA E REGIAO';
+  const ps = [await empresa(usuarioId, { nome }), await empresa(usuarioId, { nome })];
+  const d = acbr.novaNota(ps[0].documento, { numero: 81, autorizadaEm: '2026-11-30T22:31:00-03:00' });
+  d._xml = d._xml.replace(/<dhEmi>[^<]*/, '<dhEmi>2026-11-30T22:30:00-03:00');
+  acbr.novaNota(ps[1].documento, { numero: 82, emitidaEm: '2026-12-01T02:30:00Z', autorizadaEm: '2026-12-01T02:31:00Z' });
+  await ler(ps[0]); await ler(ps[1]);
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  await od.exportarConta(usuarioId);
+  assert.equal(noOneDrive(/NF-e Entrada\/2026-11\/NF-e 8[12] /).length, 2, noOneDrive(/./).join('\n'));
+  const pastas = new Set(noOneDrive(/./).map((k) => k.split('/')[1]));
+  assert.ok(ps.every((p) => [...pastas].some((x) => x.endsWith(` - ${p.documento}`) && x.length <= 120)), [...pastas].join('\n'));
+});
+
+test('nota importada que depois foi conferida com a Receita: o XML oficial substitui o que a pessoa trouxe', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId, { ativar: null });
+  const xml = (d) => `<NFSe><infNFSe Id="NFS${'4'.repeat(50)}"><nNFSe>5</nNFSe><DPS><infDPS><dCompet>2026-11-01</dCompet><serv><cServ><xDescServ>${d}</xDescServ></cServ></serv></infDPS></DPS></infNFSe></NFSe>`;
+  const rascunho = { valor: '10.00', competencia: '2026-11-01' };
+  const id = await app.ctx.repo.registrarImportada(p.id, null, { rascunho, chaveAcesso: '4'.repeat(50), nNfse: '5', emitidaEm: '2026-11-05', ambiente: 'producao', xml: xml('DA PESSOA'), contexto: p });
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 2);
+  assert.ok(await app.ctx.repo.reconferirImportada(p.id, id, { xml: xml('OFICIAL'), nNfse: '5', emitidaEm: '2026-11-05', ambiente: 'producao', rascunho }));
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 2);
+  assert.match(nuvem.arquivos.get(noOneDrive(/\.xml$/)[0]), /OFICIAL/);
+  assert.equal((await od.exportarConta(usuarioId)).arquivos, 0);
+});
+
+test('token do OneDrive recusado no meio da rodada: renova uma vez e continua, sem pedir para conectar de novo', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId, { ativar: null });
+  for (let i = 1; i <= 2; i++) await tomada(p, i);
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: `rt-inicial-${p.id}` });
+  let vencido = false;
+  nuvem.aoGravar = () => { if (!vencido) { vencido = true; nuvem.validos.clear(); } };
+  const r = await od.exportarConta(usuarioId);
+  assert.deepEqual([r.arquivos, r.falhas], [4, 0], JSON.stringify(r));
+  const e = await od.estado(usuarioId);
+  assert.equal(e.ultimoErro, null);
+  const guardado = JSON.parse(decifrar((await db.get('SELECT dados_cifrados AS x FROM onedrive_config WHERE usuario_id = ?', usuarioId)).x));
+  assert.equal(guardado.refreshToken, `rt-${nuvem.acessos}`, 'o último refresh token fica guardado');
+});
+
+test('rodada do OneDrive: antes da cópia, lê as NF-e recebidas, com parte do tempo', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  acbr.novaNota(p.documento, { numero: 91 });
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  const r = await app.inject({ url: '/api/cron/onedrive', headers: { authorization: 'Bearer segredo-do-cron' } });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().nfe.concluidas, 1);
+  assert.equal(noOneDrive(/NF-e 91 .*resumo\.xml$/).length, 1, 'a nota lida agora já vai na mesma rodada');
 });

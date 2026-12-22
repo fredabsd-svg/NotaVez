@@ -13,8 +13,14 @@ for (const sinal of ['SIGINT', 'SIGTERM']) {
 
 // Sincronização periódica com a Receita (ADN): notas tomadas e notas emitidas fora do app, de todas as
 // empresas com certificado válido, uma por vez, de hora em hora (NOTAVEZ_SINCRONIZACAO_HORAS muda; 0 desliga). Só leitura.
+// Em seguida, as NF-e recebidas (leitura na ACBr) e a cópia das notas no OneDrive das contas conectadas.
 if (config.sincronizacaoHoras > 0) {
-  const sincronizar = () => app.ctx.tomadas.sincronizarTodas({ recenteMs: 30 * 60_000 }).catch((e) => app.log.error(e));
+  const LIMITE_MS = 20 * 60_000;
+  const sincronizar = async () => {
+    await app.ctx.tomadas.sincronizarTodas({ recenteMs: 30 * 60_000 }).catch((e) => app.log.error(e));
+    await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: Date.now() + LIMITE_MS }).catch((e) => app.log.error(e));
+    await app.ctx.onedrive.exportarTodas({ ateMs: Date.now() + LIMITE_MS }).catch((e) => app.log.error(e));
+  };
   setTimeout(sincronizar, 5 * 60_000).unref(); // primeira rodada pouco depois de subir
   setInterval(sincronizar, config.sincronizacaoHoras * 3600_000).unref();
 }

@@ -503,3 +503,9 @@ CREATE TABLE IF NOT EXISTS cancelamentos_sem_nota (
 );
 -- Última tentativa de consulta à fila de notas da Receita, com ou sem resposta: ordena o rodízio das empresas.
 ALTER TABLE distribuicao_dfe ADD COLUMN IF NOT EXISTS tentativa_em TEXT;
+
+-- Arquivo que falhou (sem situação, ou com a da última cópia que deu certo): quando tentar de novo.
+ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS tentativas INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS proxima_em TEXT;
+-- Rodízio: a rodada seguinte começa pela empresa depois desta.
+ALTER TABLE onedrive_config ADD COLUMN IF NOT EXISTS ultima_empresa_id TEXT;

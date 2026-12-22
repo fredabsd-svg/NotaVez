@@ -64,7 +64,7 @@ export async function tela(_, query) {
     } catch (err) { aviso(err.message, 8000); enviar.disabled = false; enviar.textContent = 'Enviar agora'; }
   } }, 'Enviar agora');
   const desconectar = h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {
-    if (!confirm('Desconectar o OneDrive? As cópias param; os arquivos que já estão no OneDrive continuam lá.')) return;
+    if (!confirm('Desconectar o OneDrive? As cópias param; os arquivos que já estão no OneDrive continuam lá. Se conectar de novo depois, todas as notas são copiadas outra vez (substituindo os mesmos arquivos).')) return;
     try { await api('DELETE', '/api/onedrive'); aviso('OneDrive desconectado.'); reabrir(); } catch (err) { aviso(err.message); }
   } }, 'Desconectar o OneDrive');
   const t = e.enviados || {};

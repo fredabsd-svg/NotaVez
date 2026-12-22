@@ -134,10 +134,11 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
   }
 
   // Access token válido; a Microsoft troca o refresh token a cada renovação (o novo volta para ser guardado).
-  async function acesso(cfg) {
+  // `renovar`: o provedor recusou o token guardado (venceu no meio do uso ou foi cancelado): pede outro.
+  async function acesso(cfg, { renovar = false } = {}) {
     const chave = hash(cfg.refreshToken);
     const guardado = cache.get(chave);
-    if (guardado && guardado.expiraEm > agoraMs()) return { accessToken: guardado.accessToken, refreshToken: null };
+    if (!renovar && guardado && guardado.expiraEm > agoraMs()) return { accessToken: guardado.accessToken, refreshToken: null };
     const def = PROVEDORES_OAUTH[cfg.tipo];
     const r = await pedirToken(cfg.tipo, { grant_type: 'refresh_token', refresh_token: cfg.refreshToken, ...(credencialDe(cfg.tipo) === 'microsoft' ? { scope: def.escopos.join(' ') } : {}) });
     if (!r.ok || !r.corpo?.access_token) {

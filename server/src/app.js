@@ -185,12 +185,16 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     console.log(`[sincronização automática] ${JSON.stringify({ ...r, nfe })}`);
     return { ok: true, ...r, nfe };
   });
-  // Cópia das notas no OneDrive das contas conectadas (de hora em hora, em horário próprio no vercel.json).
+  // Cópia das notas no OneDrive das contas conectadas (de hora em hora, em horário próprio no vercel.json). Antes, com até
+  // 45% do tempo, mais uma leitura das NF-e recebidas: na outra rodada elas só têm o tempo que a NFS-e deixa.
   app.get('/api/cron/onedrive', async (req) => {
     if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
-    const r = await app.ctx.onedrive.exportarTodas({ ateMs: Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000 });
-    console.log(`[onedrive] ${JSON.stringify(r)}`);
-    return { ok: true, ...r };
+    const inicio = Date.now();
+    const tempo = Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
+    const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: inicio + tempo * 0.45 }).catch((e) => ({ erro: e.message }));
+    const r = await app.ctx.onedrive.exportarTodas({ ateMs: inicio + tempo });
+    console.log(`[onedrive] ${JSON.stringify({ ...r, nfe })}`);
+    return { ok: true, ...r, nfe };
   });
   // Endereço pelo CEP (ex.: endereço da obra). Só com login, com teto por conta: não vira um repassador aberto.
   app.get('/api/cep/:cep', async (req) => {
