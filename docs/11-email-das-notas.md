@@ -1,6 +1,11 @@
 # E-mail das notas ao cliente
 
-Na nota emitida, **Enviar ao cliente** abre a tela de envio por e-mail:
+Na nota emitida, há dois botões para enviar ao cliente:
+
+- **WhatsApp**: no celular, abre o compartilhar do aparelho com o DANFSe (PDF) e uma mensagem curta (número, valor, a que se refere e o link da Consulta Pública); a pessoa escolhe a conversa do cliente. Onde o aparelho não compartilha arquivos (em geral, o computador), abre o WhatsApp com a mensagem e o link, já na conversa do cliente quando o cadastro tem um celular; o PDF é anexado por "Ver DANFSe".
+- **E-mail**: abre a tela de envio por e-mail, descrita abaixo.
+
+A tela de envio por e-mail:
 
 - **Para**: vem do cadastro do cliente (ou do e-mail que veio na própria NFS-e). Dá para trocar ou incluir outros, separados por vírgula (até 10 destinatários). Se o cliente não tem e-mail no cadastro, a tela oferece salvar o e-mail digitado no cadastro dele.
 - **Anexos**: o DANFSe (PDF, gerado do XML oficial, com as mesmas marcas d'água das outras telas) e o XML oficial da NFS-e. Os dois vêm marcados.

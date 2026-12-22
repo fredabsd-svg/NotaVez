@@ -22,7 +22,7 @@ flowchart TD
   C -- sim --> I[Início]
   B -- sim --> I
   R0 --> I
-  I -->|Nova nota| N[Nova nota: cliente → serviço → competência e valor]
+  I -->|Nova nota| N[Nova nota: cliente e valor → serviço sugerido → competência]
   I -->|Clonar a última emitida| K[Novo rascunho com cliente e serviço<br/>competência, valor, descrição e tributação a conferir]
   K --> N
   N -->|autosave| N
@@ -49,13 +49,13 @@ flowchart TD
 | 3 | **Empresa pelo CNPJ**: razão social, endereço e enquadramento vêm da base pública | ![](prototipo/03-empresa-pelo-cnpj.png) |
 | 4 | Dados da empresa com a lista "O que falta para emitir" | ![](prototipo/04-perfil-pendencias.png) |
 | 5 | Dados da empresa: tudo pronto, com o certificado verificado e guardado cifrado | ![](prototipo/05-perfil-pronto.png) |
-| 6 | **Início**: alerta mais urgente, Nova nota, Clonar a última emitida, resumo do mês e do ano, gráfico de 6 meses, limite anual do MEI, notas recentes e atalhos | ![](prototipo/06-inicio.png) |
+| 6 | **Início**: alerta mais urgente, Nova nota, Clonar a última emitida e notas recentes; resumo do mês e do ano, gráfico de 6 meses e limite anual do MEI num cartão recolhível (abre sozinho a partir de 80% do limite); atalhos | ![](prototipo/06-inicio.png) |
 | 7 | **Cliente**: CPF/CNPJ, com endereço exigido só para CNPJ | ![](prototipo/07-cliente.png) |
 | 8 | Clientes: busca por nome, CPF ou CNPJ | ![](prototipo/08-clientes.png) |
 | 9 | **Serviço salvo**: código da lista nacional, descrição e valor de costume | ![](prototipo/09-servico.png) |
-| 10 | **Nova nota**: cliente, serviço, competência e valor; tributação do MEI explicada | ![](prototipo/10-nova-nota.png) |
-| 11 | **Revisão**: todos os dados antes de "Emitir nota" | ![](prototipo/11-revisao.png) |
-| 12 | **Resultado — Emitida**: "Enviar ao cliente" (DANFSe em PDF + XML), ver DANFSe, baixar XML e chave de acesso | ![](prototipo/12-resultado-emitida.png) |
+| 10 | **Nova nota**: cliente e valor primeiro, serviço (sugerido pela última nota do cliente), competência; tributação do MEI explicada | ![](prototipo/10-nova-nota.png) |
+| 11 | **Revisão**: todos os dados antes de "Emitir nota"; cada erro tem um link que leva ao campo que o corrige | ![](prototipo/11-revisao.png) |
+| 12 | **Resultado — Emitida**: "WhatsApp" (PDF e mensagem curta) e "E-mail" (DANFSe em PDF + XML), ver DANFSe, baixar XML e chave de acesso | ![](prototipo/12-resultado-emitida.png) |
 | 13 | **Nota clonada**: campos a conferir destacados | ![](prototipo/13-nota-clonada.png) |
 | 14 | **Resultado — Rejeitada**: motivo em linguagem comum + código oficial | ![](prototipo/14-resultado-rejeitada.png) |
 | 15 | **Resultado — Pendente de confirmação**: "não emita de novo" | ![](prototipo/15-resultado-pendente.png) |

@@ -315,6 +315,17 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 /* Tela muito estreita ou valores longos (milhões): um indicador por linha, para o número não quebrar no meio. */
 @media (max-width: 359.98px) { .painel { grid-template-columns: minmax(0, 1fr); } .empresa-ativa { gap: var(--esp-2); padding-inline: var(--esp-3); } }
 @media (max-width: 1023.98px) { .painel.uma-coluna { grid-template-columns: minmax(0, 1fr); } }
+/* Resumo do Início: recolhido por padrão, com os números principais já na linha do título. */
+.resumo-inicio { background: var(--cartao); border: 1px solid var(--borda); border-radius: var(--raio); box-shadow: var(--sombra); padding: 0 var(--esp-4); margin: var(--esp-4) 0; }
+.resumo-inicio > summary { color: var(--texto); padding: var(--esp-2) 0; list-style: none; }
+.resumo-inicio > summary::-webkit-details-marker { display: none; }
+.resumo-inicio > summary::after { content: ''; flex: none; width: 10px; height: 10px; margin-left: auto; border-right: 2px solid var(--azul); border-bottom: 2px solid var(--azul); transform: rotate(45deg); transition: transform var(--rapido); }
+.resumo-inicio[open] > summary::after { transform: rotate(-135deg); }
+.resumo-inicio[open] > summary { border-bottom: 1px solid var(--borda); margin-bottom: var(--esp-3); }
+.resumo-titulo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.resumo-linha { font-weight: 400; font-size: var(--fs-14); color: var(--texto-2); overflow-wrap: anywhere; }
+.resumo-atencao { color: var(--ambar); font-weight: 600; }
+.resumo-inicio .painel { margin-bottom: var(--esp-4); }
 .kpi { padding: var(--esp-3) var(--esp-4); }
 .kpi-rotulo { font-size: var(--fs-13); color: var(--texto-2); font-weight: 500; }
 .kpi-rotulo::first-letter, .barras-titulo::first-letter { text-transform: uppercase; }
@@ -826,3 +837,15 @@ body.sem-abas .lote-acoes-finais, body.sem-empresa .lote-acoes-finais { bottom: 
 .corrigir-nota { margin-top: var(--esp-4); }
 .corrigir-nota details { border-top: 1px solid var(--borda, #d0d5dd); padding: var(--esp-2) 0; }
 .corrigir-nota summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; color: var(--azul); }
+
+/* ---------- Correção guiada: cada erro leva ao campo que o corrige ---------- */
+.erro-corrigir { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; color: var(--azul); }
+.erro-item .erro-corrigir { display: flex; min-height: 40px; }
+.destaque-campo { outline: 3px solid var(--azul); outline-offset: 4px; border-radius: var(--raio); transition: outline-color 1s ease 1.5s; }
+@media (prefers-reduced-motion: reduce) { .destaque-campo { transition: none; } }
+/* Serviço sugerido pela última nota do cliente */
+.sugestao-servico { margin: var(--esp-2) 0 var(--esp-3); }
+.sugestao-servico .btn { margin: 0; }
+/* Enviar ao cliente: WhatsApp e e-mail lado a lado */
+.acoes-envio { margin: var(--esp-3) 0 var(--esp-2); }
+.acoes-envio .btn { margin: 0; }

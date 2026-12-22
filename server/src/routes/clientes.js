@@ -38,6 +38,27 @@ export async function rotasClientes(app) {
     return { cliente: publico(c, true) };
   });
 
+  // Sugestão para a nota nova: o serviço da última nota emitida para este cliente (mesmo ambiente da empresa).
+  app.get('/:id/sugestao', async (req) => {
+    const p = exigirPrestador(req);
+    const c = await repo.cliente(p.id, req.params.id);
+    if (!c) throw naoEncontrado('Cliente');
+    const emitidas = await repo.listarNotas(p.id, { situacao: 'emitida', limite: 100 });
+    const n = emitidas.find((x) => x.rascunho?.clienteId === c.id && x.rascunho?.cTribNac && (!x.ambiente || !p.ambiente || x.ambiente === p.ambiente));
+    if (!n) return { sugestao: null };
+    const r = n.rascunho;
+    const salvo = r.servicoId ? await repo.servico(p.id, r.servicoId) : null;
+    return {
+      sugestao: {
+        notaId: n.id, nNfse: n.nNfse || null, emitidaEm: n.emitidaEm || null, valor: n.valor ?? null,
+        servicoId: salvo?.id || null, apelido: salvo?.apelido || null,
+        cTribNac: r.cTribNac, cTribMun: r.cTribMun || null, cNBS: r.cNBS || null, cIndOp: r.cIndOp || null, cClassTrib: r.cClassTrib || null,
+        // A descrição do serviço salvo é o modelo; a da nota pode citar o mês daquela nota.
+        descricao: salvo?.descricao || r.descricao || '',
+      },
+    };
+  });
+
   app.post('/', async (req) => {
     const p = exigirPrestador(req);
     const dados = lerCliente(req.body || {});

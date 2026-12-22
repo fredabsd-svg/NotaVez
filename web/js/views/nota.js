@@ -1,9 +1,10 @@
 import { h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { salvarLocal, removerLocal, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
-import { carregar, salvar, salvarAgora, rascunhoVazio } from '../rascunho.js';
+import { carregar, salvar, salvarAgora, rascunhoVazio, aplicar } from '../rascunho.js';
 import { usarNaNota } from './servicos.js';
 import { ir, estado } from '../app.js';
+import { destinoDoErro, levarAoCampo } from '../corrigir.js';
 
 export async function nova() {
   const id = crypto.randomUUID();
@@ -35,7 +36,7 @@ export async function clonarUltima() {
 
 const REVISAO = { competencia: 'a data da competência', valor: 'o valor', descricao: 'a descrição', tributacao: 'a tributação' };
 
-export async function tela({ id }) {
+export async function tela({ id }, query = {}) {
   const ctx = contextoConta();
   const dados = await carregar(id);
   if (!['rascunho', 'rejeitada'].includes(dados.situacao)) { ir(`/notas/${id}`, { substituir: true }); return null; }
@@ -72,15 +73,28 @@ export async function tela({ id }) {
     return marcadores[campoNome];
   };
 
-  // ----- Cliente -----
+  // ----- Cliente e valor (o que a pessoa sabe de cabeça vem primeiro) -----
+  const valor = campo({
+    rotulo: 'Valor do serviço (R$)', valor: r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '',
+    atributos: { inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off' },
+    oninput: (e) => {
+      const v = e.target.value.replace(/[^\d,.]/g, '');
+      const n = /,\d{0,2}$/.test(v) ? v.replace(/\./g, '').replace(',', '.') : v.replace(/,/g, '');
+      r.valor = Number.isFinite(Number(n)) && n !== '' ? Number(n).toFixed(2) : '';
+      previa.textContent = r.valor ? moeda(r.valor) : '';
+      revisado('valor'); persistir();
+    },
+  });
+  const previa = h('p', { class: 'suave', 'aria-live': 'polite' }, r.valor ? moeda(r.valor) : '');
   const cliente = meta.cliente || (r.tomador && r.tomador.nome ? { nome: r.tomador.nome, documentoExibicao: '', tipo: r.tomador.tipo } : null);
-  const blocoCliente = h('section', { 'aria-labelledby': 'h-cliente' },
-    h('h3', { id: 'h-cliente' }, '1. Cliente'),
+  const blocoCliente = h('section', { 'aria-labelledby': 'h-cliente', dataset: { campo: 'cliente' } },
+    h('h3', { id: 'h-cliente' }, '1. Cliente e valor'),
     cliente
       ? h('a', { class: 'item selecionado', href: `#/clientes?para=${id}` },
         h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, cliente.nome), h('div', { class: 'item-sub' }, `${cliente.tipo || ''} ${cliente.documentoExibicao || ''}`)),
         h('span', { class: 'suave' }, 'Trocar'))
-      : h('a', { class: 'btn', href: `#/clientes?para=${id}` }, icone(ICONES.pessoas), 'Escolher cliente'));
+      : h('a', { class: 'btn', href: `#/clientes?para=${id}` }, icone(ICONES.pessoas), 'Escolher cliente'),
+    valor, previa, marcador('valor'));
 
   // ----- Serviço -----
   const nacionalTexto = h('p', { class: 'suave', 'aria-live': 'polite' });
@@ -115,6 +129,7 @@ export async function tela({ id }) {
       descricao.entrada.value = r.descricao;
       valor.entrada.value = r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '';
       for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(b === chips.querySelector(`[data-id="${s.id}"]`)));
+      sugestao.replaceChildren();
       mostrarNacional();
     },
     dataset: { id: s.id },
@@ -128,13 +143,54 @@ export async function tela({ id }) {
       r.cTribNac = x.codigo; r.servicoId = null; meta.servicoNacional = x;
       if (!r.descricao) { r.descricao = x.descricao; descricao.entrada.value = x.descricao; }
       for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', 'false');
+      sugestao.replaceChildren();
       mostrarNacional(); persistir();
     },
   });
-  const blocoServico = h('section', { 'aria-labelledby': 'h-servico' },
+  // Serviço sugerido: com o cliente escolhido e nenhum serviço ainda, o da última nota emitida para ele.
+  const sugestao = h('div', { 'aria-live': 'polite' });
+  async function sugerirServico() {
+    if (!r.clienteId || r.cTribNac || !navigator.onLine) return;
+    let s = null;
+    try { s = (await api('GET', `/api/clientes/${encodeURIComponent(r.clienteId)}/sugestao`)).sugestao; } catch { return; }
+    if (!s || r.cTribNac) return;
+    const nac = await servicoNacionalPorCodigo(s.cTribNac);
+    const nome = s.apelido || (nac ? `${codigoServico(nac.codigo)} — ${nac.descricao}` : codigoServico(s.cTribNac));
+    const usar = h('button', {
+      class: 'btn btn-pequeno', type: 'button',
+      onclick: async () => {
+        conferirContexto(ctx);
+        usar.disabled = true;
+        try {
+          await salvarAgora(id).catch(() => {}); // o valor recém-digitado não se perde
+          await aplicar(id, {
+            servicoId: s.servicoId, cTribNac: s.cTribNac, cTribMun: s.cTribMun, cNBS: s.cNBS, cIndOp: s.cIndOp, cClassTrib: s.cClassTrib,
+            descricao: s.descricao || nac?.descricao || '', ...(!r.valor && s.valor ? { valor: Number(s.valor).toFixed(2) } : {}),
+          }, { servicoNacional: nac, servicoApelido: s.apelido });
+          const atual = await carregar(id);
+          Object.assign(r, atual.rascunho);
+          Object.assign(meta, atual.meta);
+          descricao.entrada.value = r.descricao;
+          valor.entrada.value = r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '';
+          previa.textContent = r.valor ? moeda(r.valor) : '';
+          for (const b of chips.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(!!s.servicoId && b.dataset.id === s.servicoId));
+          sugestao.replaceChildren();
+          mostrarNacional();
+          aviso('Serviço preenchido como na última nota deste cliente. Confira a descrição.');
+        } catch (e) { usar.disabled = false; aviso(e.message); }
+      },
+    }, 'Usar este serviço');
+    sugestao.replaceChildren(h('div', { class: 'cartao sugestao-servico' },
+      h('p', { style: 'margin:0' }, h('strong', {}, 'Sugestão: '), `o serviço da última nota para este cliente${s.nNfse ? ` (nº ${s.nNfse}` : ''}${s.nNfse && s.valor ? `, ${moeda(s.valor)})` : s.nNfse ? ')' : ''}.`),
+      h('p', { style: 'margin:4px 0 8px;font-weight:600' }, nome),
+      usar));
+  }
+  const blocoServico = h('section', { 'aria-labelledby': 'h-servico', dataset: { campo: 'servico' } },
     h('h3', { id: 'h-servico' }, '2. Serviço'),
+    sugestao,
     servicos.length ? chips : h('p', { class: 'suave' }, 'Dica: ', h('a', { href: `#/servicos/novo?para=${id}` }, 'salve este serviço'), ' para usar nas próximas notas.'),
     buscaNacional, nacionalTexto, descricao, marcador('descricao'));
+  sugerirServico();
 
   // ----- Quando e quanto -----
   // dd/mm/aaaa digitado: o seletor de data nativo segue o idioma do aparelho (ex.: 11/01/2026 em inglês).
@@ -153,20 +209,8 @@ export async function tela({ id }) {
       r.competencia = iso; revisado('competencia'); persistir();
     },
   });
-  const valor = campo({
-    rotulo: 'Valor do serviço (R$)', valor: r.valor ? Number(r.valor).toFixed(2).replace('.', ',') : '',
-    atributos: { inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off' },
-    oninput: (e) => {
-      const v = e.target.value.replace(/[^\d,.]/g, '');
-      const n = /,\d{0,2}$/.test(v) ? v.replace(/\./g, '').replace(',', '.') : v.replace(/,/g, '');
-      r.valor = Number.isFinite(Number(n)) && n !== '' ? Number(n).toFixed(2) : '';
-      previa.textContent = r.valor ? moeda(r.valor) : '';
-      revisado('valor'); persistir();
-    },
-  });
-  const previa = h('p', { class: 'suave', 'aria-live': 'polite' }, r.valor ? moeda(r.valor) : '');
-  const blocoQuando = h('section', { 'aria-labelledby': 'h-quando' }, h('h3', { id: 'h-quando' }, '3. Quando e quanto'),
-    competencia, marcador('competencia'), valor, previa, marcador('valor'));
+  const blocoQuando = h('section', { 'aria-labelledby': 'h-quando' }, h('h3', { id: 'h-quando' }, '3. Competência'),
+    competencia, marcador('competencia'));
 
   // ----- Tributação (depende do regime do perfil) -----
   const blocoTrib = h('section', { 'aria-labelledby': 'h-trib' }, h('h3', { id: 'h-trib' }, '4. Tributação'));
@@ -463,8 +507,26 @@ export async function tela({ id }) {
 
   const rejeitada = dados.situacao === 'rejeitada' && dados.nota?.erros?.length
     ? h('div', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'A Receita recusou o envio anterior. Nenhuma nota foi emitida.'),
-      h('ul', {}, dados.nota.erros.map((e) => h('li', {}, e.mensagem, ' ', h('span', { class: 'suave' }, `(${e.codigo})`)))))
+      h('ul', {}, dados.nota.erros.map((e) => {
+        const d = destinoDoErro(e, { notaId: id, clienteId: r.clienteId, porProcuracao: !!estado.conta?.empresaPorProcuracao });
+        // Campo desta tela: o toque leva até ele; cliente e empresa abrem a própria tela.
+        const aqui = d?.href.startsWith(`#/nota/${encodeURIComponent(id)}?`);
+        return h('li', { class: 'erro-item' }, e.mensagem, ' ', h('span', { class: 'suave' }, `(${e.codigo})`),
+          d ? h('a', { class: 'erro-corrigir', href: d.href, onclick: aqui ? (ev) => { ev.preventDefault(); focarCampo(new URLSearchParams(d.href.split('?')[1]).get('campo')); } : undefined }, `${d.rotulo} ›`) : null);
+      })))
     : null;
+
+  // Vindo de um erro (revisão ou recusa da Receita): abre a seção certa e põe o cursor no campo.
+  function focarCampo(c) {
+    const raiz = String(c || '').split('.')[0];
+    if (['localPrestacao', 'cTribMun', 'cNBS'].includes(raiz)) blocoLocal.open = true;
+    const ret = blocoTrib.querySelector('details');
+    if (raiz === 'retencoes' && ret) ret.open = true;
+    const alvo = { valor: valor.entrada, competencia: competencia.entrada, descricao: descricao.entrada, servico: buscaNacional.entrada, localPrestacao: local.entrada }[raiz]
+      || { tomador: blocoCliente, obra: blocoObra, imovel: blocoObra, tributacao: blocoTrib, retencoes: ret || blocoTrib, ibscbs: blocoTrib, cTribMun: blocoLocal, cNBS: blocoLocal }[raiz];
+    levarAoCampo(alvo);
+  }
+  if (query.campo) focarCampo(query.campo);
 
   return {
     titulo: dados.meta?.clonadaDe || dados.nota?.origemId ? 'Nova nota (clonada)' : (dados.local && !dados.noServidor) || !dados.nota ? 'Nova nota' : 'Rascunho', tarefa: true, voltar: true, aba: 'emitir',
