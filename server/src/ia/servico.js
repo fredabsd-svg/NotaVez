@@ -41,7 +41,10 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   // ---------------------------------------------------------- configuração
   async function configBruta(usuarioId) {
     const r = await db.get('SELECT * FROM ia_config WHERE usuario_id = ?', usuarioId);
-    if (r) return { origem: 'conta', provedor: r.provedor, modelo: r.modelo, chave: decifrar(r.chave_cifrada), baseUrl: r.base_url || '', esforco: r.esforco || '', emissaoAutonoma: !!r.emissao_autonoma };
+    // O endereço é conferido também aqui: um backup restaurado não passa pela tela, e o servidor não pode ser apontado
+    // para a rede interna. Endereço que não vale = assistente a configurar de novo.
+    const baseUrl = r?.base_url ? validarBaseUrl(r.base_url, { permitirLocal: config.dev || config.demo }) : '';
+    if (r) return { origem: 'conta', provedor: r.provedor, modelo: r.modelo, chave: baseUrl === null ? null : decifrar(r.chave_cifrada), baseUrl: baseUrl || '', esforco: r.esforco || '', emissaoAutonoma: !!r.emissao_autonoma };
     if (config.ia.chave && PROVEDORES[config.ia.provedor]) {
       return { origem: 'servidor', provedor: config.ia.provedor, modelo: config.ia.modelo || PROVEDORES[config.ia.provedor].modeloPadrao, chave: config.ia.chave, baseUrl: config.ia.baseUrl, esforco: '', emissaoAutonoma: false };
     }

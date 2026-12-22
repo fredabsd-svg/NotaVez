@@ -462,3 +462,12 @@ test('desempenho: índices das buscas por conta, empresa e nota; sessões vencid
   assert.equal(await contar("SELECT count(*) n FROM sessoes WHERE token_hash = 'velha'"), 0);
   assert.equal(certo(await c.api('GET', '/api/conta')).usuarioId, c.usuarioId, 'a sessão em uso continua');
 });
+
+test('endereço de IA que não vale, vindo de um backup, não é usado (a chave não vai para ele)', async () => {
+  const s = sessao();
+  const { usuarioId } = (await s('POST', '/api/conta/cadastrar', { email: 'ia-interna@exemplo.test', senha: 'senha-segura-1' })).body;
+  await app.ctx.db.run('INSERT INTO ia_config (usuario_id, provedor, modelo, chave_cifrada, base_url, emissao_autonoma, atualizado_em) VALUES (?,?,?,?,?,0,?)',
+    usuarioId, 'openai', 'modelo-x', cifrar('chave-ficticia'), 'ftp://169.254.169.254/latest', new Date().toISOString());
+  // (Em desenvolvimento e nos testes, http local é permitido; em produção, só https para um servidor público.)
+  assert.equal(certo(await s('GET', '/api/ia/config')).config.configurado, false);
+});
