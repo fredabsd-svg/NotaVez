@@ -57,7 +57,7 @@ export async function montarContexto({ ctx, usuario, empresa, emissaoAutonoma, p
     : 'COM CONFIRMAÇÃO — emitir_nota prepara a nota e o app mostra ao usuário o botão "Emitir agora"; a nota só sai quando ele tocar.'}`);
   l.push(`- Regras vigentes no app: ${pacotes.map((x) => x.id).join(', ')}; leiaute DPS v1.01; lista nacional de serviços: ${versoesTabelas?.anexoB || '?'}`);
 
-  const empresas = await repo.listarPrestadores(usuario.id);
+  const empresas = await repo.cadastrosDoUsuario(usuario.id);
   l.push(`- Empresas na conta: ${empresas.length}${empresas.length > 1 ? ' (escritório: use listar_empresas para ver todas)' : ''}`);
   if (empresas.length > 1 && empresas.length <= 30) {
     for (const e of empresas) l.push(`  • ${e.nome || '(sem nome)'} — ${formatarDocumento(e.tipoDocumento, e.documento)} — ${regimeDescricao(e)} — id ${e.id}${e.id === empresa?.id ? ' (ABERTA)' : ''}`);
@@ -91,7 +91,7 @@ export async function montarContexto({ ctx, usuario, empresa, emissaoAutonoma, p
       l.push(`- Serviços salvos (${servicos.length}${servicos.length > 25 ? ', os 25 mais usados' : ''}):`);
       for (const s of servicos.slice(0, 25)) l.push(`  • "${s.apelido}" — código ${s.cTribNac} — ${String(s.descricao).slice(0, 90)}${s.valorPadrao ? ` — valor de costume R$ ${s.valorPadrao}` : ''} — id ${s.id}`);
     } else l.push('- Serviços salvos: nenhum');
-    l.push(`- Clientes salvos: ${(await repo.listarClientes(empresa.id)).length} (use buscar_clientes)`);
+    l.push(`- Clientes salvos: ${await repo.contarClientes(empresa.id)} (use buscar_clientes)`);
   }
   if (pendentes.length) {
     l.push('', '## Notas aguardando o toque do usuário em "Emitir agora"');

@@ -102,6 +102,9 @@ export function criarRepositorio(db) {
     prestador: async (id) => prestadorDe(await db.get('SELECT * FROM prestadores WHERE id = ?', id)),
     // Toda seleção de empresa passa pelo dono: o id vindo do app nunca basta.
     prestadorDoUsuarioPorId: async (usuarioId, id) => prestadorDe(await db.get('SELECT * FROM prestadores WHERE usuario_id = ? AND id = ?', usuarioId, String(id ?? ''))),
+    // Só o cadastro das empresas da conta (uma consulta): para quem não precisa dos números de cada uma.
+    cadastrosDoUsuario: async (usuarioId) => (await db.all('SELECT * FROM prestadores WHERE usuario_id = ? ORDER BY lower(nome), criado_em', usuarioId)).map(prestadorDe),
+    idsPorProcuracao: async (usuarioId) => (await db.all('SELECT id FROM prestadores WHERE usuario_id = ? AND usa_procuracao = 1', usuarioId)).map((r) => r.id),
     contarPrestadores: async (usuarioId) => (await db.get('SELECT count(*) n FROM prestadores WHERE usuario_id = ?', usuarioId)).n,
     // Lista de empresas da conta com os números de cada uma (uma consulta por tabela, não por empresa).
     async listarPrestadores(usuarioId) {
@@ -237,6 +240,7 @@ export function criarRepositorio(db) {
 
     // ---------- clientes ----------
     listarClientes: async (prestadorId) => (await db.all('SELECT * FROM clientes WHERE prestador_id = ? ORDER BY COALESCE(usado_em, atualizado_em) DESC', prestadorId)).map(clienteDe),
+    contarClientes: async (prestadorId) => (await db.get('SELECT count(*) n FROM clientes WHERE prestador_id = ?', prestadorId)).n,
     cliente: async (prestadorId, id) => clienteDe(await db.get('SELECT * FROM clientes WHERE prestador_id = ? AND id = ?', prestadorId, id)),
     clientePorDocumento: async (prestadorId, doc) => clienteDe(await db.get('SELECT * FROM clientes WHERE prestador_id = ? AND documento_indice = ?', prestadorId, indiceCego(doc))),
     async salvarCliente(prestadorId, id, dados) {
@@ -271,10 +275,6 @@ export function criarRepositorio(db) {
     // ---------- notas ----------
     nota: async (prestadorId, id) => notaDe(await db.get('SELECT * FROM notas WHERE prestador_id = ? AND id = ?', prestadorId, id)),
     notaPorId: async (id) => notaDe(await db.get('SELECT * FROM notas WHERE id = ?', id)),
-    // competencia = AAAA-MM (um mês); de/ate = AAAA-MM-DD (período de competências, inclusive).
-    async listarNotas(prestadorId, { situacao, limite = 50, competencia, de, ate } = {}) {
-      const where = ['prestador_id = ?'];
-      const p = [prestadorId];
     // Notas citadas numa conversa do assistente, de qualquer empresa da conta (e só dela), com a empresa de cada uma.
     async notasDaConta(usuarioId, ids) {
       const unicos = [...new Set(ids)];
@@ -282,6 +282,10 @@ export function criarRepositorio(db) {
       return (await db.all(`SELECT l.*, p.nome AS empresa_nome, p.ambiente AS empresa_ambiente FROM (SELECT ${COLUNAS_LISTA} FROM notas WHERE id IN (${unicos.map(() => '?').join(',')})) l
         JOIN prestadores p ON p.id = l.prestador_id WHERE p.usuario_id = ?`, ...unicos, usuarioId)).map((r) => ({ ...notaDe(r), empresa: { id: r.prestador_id, nome: r.empresa_nome, ambiente: r.empresa_ambiente } }));
     },
+    // competencia = AAAA-MM (um mês); de/ate = AAAA-MM-DD (período de competências, inclusive).
+    async listarNotas(prestadorId, { situacao, limite = 50, competencia, de, ate } = {}) {
+      const where = ['prestador_id = ?'];
+      const p = [prestadorId];
       if (situacao) { where.push('situacao = ?'); p.push(situacao); }
       if (competencia) { where.push('substr(competencia, 1, 7) = ?'); p.push(competencia); }
       if (de) { where.push('substr(competencia, 1, 10) >= ?'); p.push(de); }
@@ -482,7 +486,9 @@ export function criarRepositorio(db) {
       if (competencia) { where.push('substr(competencia, 1, 7) = ?'); p.push(competencia); }
       if (de) { where.push('substr(competencia, 1, 10) >= ?'); p.push(de); }
       if (ate) { where.push('substr(competencia, 1, 10) <= ?'); p.push(ate); }
-      return (await db.all(`SELECT * FROM notas_tomadas WHERE ${where.join(' AND ')} ORDER BY COALESCE(emitida_em, baixada_em) DESC LIMIT ?`, ...p, limite)).map(tomadaDe);
+      // Sem o XML: é quase todo o peso da nota, e a lista não o usa.
+      return (await db.all(`SELECT id, ambiente, nsu, chave_cifrada, resumo_cifrado, n_nfse, competencia, emitida_em, valor, valor_liquido, iss_retido, situacao, baixada_em
+        FROM notas_tomadas WHERE ${where.join(' AND ')} ORDER BY COALESCE(emitida_em, baixada_em) DESC LIMIT ?`, ...p, limite)).map(tomadaDe);
     },
     tomada: async (prestadorId, id) => tomadaDe(await db.get('SELECT * FROM notas_tomadas WHERE prestador_id = ? AND id = ?', prestadorId, id)),
     xmlTomada: async (prestadorId, id) => decifrar((await db.get('SELECT xml_cifrado x FROM notas_tomadas WHERE prestador_id = ? AND id = ?', prestadorId, id))?.x),

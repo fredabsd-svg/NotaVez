@@ -511,3 +511,9 @@ ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS proxima_em TEXT;
 ALTER TABLE onedrive_config ADD COLUMN IF NOT EXISTS ultima_empresa_id TEXT;
 -- Assistente: até quando a conversa está reservada para a resposta em andamento (uma por vez, em todas as instâncias).
 ALTER TABLE ia_conversas ADD COLUMN IF NOT EXISTS ocupada_ate TEXT;
+-- Buscas por conta, empresa ou nota que varriam a tabela inteira.
+CREATE INDEX IF NOT EXISTS ix_chamadas_api_nota ON chamadas_api(nota_id) WHERE nota_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_auditoria_usuario ON auditoria(usuario_id);
+CREATE INDEX IF NOT EXISTS ix_certificados_prestador ON certificados(prestador_id);
+CREATE INDEX IF NOT EXISTS ix_servicos_prestador ON servicos(prestador_id);
+CREATE INDEX IF NOT EXISTS ix_notas_emails_prestador ON notas_emails(prestador_id);

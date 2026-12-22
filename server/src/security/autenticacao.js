@@ -195,6 +195,7 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
         await db.transacao(async () => { for (const [acao, id, ipL] of limites) await contarLimite(acao, id, ipL); });
         throw new ErroApp(401, 'Usuário ou senha incorretos.');
       }
+      await db.run('DELETE FROM sessoes WHERE expira_em <= ?', agora()); // vencidas, de qualquer conta: não servem para mais nada
       return { usuarioId: u.id, token: await criarSessao(u.id, lembrar), lembrar, aparelho: confiavel ? null : await marcarAparelho(u.id), nomeAparelho: nomeCookieAparelho(u.id) };
     },
     nomeCookieAparelho: (usuarioId) => nomeCookieAparelho(usuarioId),
