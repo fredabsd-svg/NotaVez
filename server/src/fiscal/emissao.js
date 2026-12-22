@@ -71,7 +71,8 @@ export function validarRascunho(prestador, rascunho, hoje = hojeBrasilia(), para
   const erros = escolha.pacote.validar(ctx);
   const pendRevisao = (rascunho.revisar || []).filter(Boolean);
   for (const c of pendRevisao) erros.push({ campo: c, mensagem: 'Confira este campo (nota clonada).', regra: 'Clonagem' });
-  return { ok: erros.length === 0, erros, pacote: escolha.pacote, contexto, exigencias: escolha.pacote.exigencias(ctx) };
+  // `avisos`: o que a pessoa precisa saber antes de emitir, sem impedir a emissão.
+  return { ok: erros.length === 0, erros, avisos: escolha.pacote.avisos?.(ctx) || [], pacote: escolha.pacote, contexto, exigencias: escolha.pacote.exigencias(ctx) };
 }
 
 // Com procuração eletrônica NFS-e, o certificado é do procurador (outro CPF/CNPJ).

@@ -132,6 +132,8 @@ export async function tela({ id }) {
       h('a', { class: 'btn btn-pequeno', href: `#/nota/${id}` }, 'Editar')),
     (perfil.perfil?.ambiente || (nota.homologacao ? 'producao_restrita' : '')) === 'producao_restrita' ? h('p', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Ambiente de testes: '), 'a nota será emitida sem validade jurídica.') : null,
     erros,
+    // Não impede a emissão, mas a pessoa precisa saber antes de tocar em "Emitir nota".
+    validacao.avisos?.length ? h('div', { class: 'cartao cartao-alerta', role: 'note' }, validacao.avisos.map((a) => h('p', { style: 'margin:0' }, h('strong', {}, 'Atenção: '), a))) : null,
     pendenciasCartao(eleg),
     h('div', { class: 'cartao' },
       h('p', { class: 'suave', style: 'margin:0' }, 'Valor do serviço'),

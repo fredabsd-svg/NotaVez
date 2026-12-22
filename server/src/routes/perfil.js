@@ -7,7 +7,7 @@ import { auditar } from '../security/auditoria.js';
 import { config } from '../config.js';
 import { resumoNota } from './notas.js';
 import { hojeBrasilia } from '../fiscal/dps.js';
-import { escolherPacote } from '../fiscal/regras/index.js';
+import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
 import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 export function exigirPrestador(req) {
@@ -48,12 +48,11 @@ export async function painelDe(repo, p, hoje = hojeBrasilia()) {
   let centavosAno = 0;
   let qtdAno = 0;
   for (const [m, r] of porMes) if (m.startsWith(ano)) { centavosAno += r.centavos; qtdAno += r.qtd; }
-  const { pacote } = escolherPacote({ opSimpNac: p.opSimpNac, competencia: hoje });
   return {
     mes: hoje.slice(0, 7), ambiente: p.ambiente,
     meses: meses.map((m) => ({ mes: m, total: reais(porMes.get(m)?.centavos || 0), qtd: porMes.get(m)?.qtd || 0 })),
     ano: { ano, total: reais(centavosAno), qtd: qtdAno },
-    limiteAnual: pacote?.limiteReceitaAnual || null,
+    limiteAnual: p.opSimpNac === '2' ? limiteReceitaMei(ano) : null,
   };
 }
 

@@ -4,17 +4,18 @@
 import { pacote as mei2026 } from './mei-2026.js';
 import { pacote as meEpp2026 } from './me-epp-2026.js';
 import { pacote as naoOptante2026 } from './nao-optante-2026.js';
+import { FIM_REGRAS_2026 } from './vigencia.js';
 
 export const pacotes = [mei2026, meEpp2026, naoOptante2026];
 
 export function escolherPacote({ opSimpNac, competencia }) {
   const p = pacotes.find((x) => x.aplica({ opSimpNac, competencia }));
   if (p) return { pacote: p };
-  if (competencia && competencia >= '2027-01-01') {
+  if (competencia && competencia > FIM_REGRAS_2026) {
     return {
       motivo: opSimpNac === '1'
-        ? 'Em 2027 começam a CBS plena e a extinção do PIS/COFINS. Esta versão do Nota Sem Stress ainda não foi atualizada para as regras de 2027.'
-        : 'A partir de 2027 as notas do Simples Nacional exigem os grupos de IBS/CBS (Anexo I). Esta versão do Nota Sem Stress ainda não foi atualizada para essa regra.',
+        ? 'A partir de 01/03/2027 começa a CBS e acabam o PIS e a COFINS. Esta versão do Nota Sem Stress ainda não foi atualizada para essas regras.'
+        : 'A partir de 01/03/2027 mudam as regras das notas do Simples Nacional (IBS e CBS). Esta versão do Nota Sem Stress ainda não foi atualizada para elas.',
     };
   }
   if (opSimpNac === '2' && competencia && competencia < '2023-09-01') {

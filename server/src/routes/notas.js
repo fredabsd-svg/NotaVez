@@ -248,7 +248,7 @@ export async function rotasNotas(app) {
     const n = await repo.nota(p.id, req.params.id);
     if (!n) throw naoEncontrado('Nota');
     const v = await emissao.validarNota(p, n.id, req.body?.versao);
-    return { perfilRevisado: perfilPublico(p), versao: v.versao, revisao: v.revisao, ok: v.ok, erros: v.erros, exigencias: v.exigencias, regime: p.opSimpNac, regApTribSN: p.regApTribSN || null };
+    return { perfilRevisado: perfilPublico(p), versao: v.versao, revisao: v.revisao, ok: v.ok, erros: v.erros, avisos: v.avisos || [], exigencias: v.exigencias, regime: p.opSimpNac, regApTribSN: p.regApTribSN || null };
   });
 
   app.post('/notas/:id/emitir', async (req) => {
