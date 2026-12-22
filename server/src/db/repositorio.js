@@ -24,6 +24,12 @@ function contextoLegado(row) {
 const COLUNAS_LISTA = `id, prestador_id, situacao, origem_id, rascunho_cifrado, valor, competencia, ambiente, verificacoes, serie, n_dps, chave_cifrada, n_nfse,
   nfse_xml_cifrado IS NOT NULL AS tem_xml, erros_json, alertas_json, tentativas, ultimo_envio_em, emitida_em, criado_em, atualizado_em, versao, canal, importada_conferida, cancelamento_cifrado`;
 
+// Contato e parâmetros fiscais ficam em JSON, e um backup restaurado pode trazer qualquer chave neles. Só estas
+// saem para o app: um "id" ou "usuarioId" ali faria a empresa passar por outra (até de outra conta).
+export const CAMPOS_CONTATO = ['email', 'fone'];
+export const CAMPOS_FISCAIS = ['regApTribSN', 'pTotTribSN', 'aliqIssSN', 'apuracao', 'cstPisCofins', 'aliqPis', 'aliqCofins', 'pTotTribFed', 'pTotTribEst', 'pTotTribMun', 'aliqIss'];
+const somente = (campos, o) => Object.fromEntries(campos.filter((c) => o?.[c] !== undefined).map((c) => [c, o[c]]));
+
 export function criarRepositorio(db) {
   const prestadorDe = (row) => row && {
     id: row.id,
@@ -36,14 +42,14 @@ export function criarRepositorio(db) {
     opSimpNac: row.op_simp_nac,
     regEspTrib: row.reg_esp_trib,
     inscricaoMunicipal: row.inscricao_municipal,
-    ...(decifrarJson(row.contato_cifrado) || {}),
+    ...somente(CAMPOS_CONTATO, decifrarJson(row.contato_cifrado)),
     serieDps: row.serie_dps,
     ambiente: row.ambiente,
     usaProcuracao: !!row.usa_procuracao,
-    ...(row.config_fiscal ? JSON.parse(row.config_fiscal) : {}),
+    ...somente(CAMPOS_FISCAIS, row.config_fiscal ? JSON.parse(row.config_fiscal) : null),
   };
 
-  const clienteDe = (row) => row && { id: row.id, ...decifrarJson(row.dados_cifrados), atualizadoEm: row.atualizado_em, usadoEm: row.usado_em };
+  const clienteDe = (row) => row && { ...decifrarJson(row.dados_cifrados), id: row.id, atualizadoEm: row.atualizado_em, usadoEm: row.usado_em };
 
   const servicoDe = (row) => row && {
     id: row.id, apelido: row.apelido, cTribNac: row.c_trib_nac, cTribMun: row.c_trib_mun, cNBS: row.c_nbs,
@@ -85,7 +91,7 @@ export function criarRepositorio(db) {
   };
 
   const tomadaDe = (row) => row && {
-    id: row.id, ambiente: row.ambiente, nsu: row.nsu, chaveAcesso: decifrar(row.chave_cifrada), ...decifrarJson(row.resumo_cifrado),
+    ...decifrarJson(row.resumo_cifrado), id: row.id, ambiente: row.ambiente, nsu: row.nsu, chaveAcesso: decifrar(row.chave_cifrada),
     nNfse: row.n_nfse, competencia: row.competencia, emitidaEm: row.emitida_em, valor: row.valor, valorLiquido: row.valor_liquido,
     issRetido: !!row.iss_retido, situacao: row.situacao, baixadaEm: row.baixada_em,
   };
@@ -415,18 +421,23 @@ export function criarRepositorio(db) {
         // A Receita recusou a última consulta (por procuração: sinal de procuração não vigente).
         recusadaEm: r?.falha_em ?? null, recusaMotivo: r?.falha_em ? decifrar(r.falha_cifrada) : null };
     },
-    gravarDistribuicao: async (prestadorId, ambiente, documento, ultimoNsu) => await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, sincronizado_em, leitura) VALUES (?,?,?,?,?,2)
-      ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET ultimo_nsu = GREATEST(distribuicao_dfe.ultimo_nsu, excluded.ultimo_nsu), sincronizado_em = excluded.sincronizado_em,
-        falha_em = NULL, falha_cifrada = NULL`,
-    prestadorId, ambiente, indiceCego(`nsu:${documento}`), ultimoNsu, agora()),
+    // Avança a posição só se a consulta ainda for a de `tentativa` (abaixo). Uma restauração de backup no meio dela apaga
+    // as notas já lidas e volta a posição: avançar por cima deixaria essas notas de fora para sempre.
+    gravarDistribuicao: async (prestadorId, ambiente, documento, ultimoNsu, tentativa) => (await db.run(`UPDATE distribuicao_dfe SET ultimo_nsu = GREATEST(ultimo_nsu, ?), sincronizado_em = ?,
+        falha_em = NULL, falha_cifrada = NULL WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND tentativa_em = ?`,
+    ultimoNsu, agora(), prestadorId, ambiente, indiceCego(`nsu:${documento}`), tentativa)).changes === 1,
     // A Receita respondeu recusando a consulta: guarda o motivo (cifrado) até a próxima consulta que der certo.
     registrarRecusaDistribuicao: async (prestadorId, ambiente, documento, motivo) => await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, leitura, falha_em, falha_cifrada) VALUES (?,?,?,0,2,?,?)
       ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET falha_em = excluded.falha_em, falha_cifrada = excluded.falha_cifrada`,
     prestadorId, ambiente, indiceCego(`nsu:${documento}`), agora(), cifrar(String(motivo || '').slice(0, 500))),
-    // Consulta sem resposta (rede, tempo esgotado, 5xx): só anota a hora. A empresa vai para o fim da fila da
-    // próxima rodada, em vez de segurar as outras; as telas não mostram como recusa.
-    registrarTentativaAdn: async (prestadorId, ambiente, documento) => await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, leitura, tentativa_em) VALUES (?,?,?,0,2,?)
-      ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET tentativa_em = excluded.tentativa_em`, prestadorId, ambiente, indiceCego(`nsu:${documento}`), agora()),
+    // Começo de cada consulta: anota e devolve a hora, que identifica a consulta. Se ela ficar sem resposta (rede, tempo
+    // esgotado, 5xx), a empresa vai para o fim da fila da próxima rodada, em vez de segurar as outras; as telas não mostram como recusa.
+    async registrarTentativaAdn(prestadorId, ambiente, documento) {
+      const tentativa = agora();
+      await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, leitura, tentativa_em) VALUES (?,?,?,0,2,?)
+        ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET tentativa_em = excluded.tentativa_em`, prestadorId, ambiente, indiceCego(`nsu:${documento}`), tentativa);
+      return tentativa;
+    },
     // Fila lida por uma versão que deixava notas para trás: volta ao início uma única vez.
     reiniciarLeitura: async (prestadorId, ambiente, documento, versao = 2) => (await db.run('UPDATE distribuicao_dfe SET ultimo_nsu = 0, leitura = ? WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND leitura < ?',
       versao, prestadorId, ambiente, indiceCego(`nsu:${documento}`), versao)).changes === 1,

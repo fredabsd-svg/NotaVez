@@ -8,10 +8,11 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 
 const ignorar = new Set(['limites_requisicoes', 'limites_conta', 'backup_operacoes']); // dados temporários
+const NOME = /^[a-z_][a-z0-9_]*$/; // tabela ou coluna do esquema (com número: sha256, xml_sha256)
 
 async function tabelas(db) {
   return (await db.all("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"))
-    .map((r) => r.t).filter((t) => !ignorar.has(t) && /^[a-z_]+$/.test(t));
+    .map((r) => r.t).filter((t) => !ignorar.has(t) && NOME.test(t));
 }
 
 export async function criarBackup(db, destino) {
@@ -19,32 +20,46 @@ export async function criarBackup(db, destino) {
   // Uma pasta nova por execução evita sobrescrever o único backup anterior.
   await mkdir(pasta, { mode: 0o700 });
   const arquivos = {};
-  for (const t of await tabelas(db)) {
-    const linhas = await db.all(`SELECT * FROM ${t}`);
-    const conteudo = `${JSON.stringify(linhas)}\n`;
-    await writeFile(join(pasta, `${t}.json`), conteudo, { mode: 0o600, flag: 'wx' });
-    arquivos[t] = { linhas: linhas.length, sha256: createHash('sha256').update(conteudo).digest('hex') };
-  }
+  // Uma transação só: todas as tabelas do mesmo instante, mesmo com o app em uso (a pasta é nova: regravar é seguro).
+  await db.transacao(async () => {
+    for (const t of await tabelas(db)) {
+      const linhas = await db.all(`SELECT * FROM ${t}`);
+      const conteudo = `${JSON.stringify(linhas)}\n`;
+      await writeFile(join(pasta, `${t}.json`), conteudo, { mode: 0o600 });
+      arquivos[t] = { linhas: linhas.length, sha256: createHash('sha256').update(conteudo).digest('hex') };
+    }
+  });
   const manifesto = { formato: 2, criadoEm: new Date().toISOString(), banco: db.tipo, arquivos, chaveIncluida: false };
   await writeFile(join(pasta, 'manifesto.json'), `${JSON.stringify(manifesto, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   return manifesto;
 }
 
 // Restaura num banco VAZIO (tabelas criadas pelo esquema), conferindo os hashes do manifesto.
-// Ordem que respeita as chaves estrangeiras: usuários, empresas e só depois o resto.
-const ORDEM = ['usuarios', 'prestadores'];
+// A ordem vem das chaves estrangeiras do próprio banco (cada tabela depois das que ela aponta): tabela nova entra sozinha.
+async function ordemDasTabelas(db, nomes) {
+  const refs = await db.all("SELECT conrelid::regclass::text AS filha, confrelid::regclass::text AS mae FROM pg_constraint WHERE contype = 'f'");
+  const ordem = new Set();
+  const incluir = (t, caminho = []) => {
+    if (ordem.has(t) || caminho.includes(t)) return;
+    for (const r of refs) if (r.filha === t) incluir(r.mae, [...caminho, t]);
+    ordem.add(t);
+  };
+  nomes.forEach((t) => incluir(t));
+  return [...ordem].filter((t) => nomes.includes(t));
+}
 export async function restaurarBackup(db, origem) {
   const pasta = resolve(origem);
   const manifesto = JSON.parse(await readFile(join(pasta, 'manifesto.json'), 'utf8'));
   if (manifesto.formato !== 2) throw new Error('Formato de backup desconhecido.');
-  const nomes = Object.keys(manifesto.arquivos).sort((a, b) => (ORDEM.indexOf(a) + 1 || 99) - (ORDEM.indexOf(b) + 1 || 99) || a.localeCompare(b));
+  const nomes = await ordemDasTabelas(db, Object.keys(manifesto.arquivos));
   await db.transacao(async () => {
     for (const t of nomes) {
-      if (!/^[a-z_]+$/.test(t)) throw new Error('Nome de tabela inválido no backup.');
+      if (!NOME.test(t)) throw new Error('Nome de tabela inválido no backup.');
       const conteudo = await readFile(join(pasta, `${t}.json`), 'utf8');
       if (createHash('sha256').update(conteudo).digest('hex') !== manifesto.arquivos[t].sha256) throw new Error(`Arquivo ${t}.json alterado ou corrompido.`);
       for (const linha of JSON.parse(conteudo)) {
-        const colunas = Object.keys(linha).filter((c) => /^[a-z_]+$/.test(c));
+        const colunas = Object.keys(linha);
+        if (!colunas.every((c) => NOME.test(c))) throw new Error(`Nome de coluna inválido em ${t}.`);
         await db.run(`INSERT INTO ${t} (${colunas.join(', ')}) VALUES (${colunas.map(() => '?').join(', ')})`, ...colunas.map((c) => linha[c]));
       }
     }

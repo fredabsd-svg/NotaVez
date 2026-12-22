@@ -64,12 +64,12 @@ Gerar backup não altera nenhum dado. Isso é provado em teste: a fotografia da 
    - empresas que sairiam da conta;
    - envios em aberto.
 3. **Confirmação explícita:** marcar a caixa e digitar `RESTAURAR`.
-4. O servidor confere tudo de novo e recusa se houver nota sendo enviada à Receita naquele momento.
+4. O servidor confere tudo de novo e recusa se houver nota sendo enviada à Receita naquele momento. A mesma checagem se repete dentro da transação, porque um envio pode começar enquanto o backup de segurança é feito.
 5. **Backup de segurança** do estado atual, com a mesma senha, verificado e guardado **antes** de qualquer mudança. Se ele falhar, a restauração é cancelada.
 6. Numa **única transação**:
    - apaga só os dados desta conta;
    - insere o backup (cifrando de novo com a chave do servidor e recalculando os índices);
-   - leva a numeração das DPS só para cima (`GREATEST`);
+   - leva a numeração das DPS só para cima (`GREATEST`). A numeração é compartilhada por todas as contas do servidor com o mesmo CNPJ: a que já existe avança no máximo 100.000 (acima disso, a restauração avisa); num servidor novo, vale a do arquivo;
    - **soma** a auditoria do backup à atual, sem apagar histórico;
    - **relê a conta e compara, tabela por tabela, com o backup**;
    - só então faz o COMMIT.
@@ -89,6 +89,8 @@ O servidor guarda o **arquivo** dos 5 backups manuais mais recentes (configuráv
 - **Limites de uso:** 10 backups por hora; 30 conferências ou restaurações por hora, para frear tentativas de adivinhar a senha.
 - **Sigilo:** a senha vai só no corpo da requisição, que o servidor não registra em log, e não fica no banco nem na auditoria. O arquivo não contém nada sensível em claro (comprovado em teste).
 - **Trava por conta:** impede operações simultâneas. Restaurações de contas diferentes não se misturam: o teste "conta A × conta B" comprova.
+- **Arquivo adulterado por quem tem a senha:** o conteúdo é validado como entrada não confiável. O arquivo é recusado se o contato ou os parâmetros fiscais de uma empresa trouxerem campos de identidade (`id`, dono, CNPJ, ambiente…) ou se a numeração das DPS for de um CNPJ que não está no backup ou estiver fora da faixa. Campo desconhecido, de outra versão do app, fica de fora com aviso.
+- **Busca na Receita em andamento:** cada busca marca a posição de leitura (NSU) como sua. Se uma restauração acontece no meio, a busca não avança a posição restaurada, e a próxima relê o que faltar.
 - **Conflito com outra conta:** se os dados do backup já existem em outra conta do servidor (a conta de origem ainda existe), a restauração é recusada antes de começar (`BACKUP_CONFLITO`).
 - **Relacionamentos preservados:** os identificadores originais são mantidos, e as chaves estrangeiras e os índices únicos do banco continuam valendo dentro da transação.
 

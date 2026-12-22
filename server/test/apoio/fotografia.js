@@ -1,6 +1,6 @@
 // Fotografia INDEPENDENTE dos dados de uma conta (não usa o código de backup): lê as tabelas direto do banco,
 // decifra todos os campos cifrados e descarta só o que muda legitimamente entre servidores (dono da linha,
-// índices cegos recalculados e a ordem interna das notas, cuja sequência relativa é conferida à parte).
+// índices cegos recalculados, a hora da última consulta ao ADN e a ordem interna das notas, cuja sequência relativa é conferida à parte).
 import { createHash } from 'node:crypto';
 import { decifrarBuffer, indiceCego } from '../../src/security/cripto.js';
 
@@ -9,7 +9,7 @@ const TABELAS = {
   notas_tomadas: 'empresa', distribuicao_dfe: 'empresa', certificados_procurador: 'conta', ia_config: 'conta', ia_conversas: 'conta',
   notas_emails: 'empresa', email_config: 'conta',
 };
-const VOLATEIS = new Set(['usuario_id', 'ordem', 'documento_indice', 'id_dps_indice', 'chave_indice']);
+const VOLATEIS = new Set(['usuario_id', 'ordem', 'documento_indice', 'id_dps_indice', 'chave_indice', 'tentativa_em']);
 const cifrada = (k) => /_cifrad[oa]s?$/.test(k);
 
 const ordenado = (v) => (v === null || typeof v !== 'object' ? v : Array.isArray(v) ? v.map(ordenado)

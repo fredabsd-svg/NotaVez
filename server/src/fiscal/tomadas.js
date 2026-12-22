@@ -101,6 +101,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
 
   async function executar(prestador) {
     const ambiente = prestador.ambiente;
+    const tentativa = await repo.registrarTentativaAdn(prestador.id, ambiente, prestador.documento); // antes de ler a posição
     let { ultimoNsu, leitura } = await repo.distribuicao(prestador.id, ambiente, prestador.documento);
     // Fila lida por uma versão que só guardava as tomadas: relê desde o início, uma única vez, para
     // trazer as notas que a empresa emitiu fora do app (as tomadas já guardadas não se repetem).
@@ -120,8 +121,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
           const naoAutorizada = r.http === 401 || r.http === 403;
           const dica = prestador.usaProcuracao ? ' Confira se a procuração eletrônica NFS-e desta empresa para o escritório está vigente.' : '';
           // A recusa fica guardada: as telas avisam que a empresa precisa de atenção até uma consulta dar certo.
-          if (!motivo && !naoAutorizada) await repo.registrarTentativaAdn(prestador.id, ambiente, prestador.documento);
-          else await repo.registrarRecusaDistribuicao(prestador.id, ambiente, prestador.documento, motivo || 'A Receita não autorizou a consulta com este certificado.');
+          if (motivo || naoAutorizada) await repo.registrarRecusaDistribuicao(prestador.id, ambiente, prestador.documento, motivo || 'A Receita não autorizou a consulta com este certificado.');
           throw new ErroApp(502, motivo ? `A Receita recusou a consulta das notas: ${motivo}${dica}`
             : naoAutorizada ? `A Receita não autorizou a consulta das notas com este certificado.${dica}`
               : r.http ? `A Receita recusou a consulta das notas (código ${r.http}). Tente novamente em alguns minutos; se continuar, envie este código ao suporte.`
@@ -163,7 +163,8 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
           if (situacao === 'ilegivel') resultado.ilegiveis += 1;
         }
       }
-      await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior);
+      // Backup restaurado (ou outra busca começada) no meio desta: a próxima continua da posição que está gravada.
+      if (!await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior, tentativa)) break;
       if (maior <= ultimoNsu || r.documentos.length < 50) break;
       ultimoNsu = maior;
     }
