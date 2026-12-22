@@ -13,7 +13,8 @@ import { PROVEDORES } from './provedores.js';
 import { anexoParaModelo } from './anexos.js';
 
 const LIMITE_SAIDA = 16000;
-const TEMPO_MS = 150_000;
+const TEMPO_MS = 150_000;          // cada tentativa
+const PRAZO_MS = 240_000;          // todas as tentativas de uma chamada: a Vercel encerra a função aos 300 s
 
 export class ErroIA extends ErroApp {
   constructor(mensagem, extra = {}) { super(502, mensagem, { codigo: 'IA_PROVEDOR', ...extra }); }
@@ -76,7 +77,8 @@ function historicoAnthropic(historico, { contextoNasMensagens = false, removerRa
   return msgs;
 }
 
-async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, sistemaVariavel, historico, ferramentas, contextoNasMensagens = false, fetch, log }) {
+async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, sistemaVariavel, historico, ferramentas, contextoNasMensagens = false, prazoMs = PRAZO_MS, fetch, log }) {
+  const prazo = AbortSignal.timeout(prazoMs);
   const client = new Anthropic({ apiKey: chave, ...(baseUrl ? { baseURL: baseUrl } : {}), timeout: TEMPO_MS, maxRetries: 2, ...(fetch ? { fetch } : {}) });
   const fallback = COM_FALLBACK.test(modelo);
   const vinculo = RACIOCINIO_PADRAO.test(modelo);
@@ -97,7 +99,7 @@ async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, s
     ...(vinculo ? { thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } } } : {}),
     ...(betas.length ? { betas } : {}),
     ...(fallback ? { fallbacks: 'default' } : {}),
-  });
+  }, { signal: prazo });
   let r;
   try {
     try {
@@ -110,7 +112,7 @@ async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, s
       r = await pedido(true);
     }
   } catch (e) {
-    if (e instanceof Anthropic.APIConnectionError) throw new ErroIA('Sem resposta do provedor Anthropic (rede ou tempo esgotado). Tente de novo.');
+    if (e instanceof Anthropic.APIConnectionError || e instanceof Anthropic.APIUserAbortError) throw new ErroIA('Sem resposta do provedor Anthropic (rede ou tempo esgotado). Tente de novo.');
     if (e instanceof Anthropic.APIError) throw new ErroIA(mensagemDeErro(e.status, e.error, 'Anthropic'));
     throw e;
   }
@@ -152,7 +154,8 @@ function historicoOpenAI(historico, { devolverRaciocinio }) {
 
 const textoDe = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
 
-async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, sistemaFixo, sistemaVariavel, historico, ferramentas, fetch = globalThis.fetch }) {
+async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, sistemaFixo, sistemaVariavel, historico, ferramentas, prazoMs = PRAZO_MS, fetch = globalThis.fetch }) {
+  const prazo = AbortSignal.timeout(prazoMs);
   const def = PROVEDORES[provedor] || PROVEDORES.personalizado;
   const base = (baseUrl || def.baseUrl).replace(/\/+$/, '');
   const corpo = {
@@ -168,10 +171,10 @@ async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, sistema
       resp = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${chave}` },
-        body: JSON.stringify(corpo), signal: AbortSignal.timeout(TEMPO_MS),
+        body: JSON.stringify(corpo), signal: AbortSignal.any([prazo, AbortSignal.timeout(TEMPO_MS)]),
       });
     } catch {
-      if (tentativa === 0) { await new Promise((ok) => setTimeout(ok, 800)); continue; }
+      if (tentativa === 0 && !prazo.aborted) { await new Promise((ok) => setTimeout(ok, 800)); continue; }
       throw new ErroIA(`Sem resposta do provedor ${def.nome} (rede ou tempo esgotado). Tente de novo.`);
     }
     dados = await resp.json().catch(() => null);

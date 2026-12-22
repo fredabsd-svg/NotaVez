@@ -275,6 +275,13 @@ export function criarRepositorio(db) {
     async listarNotas(prestadorId, { situacao, limite = 50, competencia, de, ate } = {}) {
       const where = ['prestador_id = ?'];
       const p = [prestadorId];
+    // Notas citadas numa conversa do assistente, de qualquer empresa da conta (e só dela), com a empresa de cada uma.
+    async notasDaConta(usuarioId, ids) {
+      const unicos = [...new Set(ids)];
+      if (!unicos.length) return [];
+      return (await db.all(`SELECT l.*, p.nome AS empresa_nome, p.ambiente AS empresa_ambiente FROM (SELECT ${COLUNAS_LISTA} FROM notas WHERE id IN (${unicos.map(() => '?').join(',')})) l
+        JOIN prestadores p ON p.id = l.prestador_id WHERE p.usuario_id = ?`, ...unicos, usuarioId)).map((r) => ({ ...notaDe(r), empresa: { id: r.prestador_id, nome: r.empresa_nome, ambiente: r.empresa_ambiente } }));
+    },
       if (situacao) { where.push('situacao = ?'); p.push(situacao); }
       if (competencia) { where.push('substr(competencia, 1, 7) = ?'); p.push(competencia); }
       if (de) { where.push('substr(competencia, 1, 10) >= ?'); p.push(de); }

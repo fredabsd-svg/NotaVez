@@ -9,11 +9,15 @@ import { PROVEDORES, validarBaseUrl } from './provedores.js';
 import { chamarModelo, listarModelos } from './adaptadores.js';
 import { lerAnexos } from './anexos.js';
 import { DEFINICOES, criarFerramentas, emitirConfirmada } from './ferramentas.js';
+import { formatarDocumento } from '../util/documentos.js';
 import { SISTEMA_FIXO, montarContexto } from './prompt.js';
 import { resumoNota } from '../routes/notas.js';
 import { fiscalPadrao } from '../cadastro/lote-empresas.js';
 
 const MAX_ETAPAS = 16;               // chamadas ao modelo por mensagem do usuário
+const PRAZO_MS = 240_000;            // uma resposta inteira, com todas as etapas: a Vercel encerra a função aos 300 s
+const MINIMO_ETAPA_MS = 10_000;      // com menos que isso até o prazo, não começa outra etapa
+const RESERVA_MS = PRAZO_MS + 60_000; // conversa reservada para quem está respondendo; se o processo cair, volta sozinha
 const MAX_RESULTADO = 24_000;        // caracteres de cada resultado de ferramenta
 const MAX_HISTORICO_ENVIADO = 160;   // entradas do histórico mandadas ao modelo
 const MAX_HISTORICO_GUARDADO = 400;
@@ -31,9 +35,8 @@ const ROTULOS_FERRAMENTA = {
   resumo_faturamento: 'Calculou o faturamento', listar_notas_tomadas: 'Consultou as notas tomadas', sincronizar_receita: 'Buscou notas na Receita',
 };
 
-export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarModelos, log = null } = {}) {
+export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarModelos, prazoMs = PRAZO_MS, log = null } = {}) {
   const { db, repo } = appCtx;
-  const ocupadas = new Set();
 
   // ---------------------------------------------------------- configuração
   async function configBruta(usuarioId) {
@@ -134,13 +137,28 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const r = await db.get('SELECT * FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, String(id || ''));
     if (!r) return null;
     return { id: r.id, prestadorId: r.prestador_id, titulo: decifrar(r.titulo_cifrado) || 'Nova conversa', historico: decifrarJson(r.mensagens_cifradas) || [],
-      pendentes: decifrarJson(r.pendentes_cifrados) || [], versao: r.versao, criadoEm: r.criado_em, atualizadoEm: r.atualizado_em };
+      pendentes: decifrarJson(r.pendentes_cifrados) || [], versao: r.versao, ocupada: !!r.ocupada_ate && r.ocupada_ate > agora(), criadoEm: r.criado_em, atualizadoEm: r.atualizado_em };
   }
 
+  // Grava só por cima da versão lida. false = a conversa foi apagada ou restaurada de um backup nesse meio-tempo.
   async function guardar(usuarioId, c) {
     const historico = c.historico.length > MAX_HISTORICO_GUARDADO ? recortar(c.historico, MAX_HISTORICO_GUARDADO) : c.historico;
-    await db.run('UPDATE ia_conversas SET titulo_cifrado = ?, mensagens_cifradas = ?, pendentes_cifrados = ?, prestador_id = ?, versao = versao + 1, atualizado_em = ? WHERE usuario_id = ? AND id = ?',
-      cifrar(c.titulo), cifrar(historico), cifrar(c.pendentes), c.prestadorId || null, agora(), usuarioId, c.id);
+    const em = agora();
+    const r = await db.run('UPDATE ia_conversas SET titulo_cifrado = ?, mensagens_cifradas = ?, pendentes_cifrados = ?, prestador_id = ?, versao = versao + 1, atualizado_em = ? WHERE usuario_id = ? AND id = ? AND versao = ?',
+      cifrar(c.titulo), cifrar(historico), cifrar(c.pendentes), c.prestadorId || null, em, usuarioId, c.id, c.versao);
+    if (r.changes !== 1) return false;
+    c.versao += 1; c.atualizadoEm = em;
+    return true;
+  }
+
+  // Uma resposta por conversa de cada vez, em todas as instâncias do servidor: a reserva fica no banco, com prazo.
+  // Devolve a função que libera a conversa.
+  async function reservar(usuarioId, c) {
+    const ate = new Date(Date.now() + RESERVA_MS).toISOString();
+    const r = await db.run('UPDATE ia_conversas SET ocupada_ate = ? WHERE usuario_id = ? AND id = ? AND versao = ? AND (ocupada_ate IS NULL OR ocupada_ate <= ?)', ate, usuarioId, c.id, c.versao, agora());
+    if (r.changes !== 1) throw new ErroApp(409, 'O assistente ainda está respondendo nesta conversa. Aguarde.');
+    c.historico.push(...respostaInterrompida(c.historico));
+    return async () => { await db.run('UPDATE ia_conversas SET ocupada_ate = NULL WHERE usuario_id = ? AND id = ? AND ocupada_ate = ?', usuarioId, c.id, ate).catch((e) => log?.error?.(e)); };
   }
 
   async function criarConversa(usuarioId, prestadorId) {
@@ -160,17 +178,15 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   }
 
   // ---------------------------------------------------------- visão para a tela
-  async function notaParaTela(usuarioId, empresaId, notaId) {
-    const p = await repo.prestadorDoUsuarioPorId(usuarioId, empresaId);
-    const n = p && await repo.nota(p.id, notaId);
-    if (!n) return null;
-    const r = await resumoNota(repo, p, n, true);
-    return { id: r.id, empresaId: p.id, empresaNome: p.nome, situacao: r.situacao, rotulo: r.rotulo, valor: r.valor, competencia: r.competencia,
-      cliente: r.tomadorExibicao ? `${r.tomadorExibicao.nome} (${r.tomadorExibicao.documentoExibicao})` : 'Sem tomador identificado',
-      servico: r.servicoNacional ? `${r.servicoNacional.codigo.replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3')} — ${r.servicoNacional.descricao}` : null, descricao: r.descricao,
-      issRetido: !!r.rascunho?.issRetido,
+  async function notaParaTela(n) {
+    const r = await resumoNota(repo, n.empresa, n);
+    const t = n.rascunho?.tomador;
+    return { id: r.id, empresaId: n.empresa.id, empresaNome: n.empresa.nome, situacao: r.situacao, rotulo: r.rotulo, valor: r.valor, competencia: r.competencia,
+      cliente: t?.tipo && t.tipo !== 'NENHUM' ? `${t.nome} (${formatarDocumento(t.tipo, t.documento)})` : 'Sem tomador identificado',
+      servico: r.servico ? `${r.servico.codigo.replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3')} — ${r.servico.descricao}` : null, descricao: n.rascunho?.descricao || '',
+      issRetido: !!n.rascunho?.issRetido,
       // Rascunho ainda não tem ambiente gravado: vale o da empresa, que é para onde ele vai.
-      ambiente: r.ambiente || p.ambiente, homologacao: (r.ambiente || p.ambiente) === 'producao_restrita', nNfse: r.nNfse, chaveAcesso: r.chaveAcesso };
+      ambiente: r.ambiente || n.empresa.ambiente, homologacao: (r.ambiente || n.empresa.ambiente) === 'producao_restrita', nNfse: r.nNfse, chaveAcesso: r.chaveAcesso };
   }
 
   async function visao(usuarioId, c) {
@@ -193,23 +209,29 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
             try {
               const d = JSON.parse(r.conteudo);
               const id = d?.nota?.id || d?.id;
-              if (id && !ultimoAssistente.notas.some((x) => x.id === id)) ultimoAssistente.notas.push({ id, empresaId: r.empresaId || c.prestadorId });
+              if (id && !ultimoAssistente.notas.includes(id)) ultimoAssistente.notas.push(id);
             } catch { /* resultado truncado: sem atalho */ }
           }
         }
       }
     }
+    // Todas as notas citadas numa consulta só, e apenas as desta conta.
+    const notas = new Map();
+    for (const n of await repo.notasDaConta(usuarioId, [...itens.flatMap((it) => it.notas || []), ...c.pendentes.map((x) => x.notaId)])) notas.set(n.id, await notaParaTela(n));
     for (const it of itens) {
       if (it.tipo !== 'assistente') continue;
       it.acoes = it.acoes.map(({ id, ...resto }) => resto); // eslint-disable-line no-unused-vars
-      it.notas = (await Promise.all(it.notas.map((x) => notaParaTela(usuarioId, x.empresaId, x.id)))).filter(Boolean);
+      it.notas = it.notas.map((id) => notas.get(id)).filter(Boolean);
     }
-    const pendentes = (await Promise.all(c.pendentes.map((x) => notaParaTela(usuarioId, x.empresaId, x.notaId)))).filter((n) => n && ['rascunho', 'rejeitada'].includes(n.situacao));
+    if (c.ocupada) itens.push({ tipo: 'aviso', texto: 'O assistente ainda está respondendo nesta conversa. Abra de novo em instantes.' });
+    else if (c.aberta && !terminada(c.historico)) itens.push({ tipo: 'aviso', texto: 'Esta resposta parou antes de terminar. O que já foi feito aparece acima: confira em Notas antes de repetir o pedido.' });
+    const pendentes = c.pendentes.map((x) => notas.get(x.notaId)).filter((n) => n && ['rascunho', 'rejeitada'].includes(n.situacao));
     return { id: c.id, titulo: c.titulo, empresaId: c.prestadorId, atualizadoEm: c.atualizadoEm, itens, pendentes };
   }
 
   // ---------------------------------------------------------- laço principal
   async function enviarMensagem({ usuario, empresa, conversaId, texto, anexos: anexosEnviados, ip }) {
+    const fim = Date.now() + prazoMs;
     let t = String(texto ?? '').trim();
     if (t.length > 8000) throw invalido('Mensagem longa demais (até 8.000 caracteres).');
     const cfg = await exigirConfig(usuario.id);
@@ -219,8 +241,13 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!t) t = anexos.length === 1 ? `Analise o arquivo ${anexos[0].nome}.` : 'Analise os arquivos anexados.';
     const c = await conversaBruta(usuario.id, conversaId);
     if (!c) throw naoEncontrado('Conversa');
-    if (ocupadas.has(c.id)) throw new ErroApp(409, 'O assistente ainda está respondendo nesta conversa. Aguarde.');
-    ocupadas.add(c.id);
+    const liberar = await reservar(usuario.id, c);
+    // Cada passo fica gravado assim que acontece: se a função cair ou o tempo acabar, a conversa mostra o que já foi feito
+    // (e o assistente sabe disso na próxima mensagem, em vez de repetir uma emissão).
+    const registrarPasso = async (entrada) => {
+      c.historico.push(entrada);
+      if (!await guardar(usuario.id, c)) throw new ErroApp(409, 'Esta conversa foi apagada ou restaurada em outro aparelho. O que o assistente já fez está em Notas.');
+    };
     try {
       if (!c.historico.length) c.titulo = t.replace(/\s+/g, ' ').slice(0, 70);
       if (empresa) c.prestadorId = empresa.id;
@@ -230,19 +257,23 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
       // raciocínio preservado da Anthropic (modelos 5 em diante) e o que mantém o cache de prompt valendo.
       const sistemaVariavel = await montarContexto({ ctx: appCtx, usuario, empresa: empresaAtual && await repo.prestadorDoUsuarioPorId(usuario.id, empresaAtual.id),
         emissaoAutonoma: cfg.emissaoAutonoma, pendentes: c.pendentes, ia: { modelo: cfg.modelo, provedorNome: PROVEDORES[cfg.provedor]?.nome || cfg.provedor } });
-      c.historico.push({ papel: 'usuario', texto: t, em: agora(), ...(anexos.length ? { anexos } : {}), ...contextoParaGuardar(c.historico, sistemaVariavel) });
+      await registrarPasso({ papel: 'usuario', texto: t, em: agora(), ...(anexos.length ? { anexos } : {}), ...contextoParaGuardar(c.historico, sistemaVariavel) });
       const ctxFerramentas = { app: { ...appCtx, log }, usuario, empresaPadrao: empresaAtual, ip, emissaoAutonoma: cfg.emissaoAutonoma, pendentes: c.pendentes };
       const executar = criarFerramentas(ctxFerramentas);
       let erro = null;
       try {
         for (let etapa = 0; etapa < MAX_ETAPAS; etapa++) {
-          const r = await chamar({ ...cfg, sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log,
+          if (etapa && fim - Date.now() < MINIMO_ETAPA_MS) {
+            c.historico.push({ papel: 'aviso', texto: 'O assistente chegou ao tempo máximo de uma resposta e parou aqui. O que já foi feito aparece acima. Peça para continuar, se preciso.' });
+            break;
+          }
+          const r = await chamar({ ...cfg, sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log, prazoMs: Math.max(1, fim - Date.now()),
             historico: recortar(c.historico, MAX_HISTORICO_ENVIADO), ferramentas: DEFINICOES });
           const entrada = { papel: 'assistente', texto: r.texto, chamadas: r.chamadas.map(({ argsInvalidos, ...x }) => x), nativo: r.nativo || undefined, modelo: r.modeloUsado }; // eslint-disable-line no-unused-vars
           if (r.fim === 'recusa' && !r.texto) entrada.texto = 'O provedor de IA recusou responder a este pedido. Reformule ou tente outro modelo.';
           if (r.fim === 'limite' && !r.chamadas.length) entrada.texto = `${r.texto}\n\n(A resposta foi cortada pelo limite de tamanho. Peça para continuar.)`.trim();
-          c.historico.push(entrada);
-          if (r.fim !== 'ferramentas') break;
+          if (r.fim !== 'ferramentas') { c.historico.push(entrada); break; }
+          await registrarPasso(entrada);
           const resultados = [];
           for (const ch of r.chamadas) {
             const res = ch.argsInvalidos
@@ -251,7 +282,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
             const conteudo = res.conteudo.length > MAX_RESULTADO ? `${res.conteudo.slice(0, MAX_RESULTADO)}… [resultado cortado]` : res.conteudo;
             resultados.push({ id: ch.id, nome: ch.nome, conteudo, erro: res.erro, empresaId: ch.args?.empresaId || empresaAtual?.id || null });
           }
-          c.historico.push({ papel: 'ferramentas', resultados });
+          await registrarPasso({ papel: 'ferramentas', resultados });
           if (etapa === MAX_ETAPAS - 1) c.historico.push({ papel: 'aviso', texto: 'O assistente fez muitas etapas seguidas e parou aqui. Peça para continuar, se preciso.' });
         }
       } catch (e) {
@@ -260,8 +291,8 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
       }
       await guardar(usuario.id, c);
       await auditar(db, { usuarioId: usuario.id, prestadorId: empresaAtual?.id || null, acao: 'ia.mensagem', entidade: 'ia_conversa', entidadeId: c.id, detalhes: { provedor: cfg.provedor, modelo: cfg.modelo, erro: !!erro }, ip });
-      return { conversa: await visao(usuario.id, await conversaBruta(usuario.id, c.id)), erro };
-    } finally { ocupadas.delete(c.id); }
+      return { conversa: await visao(usuario.id, c), erro };
+    } finally { await liberar(); }
   }
 
   // O usuário tocou em "Emitir agora" (ou em "Não emitir") no cartão de uma nota preparada pelo assistente.
@@ -270,17 +301,21 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!c) throw naoEncontrado('Conversa');
     const pedido = c.pendentes.find((x) => x.notaId === String(notaId || ''));
     if (!pedido) throw new ErroApp(409, 'Esta nota não está aguardando confirmação nesta conversa.');
-    if (ocupadas.has(c.id)) throw new ErroApp(409, 'O assistente ainda está respondendo nesta conversa. Aguarde.');
-    ocupadas.add(c.id);
+    const liberar = await reservar(usuario.id, c);
     try {
       const p = await repo.prestadorDoUsuarioPorId(usuario.id, pedido.empresaId);
       if (!p) throw new ErroApp(409, 'A empresa desta nota não está mais disponível na sua conta.');
+      // Antes de tirar o cartão: passou do limite, a pessoa espera um minuto e toca de novo.
+      if (emitir) await limites?.consumir(`custo:${usuario.id}`, 30, 60_000);
       c.pendentes = c.pendentes.filter((x) => x.notaId !== pedido.notaId);
       let resultado = null;
       if (!emitir) {
         c.historico.push({ papel: 'aviso', texto: `O usuário decidiu NÃO emitir a nota ${pedido.notaId} por enquanto. Ela continua como rascunho.`, tela: 'Você preferiu não emitir agora. A nota continua como rascunho.' });
       } else {
-        limites?.consumir(`custo:${usuario.id}`, 30, 60_000);
+        const aviso = { papel: 'aviso', texto: `O usuário tocou em "Emitir agora" para a nota ${pedido.notaId}. O envio começou e o resultado ainda não foi registrado: use verificar_nota ou ver_nota, NÃO emita de novo.`,
+          tela: 'Você confirmou a emissão. Se o resultado não aparecer, confira a nota em Notas.' };
+        c.historico.push(aviso);
+        await guardar(usuario.id, c);
         resultado = await emitirConfirmada({ app: appCtx, usuario, ip }, p, pedido.notaId, { versao: pedido.versao, revisao: pedido.revisao });
         const n = resultado.nota;
         const descricao = resultado.situacao === 'emitida'
@@ -292,11 +327,11 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
           : resultado.situacao === 'rejeitada' ? 'Você confirmou, mas a Receita rejeitou a nota. Nenhuma nota foi emitida; peça ao assistente para corrigir.'
             : resultado.situacao === 'pendente' ? 'Você confirmou; a Receita ainda não respondeu. Não emita de novo: peça ao assistente para verificar a situação.'
               : `Você confirmou, mas a nota não foi enviada: ${resultado.mensagem || ''}`;
-        c.historico.push({ papel: 'aviso', texto: `O usuário tocou em "Emitir agora" para a nota ${pedido.notaId}. Resultado: ${descricao}`, tela });
+        Object.assign(aviso, { texto: `O usuário tocou em "Emitir agora" para a nota ${pedido.notaId}. Resultado: ${descricao}`, tela });
       }
       await guardar(usuario.id, c);
-      return { conversa: await visao(usuario.id, await conversaBruta(usuario.id, c.id)), resultado: resultado && { situacao: resultado.situacao, mensagem: resultado.mensagem || null, notaId: pedido.notaId, empresaId: p.id } };
-    } finally { ocupadas.delete(c.id); }
+      return { conversa: await visao(usuario.id, c), resultado: resultado && { situacao: resultado.situacao, mensagem: resultado.mensagem || null, notaId: pedido.notaId, empresaId: p.id } };
+    } finally { await liberar(); }
   }
 
   // ---------------------------------------------------------- revisão do cadastro em lote
@@ -327,8 +362,19 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
 
   return {
     configPublica, salvarConfig, removerConfig, testarConfig, modelosDisponiveis, trocarModelo, criarConversa, listarConversas, removerConversa, enviarMensagem, decidirEmissao, revisarEmpresas, gerarTexto,
-    conversa: async (usuarioId, id) => { const c = await conversaBruta(usuarioId, id); if (!c) throw naoEncontrado('Conversa'); return await visao(usuarioId, c); },
+    conversa: async (usuarioId, id) => { const c = await conversaBruta(usuarioId, id); if (!c) throw naoEncontrado('Conversa'); return await visao(usuarioId, { ...c, aberta: true }); },
   };
+}
+
+// A última resposta chegou ao fim? (Falso: o tempo acabou, a função caiu ou o provedor falhou no meio.)
+const terminada = (historico) => { const m = historico.at(-1); return !m || m.papel === 'aviso' || (m.papel === 'assistente' && !m.chamadas?.length); };
+// Ferramentas pedidas e sem resultado gravado: o provedor exige um resultado para cada uma, e o modelo precisa saber
+// que elas podem ter sido feitas (ex.: uma emissão).
+function respostaInterrompida(historico) {
+  const m = historico.at(-1);
+  if (m?.papel !== 'assistente' || !m.chamadas?.length) return [];
+  const conteudo = JSON.stringify({ erro: 'Interrompida antes de registrar o resultado: pode ou não ter sido feita. Confira (listar_notas, ver_nota) antes de repetir, principalmente uma emissão.' });
+  return [{ papel: 'ferramentas', resultados: m.chamadas.map((ch) => ({ id: ch.id, nome: ch.nome, conteudo, erro: true, empresaId: null })) }];
 }
 
 // ---------------------------------------------------------------- revisão de cadastros (lote)

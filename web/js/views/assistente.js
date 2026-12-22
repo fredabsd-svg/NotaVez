@@ -265,6 +265,10 @@ export async function tela({ id } = {}) {
       estado.inicio = null; // o resumo do Início pode ter mudado (nota emitida)
     } catch (err) {
       pensando.remove();
+      // A resposta não chegou (tempo esgotado, queda), mas o servidor grava cada passo: mostra o que já foi feito,
+      // em vez de devolver o texto para a caixa como se nada tivesse acontecido.
+      const gravada = err.status === 0 || err.status >= 500 ? await api('GET', `/api/ia/conversas/${conversa.id}`).catch(() => null) : null;
+      if (gravada?.conversa.itens.length > conversa.itens.length) { desenhar(gravada.conversa); estado.inicio = null; return; }
       lista.lastElementChild?.remove();
       if (err instanceof ErroApi && err.dados?.codigo === 'IA_NAO_CONFIGURADA') { ir('/assistente/configurar'); return; }
       entrada.value = texto;

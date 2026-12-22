@@ -509,3 +509,5 @@ ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS tentativas INTEGER NOT NULL
 ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS proxima_em TEXT;
 -- Rodízio: a rodada seguinte começa pela empresa depois desta.
 ALTER TABLE onedrive_config ADD COLUMN IF NOT EXISTS ultima_empresa_id TEXT;
+-- Assistente: até quando a conversa está reservada para a resposta em andamento (uma por vez, em todas as instâncias).
+ALTER TABLE ia_conversas ADD COLUMN IF NOT EXISTS ocupada_ate TEXT;

@@ -87,7 +87,7 @@ export const TABELAS = [
   { nome: 'ia_config', escopo: 'conta', ordem: 'provedor', ignorar: ['usuario_id'],
     colunas: [col('provedor', T, true), col('modelo', T, true), col('chave_cifrada', C), col('base_url'), col('esforco'),
       col('emissao_autonoma', I, true, 0), col('atualizado_em', T, true)] },
-  { nome: 'ia_conversas', escopo: 'conta', ordem: 'id', ignorar: ['usuario_id'],
+  { nome: 'ia_conversas', escopo: 'conta', ordem: 'id', ignorar: ['usuario_id', 'ocupada_ate'],
     colunas: [col('id', T, true), col('prestador_id'), col('titulo_cifrado', C), col('mensagens_cifradas', CJ, true), col('pendentes_cifrados', CJ),
       col('versao', I, true, 1), col('criado_em', T, true), col('atualizado_em', T, true)] },
   { nome: 'email_config', escopo: 'conta', ordem: 'atualizado_em', ignorar: ['usuario_id'],
