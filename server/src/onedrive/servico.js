@@ -35,6 +35,8 @@ export const pastaDaEmpresa = (nome, documento) => {
   return nomeSeguro(`${String(nome || 'Empresa').slice(0, 117 - doc.length)} - ${doc}`);
 };
 const caminhoUrl = (partes) => partes.map((p) => encodeURIComponent(p)).join('/');
+// DANFE seguidos sem resposta da ACBr até deixar os demais para a próxima rodada (um só pode ser problema daquela nota).
+const DANFES_SEM_RESPOSTA = 3;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (...a) => globalThis.fetch(...a) }) {
@@ -46,6 +48,9 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
     const d = l ? decifrarJson(l.dados_cifrados) : null;
     const enviados = l ? await db.all(`SELECT e.origem, COUNT(*)::int AS n FROM onedrive_envios e JOIN prestadores p ON p.id = e.prestador_id
       WHERE p.usuario_id = ? AND e.situacao IS NOT NULL GROUP BY e.origem`, usuarioId) : [];
+    // Falharam e esperam nova tentativa (no máximo um dia; os parados há mais de dois são de notas que saíram da conta).
+    const aguardando = l ? (await db.get(`SELECT COUNT(*)::int AS n FROM onedrive_envios e JOIN prestadores p ON p.id = e.prestador_id
+      WHERE p.usuario_id = ? AND e.proxima_em > ?`, usuarioId, new Date(Date.now() - 2 * 86_400_000).toISOString())).n : 0;
     return {
       disponivel: disponivel(),
       conectado: !!l,
@@ -57,13 +62,16 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
       ultimoErro: l?.ultimo_erro_cifrado ? decifrar(l.ultimo_erro_cifrado) : null,
       ultimoErroEm: l?.ultimo_erro_em || null,
       enviados: Object.fromEntries(Object.keys(PASTAS_TIPO).map((k) => [k, Number(enviados.find((x) => x.origem === k)?.n || 0)])),
+      aguardando: Number(aguardando),
       pastas: PASTAS_TIPO,
     };
   }
 
   async function conectar(usuarioId, { conta, nome, refreshToken }, ip = null) {
+    // A linha da conexão fica travada até o fim, e cada comando vê o que já foi confirmado (READ COMMITTED): o arquivo que a
+    // cópia em andamento registrar ou entra antes, e é apagado aqui, ou espera, e não entra (ver `registrar`).
     await db.transacao(async () => {
-      const atual = await linha(usuarioId);
+      const atual = await db.get('SELECT * FROM onedrive_config WHERE usuario_id = ? FOR UPDATE', usuarioId);
       // Outra conta Microsoft (ou uma conexão nova): nada do que já foi copiado está neste OneDrive, então tudo é enviado.
       if (!atual || decifrarJson(atual.dados_cifrados)?.conta !== conta) {
         await db.run('DELETE FROM onedrive_envios WHERE prestador_id IN (SELECT id FROM prestadores WHERE usuario_id = ?)', usuarioId);
@@ -73,7 +81,7 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
         ON CONFLICT (usuario_id) DO UPDATE SET dados_cifrados = EXCLUDED.dados_cifrados, ativo = 1, conectado_em = EXCLUDED.conectado_em, exportando_ate = NULL,
         ultimo_erro_cifrado = NULL, ultimo_erro_em = NULL, atualizado_em = EXCLUDED.atualizado_em`,
       usuarioId, cifrar({ conta, nome, refreshToken }), agora(), agora());
-    });
+    }, { isolamento: 'READ COMMITTED' });
     await auditar(db, { usuarioId, acao: 'onedrive.conectado', ip });
   }
 
@@ -137,8 +145,8 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
       if (r.status === 401) throw new ErroOneDrive('A conexão com o OneDrive expirou. Conecte de novo em Conta › Salvar no OneDrive.', { parar: true, reconectar: true });
       if (r.status === 507 || codigo === 'quotaLimitReached') throw new ErroOneDrive('O OneDrive está sem espaço. Libere espaço para a cópia continuar.', { parar: true });
       if (r.status === 429 || r.status === 503) throw new ErroOneDrive('O OneDrive pediu para esperar. A cópia continua na próxima rodada.', { parar: true });
-      if (r.status === 403) throw new ErroOneDrive(`O OneDrive recusou a gravação (${codigo || 'acesso negado'}). Conecte de novo e aceite a permissão de gravar arquivos.`, { parar: true });
-      const e = new ErroOneDrive(`OneDrive: ${j?.error?.message || `HTTP ${r.status}`}`);
+      const e = new ErroOneDrive(r.status === 403 ? `O OneDrive recusou a gravação (${codigo || 'acesso negado'}). Conecte de novo e aceite a permissão de gravar arquivos.`
+        : `OneDrive: ${j?.error?.message || `HTTP ${r.status}`}`);
       e.status = r.status;
       e.codigo = codigo;
       throw e;
@@ -165,10 +173,12 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
   }
 
   // ------------------------------------------------------------------ o que falta copiar
-  // Cada item: { origem, refId, versao, faltaXml, faltaPdf, mes: (xml) => 'AAAA-MM', base (nome do arquivo sem extensão), xml: () => texto,
+  // Cada item: { origem, refId, versao, faltaXml, faltaPdf, jaFalhou, mes: (xml) => 'AAAA-MM', base (nome do arquivo sem extensão), xml: () => texto,
   // pdf: (xml) => Buffer }. `versao` é o que foi copiado (ex.: 'emitida', 'cancelada', 'resumo'): mudou, o arquivo volta a faltar.
   const juntarEnvios = (origem, ref) => ['xml', 'pdf'].map((arquivo) => `LEFT JOIN onedrive_envios e${arquivo} ON e${arquivo}.prestador_id = x.prestador_id
     AND e${arquivo}.origem = '${origem}' AND e${arquivo}.ref_id = ${ref} AND e${arquivo}.arquivo = '${arquivo}'`).join(' ');
+  // Já falhou antes (vai depois dos que nunca falharam).
+  const JA_FALHOU = "(COALESCE(exml.tentativas, 0) + COALESCE(epdf.tentativas, 0) > 0) AS ja_falhou";
   // Falta o arquivo desta versão, e ele não falhou há pouco (parâmetro: agora).
   const falta = (arquivo, versao) => `(e${arquivo}.situacao IS DISTINCT FROM ${versao} AND (e${arquivo}.proxima_em IS NULL OR e${arquivo}.proxima_em <= ?))`;
 
@@ -178,12 +188,12 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
     // NFS-e prestadas (emitidas pelo app ou trazidas da Receita). A importada que depois foi conferida com a Receita é outra versão.
     const versaoNota = "(x.situacao || CASE WHEN x.canal = 'emissor_nacional' AND x.importada_conferida = 1 THEN '-conferida' ELSE '' END)";
     for (const n of await db.all(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada, x.canal, x.importada_conferida, ${versaoNota} AS versao,
-          ${falta('xml', versaoNota)} AS falta_xml, ${falta('pdf', versaoNota)} AS falta_pdf
+          ${falta('xml', versaoNota)} AS falta_xml, ${falta('pdf', versaoNota)} AS falta_pdf, ${JA_FALHOU}
         FROM notas x ${juntarEnvios('nfse_prestada', 'x.id')}
         WHERE x.prestador_id = ? AND x.ambiente = 'producao' AND x.situacao IN ('emitida', 'cancelada') AND x.nfse_xml_cifrado IS NOT NULL) y
-      WHERE falta_xml OR falta_pdf ORDER BY competencia LIMIT ${LOTE_POR_EMPRESA}`, hora, hora, p.id)) {
+      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, competencia LIMIT ${LOTE_POR_EMPRESA}`, hora, hora, p.id)) {
       const chave = decifrar(n.chave_cifrada);
-      itens.push({ origem: 'nfse_prestada', refId: n.id, versao: n.versao, faltaXml: n.falta_xml, faltaPdf: n.falta_pdf, mes: () => mesDe(n.competencia),
+      itens.push({ origem: 'nfse_prestada', refId: n.id, versao: n.versao, faltaXml: n.falta_xml, faltaPdf: n.falta_pdf, jaFalhou: n.ja_falhou, mes: () => mesDe(n.competencia),
         base: nomeSeguro(`NFS-e ${n.n_nfse || 's-n'} - ${chave || n.id}`),
         xml: async () => await repo.xmlNfse(n.id),
         pdf: async (xml) => await gerarDanfse(xml, { marcaDagua: config.demo ? 'SIMULAÇÃO' : n.situacao === 'cancelada' ? 'CANCELADA'
@@ -191,31 +201,31 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
     }
     // NFS-e tomadas.
     for (const t of await db.all(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada,
-          ${falta('xml', 'x.situacao')} AS falta_xml, ${falta('pdf', 'x.situacao')} AS falta_pdf
+          ${falta('xml', 'x.situacao')} AS falta_xml, ${falta('pdf', 'x.situacao')} AS falta_pdf, ${JA_FALHOU}
         FROM notas_tomadas x ${juntarEnvios('nfse_tomada', 'x.id')} WHERE x.prestador_id = ? AND x.ambiente = 'producao') y
-      WHERE falta_xml OR falta_pdf ORDER BY competencia LIMIT ${LOTE_POR_EMPRESA}`, hora, hora, p.id)) {
-      itens.push({ origem: 'nfse_tomada', refId: t.id, versao: t.situacao, faltaXml: t.falta_xml, faltaPdf: t.falta_pdf, mes: () => mesDe(t.competencia),
+      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, competencia LIMIT ${LOTE_POR_EMPRESA}`, hora, hora, p.id)) {
+      itens.push({ origem: 'nfse_tomada', refId: t.id, versao: t.situacao, faltaXml: t.falta_xml, faltaPdf: t.falta_pdf, jaFalhou: t.ja_falhou, mes: () => mesDe(t.competencia),
         base: nomeSeguro(`NFS-e ${t.n_nfse || 's-n'} - ${decifrar(t.chave_cifrada)}`),
         xml: async () => await repo.xmlTomada(p.id, t.id),
         pdf: async (xml) => await gerarDanfse(xml, { marcaDagua: config.demo ? 'SIMULAÇÃO' : t.situacao === 'cancelada' ? 'CANCELADA' : null }) });
     }
     // NF-e de entrada (recebidas): uma por chave, a completa quando existir; o DANFE só da completa (gerado pela ACBr).
     // A chave identifica a nota pelo índice cego (a chave em si não fica em claro no banco).
-    for (const d of await db.all(`SELECT * FROM (SELECT x.*, ${falta('xml', 'x.versao')} AS falta_xml, (x.esquema ILIKE 'procNFe%' AND ${falta('pdf', 'x.versao')}) AS falta_pdf
+    for (const d of await db.all(`SELECT * FROM (SELECT x.*, ${falta('xml', 'x.versao')} AS falta_xml, (x.esquema ILIKE 'procNFe%' AND ${falta('pdf', 'x.versao')}) AS falta_pdf, ${JA_FALHOU}
         FROM (SELECT DISTINCT ON (d.chave_indice) d.id, d.prestador_id, d.esquema, d.data_emissao, d.data_autorizacao, d.chave_cifrada, d.chave_indice, d.terceiro,
             CASE WHEN d.resumo = 1 THEN 'resumo' ELSE 'completa' END AS versao
           FROM nfe_documentos d WHERE d.prestador_id = ? AND d.ambiente = 'producao' AND d.tipo_documento = 'nota' AND d.chave_indice IS NOT NULL AND d.xml_cifrado IS NOT NULL
           ORDER BY d.chave_indice, d.resumo ASC) x ${juntarEnvios('nfe_entrada', 'x.chave_indice')}
         WHERE COALESCE(x.terceiro, 0) = 0) y
-      WHERE falta_xml OR falta_pdf ORDER BY data_emissao LIMIT ${LOTE_POR_EMPRESA * 3}`, hora, hora, p.id)) {
+      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, data_emissao LIMIT ${LOTE_POR_EMPRESA * 3}`, hora, hora, p.id)) {
       const chave = decifrar(d.chave_cifrada);
       const numero = chave?.length === 44 ? String(Number(chave.slice(25, 34))) : 's-n';
-      itens.push({ origem: 'nfe_entrada', refId: d.chave_indice, versao: d.versao, faltaXml: d.falta_xml, faltaPdf: d.falta_pdf,
+      itens.push({ origem: 'nfe_entrada', refId: d.chave_indice, versao: d.versao, faltaXml: d.falta_xml, faltaPdf: d.falta_pdf, jaFalhou: d.ja_falhou,
         mes: (xml) => mesDaEmissao(xml) || mesBrasilia(d.data_emissao || d.data_autorizacao) || 'sem-data',
         base: nomeSeguro(`NF-e ${numero} - ${chave}${/^procNFe/i.test(d.esquema) ? '' : ' - resumo'}`),
         // Nota completa que ainda não tinha o destinatário conferido: se for de terceiros, não é copiada.
         xml: async () => { const r = await nfeRecebidas.xml(p, d.id); return r.terceiro ? null : r.xml; },
-        pdf: async () => (await nfeRecebidas.pdf(p, d.id)).pdf });
+        pdf: async () => (await nfeRecebidas.pdf(p, d.id, { tentativas: 1, timeoutMs: 20_000 })).pdf });
     }
     return itens;
   }
@@ -223,7 +233,7 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
   // Só registra se a conexão ainda for a da rodada: o que foi para o OneDrive anterior não vale para o novo.
   async function registrar(l, p, item, arquivo, bytes) {
     const r = await db.run(`INSERT INTO onedrive_envios (prestador_id, origem, ref_id, arquivo, situacao, bytes, enviado_em)
-      SELECT ?, ?, ?, ?, ?, ?::int, ? WHERE EXISTS (SELECT 1 FROM onedrive_config WHERE usuario_id = ? AND conectado_em = ?)
+      SELECT ?, ?, ?, ?, ?, ?::int, ? FROM onedrive_config WHERE usuario_id = ? AND conectado_em = ? FOR SHARE
       ON CONFLICT (prestador_id, origem, ref_id, arquivo) DO UPDATE SET situacao = EXCLUDED.situacao, bytes = EXCLUDED.bytes, enviado_em = EXCLUDED.enviado_em, tentativas = 0, proxima_em = NULL`,
     p.id, item.origem, item.refId, arquivo, item.versao, bytes, agora(), l.usuario_id, l.conectado_em);
     if (!r.changes) throw new ErroOneDrive('A conexão com o OneDrive mudou durante a cópia.', { parar: true });
@@ -248,13 +258,49 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
     if (!trava.changes) return { ...r, emAndamento: true };
     let erroFinal = null;
     let semDanfe = false; // a ACBr falhou nesta rodada: os DANFE ficam para a próxima, sem gastar o tempo das outras notas
+    let danfesFalhos = 0; // seguidos, de notas diferentes
     try {
       const sessao = await abrirSessao(l);
       const raiz = l.pasta_raiz || 'Nota Sem Stress';
       const pastasCriadas = new Set();
+      // Copia o que falta de uma nota.
+      const copiar = async (p, item) => {
+        const danfeAcbr = item.faltaPdf && item.origem === 'nfe_entrada';
+        if (danfeAcbr && semDanfe && !item.faltaXml) return;
+        let arquivo = item.faltaXml ? 'xml' : 'pdf';
+        try {
+          const xml = await item.xml();
+          if (!xml) return;
+          const partes = [raiz, pastaDaEmpresa(p.nome, p.documento), PASTAS_TIPO[item.origem], item.mes(xml)];
+          // O XML (o documento fiscal) primeiro: sem o PDF agora (ex.: ACBr fora do ar), só o PDF fica para depois.
+          if (item.faltaXml) {
+            const corpo = Buffer.from(xml, 'utf8');
+            await gravar(sessao, [...partes, `${item.base}.xml`], corpo, 'application/xml', pastasCriadas);
+            await registrar(l, p, item, 'xml', corpo.length);
+            r.arquivos++;
+          }
+          if (item.faltaPdf && !(danfeAcbr && semDanfe)) {
+            arquivo = 'pdf';
+            const pdf = await item.pdf(xml);
+            if (danfeAcbr) danfesFalhos = 0;
+            await gravar(sessao, [...partes, `${item.base}.pdf`], pdf, 'application/pdf', pastasCriadas);
+            await registrar(l, p, item, 'pdf', pdf.length);
+            r.arquivos++;
+          }
+        } catch (e) {
+          if (e.parar) throw e;
+          r.falhas++;
+          erroFinal = e.message;
+          await adiar(p, item, arquivo);
+          // 403 antes de qualquer gravação: pode ser a permissão da conta inteira. Depois de uma, é só deste arquivo.
+          if (e.status === 403 && !r.arquivos) throw e;
+          if (falhaGeralAcbr(e) || (e.motivo === 'comunicacao' && ++danfesFalhos >= DANFES_SEM_RESPOSTA)) semDanfe = true;
+        }
+      };
       // Rodízio: começa pela empresa depois da última atendida, para nenhuma ficar sempre no fim da fila.
       const ids = (await db.all('SELECT id FROM prestadores WHERE usuario_id = ? ORDER BY criado_em, id', usuarioId)).map((x) => x.id);
       const inicio = ids.indexOf(l.ultima_empresa_id) + 1;
+      const jaFalharam = []; // vão por último, depois das notas novas de todas as empresas
       empresas: for (const id of [...ids.slice(inicio), ...ids.slice(0, inicio)]) {
         if (Date.now() > ateMs) { r.restantes = true; break; }
         const p = await repo.prestador(id);
@@ -262,39 +308,16 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
         const itens = await pendentesDaEmpresa(p);
         if (!itens.length) continue;
         r.empresas++;
-        await db.run('UPDATE onedrive_config SET ultima_empresa_id = ? WHERE usuario_id = ?', id, usuarioId);
-        const pastaEmpresa = pastaDaEmpresa(p.nome, p.documento);
+        // Sem os DANFE, a empresa não foi atendida por inteiro: a próxima rodada começa por ela.
+        if (!semDanfe) await db.run('UPDATE onedrive_config SET ultima_empresa_id = ? WHERE usuario_id = ?', id, usuarioId);
         for (const item of itens) {
           if (Date.now() > ateMs) { r.restantes = true; break empresas; }
-          const danfeAcbr = item.faltaPdf && item.origem === 'nfe_entrada';
-          if (danfeAcbr && semDanfe && !item.faltaXml) continue;
-          let arquivo = item.faltaXml ? 'xml' : 'pdf';
-          try {
-            const xml = await item.xml();
-            if (!xml) continue;
-            const partes = [raiz, pastaEmpresa, PASTAS_TIPO[item.origem], item.mes(xml)];
-            // O XML (o documento fiscal) primeiro: sem o PDF agora (ex.: ACBr fora do ar), só o PDF fica para depois.
-            if (item.faltaXml) {
-              const corpo = Buffer.from(xml, 'utf8');
-              await gravar(sessao, [...partes, `${item.base}.xml`], corpo, 'application/xml', pastasCriadas);
-              await registrar(l, p, item, 'xml', corpo.length);
-              r.arquivos++;
-            }
-            if (item.faltaPdf && !(danfeAcbr && semDanfe)) {
-              arquivo = 'pdf';
-              const pdf = await item.pdf(xml);
-              await gravar(sessao, [...partes, `${item.base}.pdf`], pdf, 'application/pdf', pastasCriadas);
-              await registrar(l, p, item, 'pdf', pdf.length);
-              r.arquivos++;
-            }
-          } catch (e) {
-            if (e.parar) throw e;
-            r.falhas++;
-            erroFinal = e.message;
-            if (falhaGeralAcbr(e) || e.motivo === 'comunicacao') semDanfe = true;
-            await adiar(p, item, arquivo);
-          }
+          if (item.jaFalhou) jaFalharam.push([p, item]); else await copiar(p, item);
         }
+      }
+      for (const [p, item] of jaFalharam) {
+        if (Date.now() > ateMs) { r.restantes = true; break; }
+        await copiar(p, item);
       }
     } catch (e) {
       erroFinal = e.message || 'Falha ao copiar para o OneDrive.';

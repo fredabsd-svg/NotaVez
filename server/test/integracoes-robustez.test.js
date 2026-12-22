@@ -489,6 +489,42 @@ test('DANFE indisponível na ACBr: o XML vai assim mesmo, as outras empresas nã
   assert.equal((await od.estado(usuarioId)).enviados.nfe_entrada, 12);
 });
 
+test('alguns DANFE que a ACBr nunca gera não seguram os outros: quem nunca falhou vai primeiro, e a tela diz quantos esperam', async () => {
+  const { usuarioId } = await conta();
+  const [p, q] = [await empresa(usuarioId, { nome: 'COM RUINS' }), await empresa(usuarioId, { nome: 'SO BOAS' })];
+  const nota = (e, numero, dia) => acbr.notaCompleta(acbr.novaNota(e.documento, { numero, autorizadaEm: `2026-12-${dia}T12:00:00-03:00` }));
+  const ruins = new Set([1, 2, 3, 4].map((i) => nota(p, 6100 + i, '01').id));
+  for (let i = 1; i <= 2; i++) { nota(p, 6200 + i, '10'); nota(q, 6300 + i, '10'); }
+  await ler(p); await ler(q);
+  naChamada = async (url, op, seguir) => (ruins.has(/documentos\/(\w+)\/pdf$/.exec(url)?.[1]) ? json(500, { error: 'x' }) : seguir());
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  const pdfs = (re) => noOneDrive(re).filter((k) => k.endsWith('.pdf')).length;
+  const rodada = async () => { await db.run('UPDATE onedrive_envios SET proxima_em = ? WHERE proxima_em IS NOT NULL', new Date(Date.now() - 1000).toISOString()); return od.exportarConta(usuarioId); };
+  await rodada();
+  assert.deepEqual([pdfs(/COM RUINS/), pdfs(/SO BOAS/)], [0, 0], 'três notas seguidas sem DANFE encerram os da rodada');
+  assert.equal(noOneDrive(/\.xml$/).length, 8);
+  await rodada();
+  assert.deepEqual([pdfs(/COM RUINS/), pdfs(/SO BOAS/)], [2, 2]);
+  assert.equal((await od.estado(usuarioId)).aguardando, 4);
+});
+
+test('um arquivo que o OneDrive recusa (403) espera sozinho; a permissão negada na conta inteira para a rodada', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId, { ativar: null });
+  for (let i = 1; i <= 4; i++) await tomada(p, i);
+  await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
+  const recusada = String(2).padStart(50, '3');
+  nuvem.recusar = (c) => (c.includes(recusada) ? 403 : 0);
+  await od.exportarConta(usuarioId); await od.exportarConta(usuarioId);
+  assert.equal(nuvem.arquivos.size, 6);
+  assert.ok((await od.estado(usuarioId)).aguardando >= 1);
+  await db.run('DELETE FROM onedrive_envios');
+  let tentativas = 0; nuvem.recusar = () => { tentativas++; return 403; };
+  assert.equal((await od.exportarConta(usuarioId)).parou, true);
+  assert.equal(tentativas, 1);
+  assert.match((await od.estado(usuarioId)).ultimoErro, /recusou a gravação/);
+});
+
 test('rodízio: a rodada seguinte começa pela empresa depois da última atendida', async () => {
   const { usuarioId } = await conta();
   const ps = [await empresa(usuarioId, { nome: 'UM', ativar: null }), await empresa(usuarioId, { nome: 'DOIS', ativar: null })];
@@ -538,6 +574,26 @@ test('outra conta Microsoft: tudo é copiado de novo; a mesma conta: não; a có
   assert.equal((await od.exportarConta(usuarioId)).arquivos, 6);
   assert.equal(nuvem.arquivos.size, 6);
 });
+
+test('troca de conta Microsoft entre o apagar e o confirmar: o arquivo da cópia antiga não fica registrado para a conta nova',
+  { skip: !process.env.DATABASE_URL && 'precisa de um PostgreSQL de verdade (DATABASE_URL): o banco embutido tem uma conexão só' }, async () => {
+    const { usuarioId } = await conta();
+    const p = await empresa(usuarioId, { ativar: null });
+    for (let i = 1; i <= 3; i++) await tomada(p, i);
+    await od.conectar(usuarioId, { conta: 'velha@x', nome: 'V', refreshToken: 'rt-v' });
+    const { run } = db; let apagou; const apagado = new Promise((ok) => { apagou = ok; });
+    db.run = async (sql, ...a) => { const r = await run(sql, ...a); if (/^DELETE FROM onedrive_envios/.test(sql)) { apagou(); await new Promise((ok) => setTimeout(ok, 300)); } return r; };
+    let troca = null;
+    nuvem.aoGravar = async () => {
+      if (troca) return void await troca;
+      troca = od.conectar(usuarioId, { conta: 'nova@x', nome: 'N', refreshToken: 'rt-n' });
+      await apagado;
+    };
+    try { await od.exportarConta(usuarioId); await troca; } finally { db.run = run; }
+    nuvem.aoGravar = null; nuvem.arquivos.clear();
+    await od.exportarConta(usuarioId);
+    assert.equal(nuvem.arquivos.size, 6);
+  });
 
 test('mês da NF-e pela data local do XML; matriz e filial de nome comprido em pastas separadas', async () => {
   const { usuarioId } = await conta();

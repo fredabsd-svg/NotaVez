@@ -24,7 +24,8 @@ Nota Sem Stress/                              (pasta principal; o nome pode ser 
   tinha o resumo é copiada de novo quando chega a completa (com o DANFE); NFS-e importada que depois foi conferida com a
   Receita também.
 - **Um arquivo não trava os outros:** o XML vai primeiro. O que falhar (ex.: DANFE com a ACBr fora do ar) é tentado de novo
-  com espera cada vez maior, até uma vez por dia, e cada rodada começa pela empresa depois da última atendida.
+  com espera cada vez maior, até uma vez por dia, sempre depois das notas que nunca falharam, e a tela mostra quantos
+  arquivos esperam. Cada rodada começa pela empresa depois da última atendida.
 - **Ritmo:** a rodada usa até 4 minutos por hora (horário próprio, aos 37 minutos de cada hora; até 45% desse tempo vai para
   uma leitura das NF-e recebidas, antes da cópia) e o botão **Enviar agora** copia por até 1 minuto. Na primeira vez, com muitas notas, a cópia termina em algumas rodadas.
 - **Só grava:** o app não lê, não lista e não apaga nada do OneDrive.
