@@ -495,8 +495,10 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
   }
 
   // Tarefa periódica: verifica notas pendentes (consulta primeiro, sempre).
-  async function verificarPendentes() {
+  // `ateMs`: horário-limite (tarefa agendada que tem mais o que fazer depois); o que sobrar fica para a próxima.
+  async function verificarPendentes({ ateMs = Infinity } = {}) {
     for (const nota of await repo.pendentes()) {
+      if (Date.now() > ateMs) break;
       if (travas.has(nota.id)) continue;
       const prestador = await repo.prestador(nota.prestadorId);
       const certificado = prestador && await repo.certificadoEmissao(prestador);

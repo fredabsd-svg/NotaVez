@@ -178,6 +178,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     // Para antes do tempo máximo da função; as empresas que faltarem ficam para a próxima rodada (rodízio).
     // Empresa consultada há menos de 30 min fica para a próxima: a Vercel dispara em qualquer minuto da hora marcada.
     const fim = Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
+    // Notas sem resposta da Receita são conferidas de hora em hora, e não só uma vez por dia (/api/cron/pendentes).
+    await emissao.verificarPendentes({ ateMs: Date.now() + 30_000 }).catch((e) => console.error(`[pendentes] ${e.message}`));
     // NFS-e (Receita) primeiro, com até 3/4 do tempo; depois as NF-e recebidas (leitura na ACBr, sem consumir créditos).
     const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + (fim - Date.now()) * 0.75, recenteMs: 30 * 60_000 });
     const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: fim }).catch((e) => ({ erro: e.message }));
