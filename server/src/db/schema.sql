@@ -415,6 +415,9 @@ ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS xml_proxima_em TEXT;
 ALTER TABLE nfe_documentos ADD COLUMN IF NOT EXISTS terceiro INTEGER;
 -- Última tentativa de leitura (deu certo ou não): a fila da rodada automática começa pela mais antiga.
 ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS ultima_tentativa_em TEXT;
+-- Quando a ACBr confirmou a configuração guardada aqui. NULL = não se sabe (backup restaurado, resposta perdida): a leitura
+-- seguinte envia tudo de novo.
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS acbr_confirmada_em TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_documentos_acbr ON nfe_documentos(prestador_id, acbr_id);
 CREATE INDEX IF NOT EXISTS ix_nfe_documentos_chave ON nfe_documentos(prestador_id, chave_indice);
 -- Manifestação do destinatário. Gravada como 'enviando' ANTES de chamar a ACBr; o índice parcial impede duas iguais
@@ -444,6 +447,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_empresa_acbr ON nfe_manif
 DROP INDEX IF EXISTS ux_nfe_manifestacoes_acbr;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_ativa ON nfe_manifestacoes(prestador_id, chave_indice, tipo_evento)
   WHERE situacao IN ('enviando', 'pendente', 'registrado');
+-- Uma manifestação conclusiva em andamento por nota, mesmo que de outro tipo (Confirmação e Desconhecimento ao mesmo tempo).
+-- Se o banco já tiver duas, fica em andamento a mais nova; a outra vira resultado incerto, que o app confere com a ACBr.
+UPDATE nfe_manifestacoes m SET situacao = 'erro', motivo_status = 'Duas manifestações conclusivas em andamento: será conferida com a ACBr.'
+  WHERE m.situacao IN ('enviando', 'pendente') AND m.tipo_evento IN ('210200', '210220', '210240')
+    AND EXISTS (SELECT 1 FROM nfe_manifestacoes o WHERE o.prestador_id = m.prestador_id AND o.chave_indice = m.chave_indice AND o.situacao IN ('enviando', 'pendente')
+      AND o.tipo_evento IN ('210200', '210220', '210240') AND (o.criado_em, o.id) > (m.criado_em, m.id));
+DO $$ BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_conclusiva ON nfe_manifestacoes(prestador_id, chave_indice)
+    WHERE situacao IN ('enviando', 'pendente') AND tipo_evento IN ('210200', '210220', '210240');
+-- Outra gravada no mesmo instante: o deploy segue e o próximo cria o índice.
+EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'ux_nfe_manifestacoes_conclusiva fica para o próximo deploy';
+END $$;
 CREATE INDEX IF NOT EXISTS ix_nfe_manifestacoes_chave ON nfe_manifestacoes(prestador_id, chave_indice);
 -- Token da ACBr API (OAuth2 client_credentials): a ACBr emite no máximo 4 por hora, então ele é guardado (cifrado)
 -- e compartilhado por todas as instâncias do servidor. Não é dado de conta: fica fora do backup.

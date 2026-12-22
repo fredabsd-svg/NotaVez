@@ -62,8 +62,9 @@ export const TABELAS = [
   { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice', 'tentativa_em'],
     colunas: [col('prestador_id', T, true), col('ambiente', T, true), col('documento_consulta'), col('indice_original'), col('ultimo_nsu', I, true, 0),
       col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C)] },
-  // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup.
-  { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate', 'ultima_tentativa_em'],
+  // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup, nem a confirmação da ACBr: depois de
+  // restaurar, a leitura seguinte envia a configuração de novo.
+  { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate', 'ultima_tentativa_em', 'acbr_confirmada_em'],
     colunas: [col('prestador_id', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'producao'), col('ciencia_automatica', I, true, 0),
       col('intervalo_horas', I, true, 24), col('cadastro_cifrado', CJ), col('empresa_cadastrada_em'), col('certificado_enviado_id'), col('certificado_enviado_em'),
       col('configurada_em'), col('ultima_sincronizacao_em'), col('ultimo_nsu', I, true, 0), col('cursor'), col('ultimo_erro_cifrado', C), col('ultimo_erro_em'),
@@ -295,6 +296,15 @@ export function validarConteudo(conteudo, { sentinelaAtual = indiceCego(SENTINEL
   unicos('notas', (l) => (texto(l.chave_cifrada) ? `${l.prestador_id}:${texto(l.chave_cifrada)}` : null));
   unicos('notas', (l) => (texto(l.id_dps_cifrado) ? `${l.ambiente}:${texto(l.id_dps_cifrado)}` : null));
   unicos('notas_tomadas', (l) => `${l.prestador_id}:${l.ambiente}:${texto(l.chave_cifrada)}`);
+  // Backup de antes da trava: duas manifestações conclusivas em andamento na mesma nota não cabem no banco. Fica a mais nova;
+  // a outra volta como resultado incerto (o app confere com a ACBr).
+  const conclusivas = new Set();
+  for (const l of [...tb.nfe_manifestacoes].sort((a, b) => (a.criado_em < b.criado_em ? 1 : -1))) {
+    if (!['enviando', 'pendente'].includes(l.situacao) || !['210200', '210220', '210240'].includes(l.tipo_evento)) continue;
+    const nota = `${l.prestador_id}:${texto(l.chave_cifrada)}`;
+    if (conclusivas.has(nota)) l.situacao = 'erro';
+    conclusivas.add(nota);
+  }
   unicos('contadores_dps', (l) => `${l.documento}:${l.ambiente}:${l.serie}`);
   // A numeração é compartilhada com as outras contas do servidor que emitem pelo mesmo CNPJ: só vale a dos emitentes
   // do próprio backup, e dentro da faixa.

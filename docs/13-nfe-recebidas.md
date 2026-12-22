@@ -39,7 +39,11 @@ nota e permite manifestar uma a uma ou em lote.
   andamento ou registradas (duplo clique, duas abas, lote repetido).
 - Queda de conexão depois de a ACBr registrar: o app não reenvia; na tentativa seguinte confere com a ACBr e mostra o
   resultado (teste "queda de conexão depois de a ACBr registrar"). Envio interrompido no meio vira resultado incerto depois
-  de 10 minutos e passa pela mesma conferência; sem conseguir conferir, nada é enviado.
+  de 10 minutos e passa pela mesma conferência; sem conseguir conferir, nada é enviado. Nos 10 minutos depois de um envio
+  sem resposta, nenhum outro é aceito para a mesma nota (ele ainda pode chegar à ACBr).
+- Só uma manifestação conclusiva por nota fica em andamento de cada vez, mesmo de tipos diferentes e em duas instâncias.
+- A configuração da busca só vale como confirmada depois da resposta da ACBr. Backup restaurado ou resposta perdida: a
+  leitura seguinte envia o cadastro, o certificado e a automação de novo.
 - Um documento que falha não trava os outros: ele espera cada vez mais (até um dia) para ser tentado de novo, e a rodada
   automática começa pela empresa que espera há mais tempo desde a última tentativa.
 - **Empresa, conta ou certificado removidos do app:** a busca e a Ciência automáticas do CNPJ são desligadas na ACBr (o

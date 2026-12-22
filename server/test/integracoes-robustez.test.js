@@ -5,6 +5,7 @@ process.env.CRON_SECRET = 'segredo-do-cron';
 
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { gerarCertificadoTeste } from './apoio/certificado-teste.js';
 import { criarAcbrSimulada } from './apoio/acbr-simulada.js';
 
@@ -19,7 +20,7 @@ const cert = gerarCertificadoTeste({});
 const json = (status, corpo, headers = {}) => new Response(corpo === undefined ? '' : JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 
 // Microsoft (login e OneDrive) e Google simulados.
-const nuvem = { arquivos: new Map(), acessos: 0, validos: new Set(), aoGravar: null, revogados: [] };
+const nuvem = { arquivos: new Map(), acessos: 0, validos: new Set(), aoGravar: null, recusar: null, revogados: [] };
 async function fetchLogin(url, op = {}) {
   if (url.includes('oauth2.googleapis.com/revoke')) { nuvem.revogados.push(new URLSearchParams(op.body).get('token')); return json(200, {}); }
   const acesso = `acesso-${++nuvem.acessos}`;
@@ -29,22 +30,30 @@ async function fetchLogin(url, op = {}) {
 async function fetchGraph(url, op = {}) {
   if (!nuvem.validos.has(String(op.headers?.Authorization || '').replace('Bearer ', ''))) return json(401, { error: { code: 'InvalidAuthenticationToken' } });
   const caminho = /root:\/(.+):\/content/.exec(url)[1].split('/').map(decodeURIComponent).join('/');
+  const recusa = nuvem.recusar?.(caminho);
+  if (recusa) return json(recusa, { error: { code: 'accessDenied', message: `recusado ${recusa}` } });
   nuvem.arquivos.set(caminho, Buffer.from(op.body).toString('utf8'));
   await nuvem.aoGravar?.(caminho);
   return json(201, { id: 'x' });
 }
 const noOneDrive = (re) => [...nuvem.arquivos.keys()].filter((k) => re.test(k)).sort();
 
+// Intercepta a ACBr: (url, opções, seguir) => resposta. `seguir()` chama a ACBr simulada.
+let naChamada = null;
+const fetchAcbr = (url, op) => (naChamada ? naChamada(String(url), op || {}, () => acbr.fetch(url, op)) : acbr.fetch(url, op));
+const configuracao = (url, op) => op.method === 'PUT' && url.endsWith('/distnfe');
+const manifestacao = (url, op) => op.method === 'POST' && url.endsWith('/distribuicao/nfe/manifestacoes');
+
 let app; let db; let nfe; let od;
 before(async () => {
-  app = await criarApp({ banco: ':memory:', logger: false, servirWeb: false, fetchAcbr: acbr.fetch, fetchGraph, fetchEmailOAuth: fetchLogin,
+  app = await criarApp({ banco: ':memory:', logger: false, servirWeb: false, fetchAcbr, fetchGraph, fetchEmailOAuth: fetchLogin,
     emailOAuth: { microsoft: { clientId: 'x', clientSecret: 'y', tenant: 'common' }, google: { clientId: 'x', clientSecret: 'y' } },
     consultarCnpj: async () => ({ email: 'contato@empresa.test', endereco: { cep: '01001000', municipioIbge: '3550308', logradouro: 'RUA A', numero: '1', bairro: 'CENTRO' } }) });
   ({ db, nfeRecebidas: nfe, onedrive: od } = app.ctx);
 });
 after(async () => { await app.close(); });
 // Cada teste usa contas e CNPJs próprios; as falhas programadas e o "OneDrive" começam limpos.
-beforeEach(async () => { acbr.estado.falhas.length = 0; acbr.estado.manifestacaoPendente = false; nuvem.arquivos.clear(); nuvem.aoGravar = null;
+beforeEach(async () => { acbr.estado.falhas.length = 0; acbr.estado.manifestacaoPendente = false; nuvem.arquivos.clear(); nuvem.aoGravar = null; nuvem.recusar = null; naChamada = null;
   await db.run('UPDATE nfe_distribuicao SET ativa = 0, cursor = NULL'); await db.run('DELETE FROM acbr_desligamentos'); await db.run('DELETE FROM onedrive_config'); });
 
 let n = 0;
@@ -76,6 +85,8 @@ const naAcbr = (p) => acbr.estado.configuracoes.get(p.documento);
 const envios = (chave) => acbr.estado.manifestacoes.filter((m) => m.chave_acesso === chave).length;
 const notaDe = async (p, doc) => (await nfe.listar(p, { porPagina: 500 })).notas.find((x) => x.chaveAcesso === doc.chave_acesso);
 const ler = (p) => nfe.sincronizar(p, { forcar: true });
+const restaurar = (usuarioId, conteudo) => db.transacao(() => aplicarPlano(db, usuarioId, validarConteudo(conteudo)));
+const automacao = (p) => [naAcbr(p).distribuicao_automatica, naAcbr(p).ciencia_automatica];
 const tomada = (p, i, xml = `<NFSe><infNFSe Id="NFS${String(i).padStart(50, '3')}"><nNFSe>7</nNFSe><DPS><infDPS><dCompet>2026-11-05</dCompet></infDPS></DPS></infNFSe></NFSe>`) => db.run(`INSERT INTO notas_tomadas (id, prestador_id, ambiente, nsu, chave_cifrada, chave_indice, resumo_cifrado, n_nfse, competencia, valor, situacao, xml_cifrado, baixada_em)
   VALUES (?, ?, 'producao', 1, ?, ?, ?, '7', '2026-11-05', '5', 'normal', ?, 'x')`, `tomada-${p.id}-${i}`, p.id, cifrar(String(i).padStart(50, '3')), indiceCego(`${p.id}-${i}`), cifrar({}), cifrar(xml));
 
@@ -146,6 +157,66 @@ test('restaurar um backup sem a empresa que está ativa: ela sai da ACBr; a que 
   assert.equal((await db.all('SELECT * FROM acbr_desligamentos')).length, 0);
 });
 
+test('backup restaurado: a leitura seguinte deixa a ACBr igual à configuração que voltou', async () => {
+  const { api, usuarioId } = await conta();
+  const [p, q] = [await empresa(usuarioId), await empresa(usuarioId)];
+  const conteudo = await exportarConta(db, usuarioId);
+  // Uma saiu da conta (a ACBr foi desligada); na outra a Ciência automática foi ligada depois do backup.
+  assert.equal((await api('DELETE', `/api/empresas/${p.id}`)).status, 200);
+  await nfe.configurar(usuarioId, q, { ativa: true, intervaloHoras: 1, cienciaAutomatica: true });
+  assert.deepEqual([automacao(p), automacao(q)], [[false, false], [true, true]]);
+  await restaurar(usuarioId, conteudo);
+  await nfe.sincronizarTodas({ ateMs: Date.now() + 30_000 });
+  assert.deepEqual([automacao(p), automacao(q)], [[true, false], [true, false]]);
+  // Confirmada, não é enviada a cada leitura.
+  acbr.estado.chamadas.length = 0;
+  await ler(p);
+  assert.equal(acbr.estado.chamadas.filter((c) => c.metodo === 'PUT').length, 0);
+});
+
+test('desligamento ainda a caminho da ACBr quando o CNPJ volta a ser ativado: termina ligado', async () => {
+  const { api, usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  const voltar = acbr.falharSempre((m, c) => m === 'PUT' && c.endsWith('/distnfe'), 503);
+  await api('DELETE', `/api/empresas/${p.id}`); voltar();
+  await db.run("UPDATE acbr_desligamentos SET proxima_em = '2026-01-01T00:00:00.000Z'");
+  let soltar; const chegou = new Promise((ok) => { naChamada = async (url, op, seguir) => {
+    if (configuracao(url, op) && !JSON.parse(op.body).distribuicao_automatica) { ok(); await new Promise((r) => { soltar = r; }); }
+    return seguir();
+  }; });
+  const rodada = nfe.desligarRemovidas(); await chegou;
+  const nova = await empresa(usuarioId, { documento: p.documento });
+  soltar(); await rodada; naChamada = null;
+  await ler(nova);
+  assert.deepEqual([(await nfe.estado(nova)).ativa, naAcbr(nova).distribuicao_automatica], [true, true]);
+});
+
+test('ativação com a resposta perdida: a automação que a ACBr ligou é desligada depois; recusa clara não desliga nada', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId, { ativar: null });
+  naChamada = async (url, op, seguir) => { const r = await seguir(); if (configuracao(url, op)) throw new TypeError('fetch failed'); return r; };
+  await assert.rejects(nfe.configurar(usuarioId, p, { ativa: true, intervaloHoras: 1, cienciaAutomatica: true }), (e) => e.status === 503);
+  naChamada = null;
+  assert.deepEqual([(await nfe.estado(p)).ativa, automacao(p)], [false, [true, true]]);
+  await db.run('UPDATE acbr_desligamentos SET proxima_em = ?', new Date(Date.now() - 1000).toISOString());
+  await nfe.desligarRemovidas();
+  assert.deepEqual(automacao(p), [false, false]);
+  acbr.falhar((m, c) => m === 'PUT' && c.endsWith('/distnfe'), 422);
+  await assert.rejects(nfe.configurar(usuarioId, p, { ativa: true, intervaloHoras: 1 }), (e) => e.status === 422);
+  assert.equal((await db.all('SELECT * FROM acbr_desligamentos')).length, 0);
+});
+
+test('CNPJ não muda depois de NF-e recebidas ou da busca ativada, mesmo sem o certificado', async () => {
+  const { api, usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  const h = { 'x-notavez-prestador': p.id };
+  assert.equal((await api('DELETE', '/api/certificado', undefined, h)).status, 200);
+  const trocar = () => api('PUT', '/api/perfil', { documento: cnpjNovo(), nome: 'OUTRA', municipioIbge: '3550308', opSimpNac: '2', ambiente: 'producao' }, h);
+  assert.equal((await trocar()).status, 409, 'cadastrada na ACBr com o CNPJ antigo');
+  await db.run('DELETE FROM nfe_distribuicao WHERE prestador_id = ?', p.id);
+  assert.equal((await trocar()).status, 200, 'sem histórico, continua podendo corrigir');
+});
+
 // ------------------------------------------------------------------------------------------------ manifestação
 test('manifestação aceita pela ACBr e consulta do resultado com falha: fica pendente (nunca "rejeitada") e não aceita outra por cima', async () => {
   const { usuarioId } = await conta();
@@ -198,7 +269,93 @@ test('envio interrompido no meio ("enviando" sem dono): deixa de bloquear a nota
   assert.equal(envios(d2.chave_acesso), 1);
 });
 
+test('resposta da ACBr que chega pela metade ou com código inesperado: resultado incerto, nunca "rejeitado"', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  for (const [i, resposta] of [new Response(new ReadableStream({ pull(c) { c.error(new TypeError('terminated')); } }), { status: 200 }), json(409, { error: 'conflito' })].entries()) {
+    const doc = acbr.novaNota(p.documento, { numero: 25 + i }); await ler(p);
+    const { id } = await notaDe(p, doc);
+    naChamada = async (url, op, seguir) => { const r = await seguir(); return manifestacao(url, op) ? resposta : r; };
+    await assert.rejects(nfe.manifestar(usuarioId, p, id, '210220', null), (e) => e.status === 503);
+    naChamada = null;
+    await assert.rejects(nfe.manifestar(usuarioId, p, id, '210200', null), (e) => e.status === 409);
+    assert.equal(envios(doc.chave_acesso), 1);
+    assert.equal((await notaDe(p, doc)).situacao, 'desconhecida');
+  }
+});
+
+test('envio sem resposta há pouco e que a ACBr ainda não mostra: nada é enviado por cima (ele pode chegar depois)', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  const doc = acbr.novaNota(p.documento, { numero: 27 }); await ler(p);
+  const { id } = await notaDe(p, doc);
+  let atrasado;
+  naChamada = async (url, op, seguir) => { if (!manifestacao(url, op)) return seguir(); atrasado = seguir; throw new TypeError('fetch failed'); };
+  await assert.rejects(nfe.manifestar(usuarioId, p, id, '210220', null), (e) => e.status === 503);
+  naChamada = null;
+  await assert.rejects(nfe.manifestar(usuarioId, p, id, '210200', null), (e) => e.status === 503 && /tente de novo em \d+ min/.test(e.message));
+  await atrasado();
+  await ler(p);
+  assert.equal((await notaDe(p, doc)).situacao, 'desconhecida');
+  assert.equal(envios(doc.chave_acesso), 1);
+});
+
+test('duas conclusivas ao mesmo tempo: só uma vai para a ACBr; duas em andamento de antes da trava não impedem o deploy nem a restauração', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  const doc = acbr.novaNota(p.documento, { numero: 28 }); await ler(p);
+  const { id } = await notaDe(p, doc);
+  const r = await Promise.allSettled(['210220', '210200'].map((t) => nfe.manifestar(usuarioId, p, id, t, null)));
+  assert.deepEqual(r.map((x) => x.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(envios(doc.chave_acesso), 1);
+  // Banco (e backup) com as duas em andamento.
+  await db.run('DROP INDEX ux_nfe_manifestacoes_conclusiva');
+  await db.run('DELETE FROM nfe_manifestacoes WHERE prestador_id = ?', p.id);
+  for (const [i, tipo] of ['210220', '210200'].entries()) {
+    await db.run(`INSERT INTO nfe_manifestacoes (id, prestador_id, ambiente, chave_cifrada, chave_indice, tipo_evento, situacao, criado_em, atualizado_em)
+      VALUES (?,?,'producao',?,?,?,'enviando',?,'2026-12-01')`, `dupla-${p.id}-${i}`, p.id, cifrar(doc.chave_acesso), indiceCego(doc.chave_acesso), tipo, `2026-12-0${i + 1}`);
+  }
+  const conteudo = await exportarConta(db, usuarioId);
+  const situacoes = async () => (await db.all('SELECT situacao FROM nfe_manifestacoes WHERE prestador_id = ? ORDER BY criado_em', p.id)).map((x) => x.situacao);
+  const esquema = readFileSync(new URL('../src/db/schema.sql', import.meta.url), 'utf8');
+  for (let i = 0; i < 2; i++) await db.executarScript(esquema);
+  assert.deepEqual(await situacoes(), ['erro', 'enviando']);
+  await restaurar(usuarioId, conteudo);
+  assert.deepEqual(await situacoes(), ['erro', 'enviando']);
+});
+
+test('a mesma manifestação registrada duas vezes na ACBr não derruba a leitura', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  const doc = acbr.novaNota(p.documento, { numero: 29 }); await ler(p);
+  acbr.estado.manifestacaoPendente = true;
+  for (const k of ['a', 'b']) acbr.estado.manifestacoes.push({ id: `rep-${k}-${p.id}`, status: 'registrado', cpf_cnpj_autor: p.documento, chave_acesso: doc.chave_acesso, tipo_evento: '210210' });
+  await db.run(`INSERT INTO nfe_manifestacoes (id, prestador_id, ambiente, chave_cifrada, chave_indice, tipo_evento, situacao, criado_em, atualizado_em)
+    SELECT 'rep-' || id, prestador_id, ambiente, chave_cifrada, chave_indice, '210210', 'erro', '2026-12-01', '2026-12-01' FROM nfe_documentos WHERE acbr_id = ?`, doc.id);
+  await db.run(`INSERT INTO nfe_manifestacoes (id, prestador_id, ambiente, chave_cifrada, chave_indice, tipo_evento, situacao, acbr_id, criado_em, atualizado_em)
+    SELECT 'ja-' || id, prestador_id, ambiente, chave_cifrada, chave_indice, '210210', 'registrado', ?, '2026-12-01', '2026-12-01' FROM nfe_documentos WHERE acbr_id = ?`, `rep-a-${p.id}`, doc.id);
+  for (let i = 0; i < 2; i++) await ler(p);
+  const x = await notaDe(p, doc);
+  assert.deepEqual([x.situacao, x.emAndamento, (await nfe.estado(p)).ultimoErro], ['ciencia', false, null]);
+});
+
 // ------------------------------------------------------------------------------------------------ leitura na ACBr
+test('backup restaurado (ou ambiente trocado) no meio da leitura: o NSU da leitura antiga não é gravado por cima', async () => {
+  const { usuarioId } = await conta();
+  const p = await empresa(usuarioId);
+  const conteudo = await exportarConta(db, usuarioId);
+  const docs = Array.from({ length: 60 }, (_, i) => acbr.novaNota(p.documento, { numero: 8000 + i }));
+  const noMeio = (f) => { naChamada = async (url, op, seguir) => { const r = await seguir(); if (/\/documentos\?/.test(url)) { naChamada = null; await f(); } return r; }; };
+  noMeio(() => restaurar(usuarioId, conteudo));
+  assert.equal((await ler(p)).situacao, 'interrompida');
+  await db.run('DELETE FROM nfe_documentos WHERE prestador_id = ?', p.id);
+  await ler(p);
+  assert.equal((await nfe.listar(p, {})).total, docs.length);
+  noMeio(() => nfe.configurar(usuarioId, p, { ativa: true, ambiente: 'homologacao', intervaloHoras: 1 }));
+  await ler(p);
+  assert.equal(Number((await db.get('SELECT ultimo_nsu AS x FROM nfe_distribuicao WHERE prestador_id = ?', p.id)).x), 0);
+});
+
 test('um XML que sempre falha não trava os outros nem as manifestações, e espera para ser tentado de novo', async () => {
   const { usuarioId } = await conta();
   const p = await empresa(usuarioId);

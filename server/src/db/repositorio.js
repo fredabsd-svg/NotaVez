@@ -146,15 +146,17 @@ export function criarRepositorio(db) {
         if (atual && prestadorDe(atual).documento !== p.documento && (await db.all("SELECT * FROM notas WHERE prestador_id = ? AND situacao IN ('pendente','enviando')", atual.id)).some((n) => notaDe(n).contextoEmitente?.documento !== p.documento)) {
           throw new ErroApp(409, 'Verifique as notas pendentes antes de mudar o CNPJ do perfil.');
         }
-        // Com histórico fiscal (notas enviadas ou tomadas) ou certificado do CNPJ, o CNPJ não muda:
+        // Com histórico fiscal (notas enviadas, tomadas ou NF-e recebidas), busca de NF-e na ACBr ou certificado do CNPJ, o CNPJ não muda:
         // o histórico e o certificado pertencem ao CNPJ antigo. Outro CNPJ = outra empresa.
         if (atual && prestadorDe(atual).documento !== p.documento && (
           // Rejeitada não conta: a própria rejeição (ex.: E0082) pode mandar corrigir o CNPJ.
           await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao NOT IN ('rascunho','rejeitada') LIMIT 1", atual.id)
           || await db.get('SELECT 1 FROM notas_tomadas WHERE prestador_id = ? LIMIT 1', atual.id)
+          || await db.get('SELECT 1 FROM nfe_documentos WHERE prestador_id = ? LIMIT 1', atual.id)
+          || await db.get('SELECT 1 FROM nfe_distribuicao WHERE prestador_id = ? AND empresa_cadastrada_em IS NOT NULL', atual.id)
           || await db.get('SELECT 1 FROM certificados WHERE prestador_id = ? AND removido_em IS NULL LIMIT 1', atual.id))) {
           throw new ErroApp(409, 'Esta empresa já tem notas ou certificado deste CNPJ e o CNPJ não pode ser trocado. Cadastre o novo CNPJ como outra empresa em Empresas › Adicionar empresa.',
-            { campos: { documento: 'O CNPJ não pode mudar depois de notas emitidas, notas tomadas ou certificado. Cadastre como outra empresa.' } });
+            { campos: { documento: 'O CNPJ não pode mudar depois de notas emitidas, notas recebidas ou certificado. Cadastre como outra empresa.' } });
         }
         const campos = [
           p.tipoDocumento, cifrar(p.documento), indiceCego(p.documento), p.nome, p.municipioIbge, p.opSimpNac, p.regEspTrib ?? '0',

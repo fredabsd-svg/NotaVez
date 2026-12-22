@@ -48,6 +48,8 @@ export const erroNaoConfigurada = () => new ErroAcbr('nao_configurada',
 const MARGEM_MS = 10 * 60_000;
 const ESPERA_APOS_FALHA_MS = 3 * 60_000;
 const ESPERA_MAXIMA_429_MS = 15_000;
+// Recusas claras: o pedido não foi processado. Qualquer outra resposta a um envio deixa o resultado em dúvida.
+const RECUSAS_CLARAS = [400, 401, 402, 403, 404, 422, 429];
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a) }) {
@@ -140,7 +142,8 @@ export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a)
   };
 
   // metodo: GET | POST | PUT | DELETE. resposta: json (padrão) | texto (XML) | binario (PDF).
-  async function chamar(metodo, caminho, { query = {}, corpo, resposta = 'json', idempotente = metodo !== 'POST', timeoutMs = 30_000 } = {}) {
+  // tentativas: quantas vezes insistir numa leitura sem resposta ou com erro 5xx.
+  async function chamar(metodo, caminho, { query = {}, corpo, resposta = 'json', idempotente = metodo !== 'POST', timeoutMs = 30_000, tentativas = 3 } = {}) {
     const c = configAcbr();
     if (!c) throw erroNaoConfigurada();
     const url = new URL(c.apiUrl + caminho);
@@ -158,17 +161,18 @@ export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a)
           body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
           signal: AbortSignal.timeout(timeoutMs),
         });
+        // O corpo também pode não chegar inteiro: vale o mesmo que ficar sem resposta.
+        if (r.ok) {
+          if (r.status === 204) return undefined;
+          if (resposta === 'binario') return Buffer.from(await r.arrayBuffer());
+          const texto = await r.text();
+          return resposta === 'texto' ? texto : texto.trim() ? JSON.parse(texto) : undefined;
+        }
       } catch {
-        if (idempotente && tentativa < 3) { await esperar(500 * tentativa); continue; }
+        if (idempotente && tentativa < tentativas) { await esperar(500 * tentativa); continue; }
         throw idempotente
           ? new ErroAcbr('comunicacao', 'A ACBr API não respondeu. Tente de novo em instantes.')
           : new ErroAcbr('incerto', 'A ACBr API não respondeu a tempo. A operação pode ter sido registrada: o app confere antes de repetir.');
-      }
-      if (r.ok) {
-        if (r.status === 204) return undefined;
-        if (resposta === 'binario') return Buffer.from(await r.arrayBuffer());
-        if (resposta === 'texto') return await r.text();
-        return await r.json();
       }
       if (r.status === 401 && !renovou) {
         renovou = true;
@@ -181,8 +185,8 @@ export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a)
         if (espera <= ESPERA_MAXIMA_429_MS && tentativa < 3) { await esperar(espera); continue; }
         throw new ErroAcbr('limite', `Limite de requisições da ACBr API atingido. Tente de novo em ${Math.ceil(espera / 1000)} segundos.`, 429);
       }
-      if (r.status >= 500) {
-        if (idempotente && tentativa < 3) { await esperar(800 * tentativa); continue; }
+      if (r.status >= 500 || (!idempotente && !RECUSAS_CLARAS.includes(r.status))) {
+        if (idempotente && tentativa < tentativas) { await esperar(800 * tentativa); continue; }
         const msg = await mensagemDeErro(r);
         throw idempotente
           ? new ErroAcbr('comunicacao', `A ACBr API está instável (${msg}). Tente de novo em instantes.`, r.status)
