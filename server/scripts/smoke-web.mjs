@@ -98,7 +98,8 @@ try {
   await page.getByText('Resumo das notas emitidas').click();
   await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByText('Notas de teste, sem validade').waitFor();
-  // A escolha de deixar aberto fica guardada neste aparelho.
+  // A escolha de deixar aberto fica guardada neste aparelho (gravada no evento "toggle", que vem logo depois do toque).
+  await page.waitForFunction(() => localStorage.getItem('notavez:inicio:resumo-aberto') === '1');
   await page.reload();
   await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByRole('link', { name: /150,00 em 1 nota emitida/ }).click();
