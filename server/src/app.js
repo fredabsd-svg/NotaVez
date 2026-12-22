@@ -140,6 +140,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     if (err instanceof ErroApp) return reply.code(err.status).send({ erro: err.message, ...err.extra });
     if (err.validation || err.statusCode === 400) return reply.code(400).send({ erro: 'Dados enviados em formato inválido.' });
     if (err.statusCode === 413) return reply.code(413).send({ erro: 'Arquivo grande demais.' });
+    // Índice único do banco: o mesmo cadastro chegou duas vezes ao mesmo tempo e o outro pedido gravou primeiro.
+    if (err.code === '23505') return reply.code(409).send({ erro: 'Este cadastro acabou de ser gravado por outro pedido (toque duplo ou outra aba). Atualize a tela e confira.' });
     // Recusas dos plugins (ex.: caminho malicioso barrado pelo @fastify/static): mantém o 4xx.
     if (err.statusCode >= 400 && err.statusCode < 500) {
       return reply.code(err.statusCode).send({ erro: { 403: 'Acesso negado.', 404: 'Não encontrado.' }[err.statusCode] || 'Requisição inválida.' });

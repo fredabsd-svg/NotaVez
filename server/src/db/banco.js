@@ -75,6 +75,10 @@ async function abrirPostgres(url) {
     connectionTimeoutMillis: 10_000,
     ssl: /sslmode=disable/.test(url) || /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? undefined : { rejectUnauthorized: true },
   });
+  // O Neon encerra conexões ao suspender. Sem ouvinte, o evento 'error' de uma conexão parada derruba o processo;
+  // com ele, o pool só descarta a conexão e a próxima consulta abre outra.
+  const aoCairConexao = (e) => console.error(`[banco] conexão encerrada: ${e?.code || e?.message || e}`);
+  pool.on('error', aoCairConexao);
   const exec = (cliente) => async (sql, p) => {
     const r = await cliente.query(placeholders(sql), params(p));
     return { rows: r.rows, changes: r.rowCount ?? 0 };
@@ -86,6 +90,7 @@ async function abrirPostgres(url) {
       if (!['SERIALIZABLE', 'READ COMMITTED'].includes(isolamento)) throw new Error(`Isolamento desconhecido: ${isolamento}`);
       for (let tentativa = 0; ; tentativa++) {
         const cliente = await pool.connect();
+        cliente.on('error', aoCairConexao); // emprestada, a conexão fica sem o ouvinte do pool
         try {
           await cliente.query(`BEGIN ISOLATION LEVEL ${isolamento}`);
           const r = await fn(exec(cliente));
@@ -96,7 +101,7 @@ async function abrirPostgres(url) {
           // 40001 = conflito de serialização; 40P01 = deadlock: repete a transação inteira.
           if (['40001', '40P01'].includes(e?.code) && tentativa < 6) { await new Promise((ok) => setTimeout(ok, 15 * 2 ** tentativa)); continue; }
           throw e;
-        } finally { cliente.release(); }
+        } finally { cliente.off('error', aoCairConexao); cliente.release(); }
       }
     },
     executarScript: (sql) => pool.query(sql),

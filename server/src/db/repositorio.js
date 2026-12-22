@@ -134,38 +134,41 @@ export function criarRepositorio(db) {
     },
     // prestadorId nulo cria uma empresa nova na conta.
     async salvarPrestador(usuarioId, prestadorId, p) {
-      const atual = prestadorId ? await db.get('SELECT * FROM prestadores WHERE usuario_id = ? AND id = ?', usuarioId, prestadorId) : null;
-      if (prestadorId && !atual) throw new ErroApp(404, 'Empresa não encontrada.');
-      const outra = await db.get('SELECT id FROM prestadores WHERE usuario_id = ? AND documento_indice = ?', usuarioId, indiceCego(p.documento));
-      if (outra && outra.id !== atual?.id) throw new ErroApp(409, 'Este CNPJ já está cadastrado na sua conta.', { campos: { documento: 'Este CNPJ já está cadastrado na sua conta.' }, empresaId: outra.id });
-      if (atual && prestadorDe(atual).documento !== p.documento && (await db.all("SELECT * FROM notas WHERE prestador_id = ? AND situacao IN ('pendente','enviando')", atual.id)).some((n) => notaDe(n).contextoEmitente?.documento !== p.documento)) {
-        throw new ErroApp(409, 'Verifique as notas pendentes antes de mudar o CNPJ do perfil.');
-      }
-      // Com histórico fiscal (notas enviadas ou tomadas) ou certificado do CNPJ, o CNPJ não muda:
-      // o histórico e o certificado pertencem ao CNPJ antigo. Outro CNPJ = outra empresa.
-      if (atual && prestadorDe(atual).documento !== p.documento && (
-        // Rejeitada não conta: a própria rejeição (ex.: E0082) pode mandar corrigir o CNPJ.
-        await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao NOT IN ('rascunho','rejeitada') LIMIT 1", atual.id)
-        || await db.get('SELECT 1 FROM notas_tomadas WHERE prestador_id = ? LIMIT 1', atual.id)
-        || await db.get('SELECT 1 FROM certificados WHERE prestador_id = ? AND removido_em IS NULL LIMIT 1', atual.id))) {
-        throw new ErroApp(409, 'Esta empresa já tem notas ou certificado deste CNPJ e o CNPJ não pode ser trocado. Cadastre o novo CNPJ como outra empresa em Empresas › Adicionar empresa.',
-          { campos: { documento: 'O CNPJ não pode mudar depois de notas emitidas, notas tomadas ou certificado. Cadastre como outra empresa.' } });
-      }
-      const campos = [
-        p.tipoDocumento, cifrar(p.documento), indiceCego(p.documento), p.nome, p.municipioIbge, p.opSimpNac, p.regEspTrib ?? '0',
-        p.inscricaoMunicipal || null, cifrar({ email: p.email || null, fone: p.fone || null }), p.serieDps || '1', p.ambiente || 'producao_restrita',
-        JSON.stringify(p.fiscal || {}), agora(),
-      ];
-      if (atual) {
-        await db.run(`UPDATE prestadores SET tipo_documento=?, documento_cifrado=?, documento_indice=?, nome=?, municipio_ibge=?, op_simp_nac=?, reg_esp_trib=?,
-          inscricao_municipal=?, contato_cifrado=?, serie_dps=?, ambiente=?, config_fiscal=?, atualizado_em=?, versao=versao+1 WHERE id=?`, ...campos, atual.id);
-        return atual.id;
-      }
-      const id = novoId();
-      await db.run(`INSERT INTO prestadores (tipo_documento, documento_cifrado, documento_indice, nome, municipio_ibge, op_simp_nac, reg_esp_trib,
-        inscricao_municipal, contato_cifrado, serie_dps, ambiente, config_fiscal, atualizado_em, id, usuario_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ...campos, id, usuarioId, agora());
-      return id;
+      // Transação: dois cadastros do mesmo CNPJ ao mesmo tempo não podem passar juntos pela conferência abaixo.
+      return await db.transacao(async () => {
+        const atual = prestadorId ? await db.get('SELECT * FROM prestadores WHERE usuario_id = ? AND id = ?', usuarioId, prestadorId) : null;
+        if (prestadorId && !atual) throw new ErroApp(404, 'Empresa não encontrada.');
+        const outra = await db.get('SELECT id FROM prestadores WHERE usuario_id = ? AND documento_indice = ?', usuarioId, indiceCego(p.documento));
+        if (outra && outra.id !== atual?.id) throw new ErroApp(409, 'Este CNPJ já está cadastrado na sua conta.', { campos: { documento: 'Este CNPJ já está cadastrado na sua conta.' }, empresaId: outra.id });
+        if (atual && prestadorDe(atual).documento !== p.documento && (await db.all("SELECT * FROM notas WHERE prestador_id = ? AND situacao IN ('pendente','enviando')", atual.id)).some((n) => notaDe(n).contextoEmitente?.documento !== p.documento)) {
+          throw new ErroApp(409, 'Verifique as notas pendentes antes de mudar o CNPJ do perfil.');
+        }
+        // Com histórico fiscal (notas enviadas ou tomadas) ou certificado do CNPJ, o CNPJ não muda:
+        // o histórico e o certificado pertencem ao CNPJ antigo. Outro CNPJ = outra empresa.
+        if (atual && prestadorDe(atual).documento !== p.documento && (
+          // Rejeitada não conta: a própria rejeição (ex.: E0082) pode mandar corrigir o CNPJ.
+          await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao NOT IN ('rascunho','rejeitada') LIMIT 1", atual.id)
+          || await db.get('SELECT 1 FROM notas_tomadas WHERE prestador_id = ? LIMIT 1', atual.id)
+          || await db.get('SELECT 1 FROM certificados WHERE prestador_id = ? AND removido_em IS NULL LIMIT 1', atual.id))) {
+          throw new ErroApp(409, 'Esta empresa já tem notas ou certificado deste CNPJ e o CNPJ não pode ser trocado. Cadastre o novo CNPJ como outra empresa em Empresas › Adicionar empresa.',
+            { campos: { documento: 'O CNPJ não pode mudar depois de notas emitidas, notas tomadas ou certificado. Cadastre como outra empresa.' } });
+        }
+        const campos = [
+          p.tipoDocumento, cifrar(p.documento), indiceCego(p.documento), p.nome, p.municipioIbge, p.opSimpNac, p.regEspTrib ?? '0',
+          p.inscricaoMunicipal || null, cifrar({ email: p.email || null, fone: p.fone || null }), p.serieDps || '1', p.ambiente || 'producao_restrita',
+          JSON.stringify(p.fiscal || {}), agora(),
+        ];
+        if (atual) {
+          await db.run(`UPDATE prestadores SET tipo_documento=?, documento_cifrado=?, documento_indice=?, nome=?, municipio_ibge=?, op_simp_nac=?, reg_esp_trib=?,
+            inscricao_municipal=?, contato_cifrado=?, serie_dps=?, ambiente=?, config_fiscal=?, atualizado_em=?, versao=versao+1 WHERE id=?`, ...campos, atual.id);
+          return atual.id;
+        }
+        const id = novoId();
+        await db.run(`INSERT INTO prestadores (tipo_documento, documento_cifrado, documento_indice, nome, municipio_ibge, op_simp_nac, reg_esp_trib,
+          inscricao_municipal, contato_cifrado, serie_dps, ambiente, config_fiscal, atualizado_em, id, usuario_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ...campos, id, usuarioId, agora());
+        return id;
+      });
     },
     // Só sai da conta a empresa que nunca enviou nota à Receita (o histórico fiscal fica).
     async removerPrestador(usuarioId, id) {
