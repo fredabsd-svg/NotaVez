@@ -1,0 +1,324 @@
+// NF-e recebidas (mercadorias): notas que fornecedores emitiram contra o CNPJ da empresa ativa, trazidas da SEFAZ pela
+// ACBr API. Mostra o prazo de manifestação (90 dias da autorização; Ciência em 10) com contagem regressiva e cor,
+// e permite manifestar uma a uma ou em lote. Fica na aba "Tomadas", ao lado das NFS-e tomadas.
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, vazio, copiarTexto } from '../ui.js';
+import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
+import { ir } from '../app.js';
+
+const TIPOS = {
+  210210: { nome: 'Ciência da Operação', botao: 'Ciência', justificativa: 'nao', conclusiva: false,
+    efeito: 'Declara que a empresa sabe da nota, sem confirmá-la. Libera o XML completo e o DANFE, mas não encerra a pendência.' },
+  210200: { nome: 'Confirmação da Operação', botao: 'Confirmar', justificativa: 'nao', conclusiva: true,
+    efeito: 'Confirma que a operação ocorreu como descrita. Depois disso o emitente não pode mais cancelar a nota.' },
+  210220: { nome: 'Desconhecimento da Operação', botao: 'Desconhecer', justificativa: 'opcional', conclusiva: true,
+    efeito: 'Declara que a empresa não pediu esta operação (por exemplo, uso indevido do CNPJ: nota fria).' },
+  210240: { nome: 'Operação não Realizada', botao: 'Não realizada', justificativa: 'obrigatoria', conclusiva: true,
+    efeito: 'Reconhece a participação, mas declara que a operação não ocorreu como descrita (mercadoria devolvida, pedido cancelado).' },
+};
+const MANIFESTACAO = {
+  sem_manifestacao: ['Sem manifestação', 'marcador-alerta'], ciencia: ['Ciência (falta a conclusiva)', 'marcador-alerta'],
+  confirmada: ['Confirmada', 'marcador-ok'], desconhecida: ['Desconhecida', 'marcador-erro'], nao_realizada: ['Operação não realizada', 'marcador'],
+  cancelada: ['Sem manifestação a fazer', 'marcador'],
+};
+const FILTROS = [['pendentes', 'A manifestar'], ['vencidas', 'Prazo vencido'], ['ciencia', 'Só com ciência'], ['concluidas', 'Manifestadas'], ['canceladas', 'Canceladas'], ['todas', 'Todas']];
+const PRAZOS = [['', 'Qualquer prazo'], ['5', 'Vence em até 5 dias'], ['15', 'Vence em até 15 dias'], ['30', 'Vence em até 30 dias']];
+const INTERVALOS = [1, 2, 3, 4, 6, 8, 12, 24];
+const NORMA = 'Ajuste SINIEF 14/2026';
+
+const documentoFormatado = (d) => (d && d.length === 14 ? d.replace(/^(\w{2})(\w{3})(\w{3})(\w{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d || '');
+const seloNota = (n) => h('span', { class: `situacao s-${n.cancelada ? 'cancelada' : 'normal'}` }, n.cancelada ? 'Cancelada pelo emitente' : 'Autorizada');
+const seloManifestacao = (n) => { const [t, c] = MANIFESTACAO[n.situacao] || [n.situacao, 'marcador']; return h('span', { class: `marcador ${c}` }, n.emAndamento ? 'Manifestação em processamento' : t); };
+
+// "Faltam 9 dias", "Vence hoje", "Vencida há 3 dias", com a cor da faixa (até 15 dias: atenção; até 5: urgente).
+export function textoPrazo(dias) {
+  if (dias === null || dias === undefined) return null;
+  if (dias < 0) return `Vencida há ${plural(-dias, 'dia', 'dias')}`;
+  if (dias === 0) return 'Vence hoje';
+  return `Faltam ${plural(dias, 'dia', 'dias')}`;
+}
+const seloPrazo = (n) => (n.diasRestantes === null || n.diasRestantes === undefined ? null
+  : h('span', { class: `prazo prazo-${n.faixaPrazo}`, title: n.limiteConclusiva ? `Prazo da manifestação conclusiva: até ${data(n.limiteConclusiva)}` : undefined }, textoPrazo(n.diasRestantes)));
+
+async function baixar(url, nomePadrao, { abrir = false } = {}) {
+  const r = await fetch(url, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || 'Não foi possível obter o arquivo agora.');
+  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '')?.[1] || nomePadrao;
+  const blob = await r.blob();
+  const link = URL.createObjectURL(blob);
+  if (abrir) window.open(link, '_blank', 'noopener');
+  else { const a = h('a', { href: link, download: nome }); document.body.append(a); a.click(); a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(link), 60_000);
+}
+
+// Alternância entre NFS-e tomadas e NF-e recebidas (mesma aba).
+export function trocaRecebidas(atual) {
+  return h('div', { class: 'filtro-abas troca-recebidas', role: 'group', 'aria-label': 'Tipo de nota recebida' },
+    h('a', { href: '#/tomadas', 'aria-current': atual === 'nfse' ? 'page' : null, class: atual === 'nfse' ? 'ativa' : '' }, 'NFS-e (serviços)'),
+    h('a', { href: '#/nfe-recebidas', 'aria-current': atual === 'nfe' ? 'page' : null, class: atual === 'nfe' ? 'ativa' : '' }, 'NF-e (mercadorias)'));
+}
+
+// ----------------------------------------------------------------- ativação (empresa ainda sem a busca de NF-e)
+function telaAtivacao(estado, { reabrir }) {
+  const pend = estado.pendencias || [];
+  const email = campo({ rotulo: 'E-mail da empresa', ajuda: 'A ACBr exige um e-mail no cadastro da empresa.', tipo: 'email', valor: estado.email || '', atributos: { autocomplete: 'email' } });
+  const ambiente = campo({ rotulo: 'Ambiente', valor: estado.ambiente || 'producao', opcoes: [['producao', 'Produção (notas reais dos fornecedores)'], ['homologacao', 'Homologação (testes)']] });
+  const intervalo = campo({ rotulo: 'Buscar na SEFAZ a cada', valor: String(estado.intervaloHoras || 24), opcoes: INTERVALOS.map((x) => [String(x), x === 1 ? '1 hora' : `${x} horas`]),
+    ajuda: 'A ACBr consulta a SEFAZ sozinha nesse intervalo (nunca menos de 1 hora, para evitar bloqueio por consumo indevido).' });
+  const ciencia = h('input', { type: 'checkbox', id: 'nfe-ciencia-auto', checked: !!estado.cienciaAutomatica });
+  const botao = h('button', { class: 'btn btn-primario', type: 'submit', disabled: pend.length > 0 }, estado.configurada ? 'Salvar e ativar' : 'Ativar a busca de NF-e');
+  const erro = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
+  const form = h('form', { novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    botao.disabled = true; erro.hidden = true;
+    try {
+      await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, email: email.entrada.value.trim(), ambiente: ambiente.entrada.value,
+        intervaloHoras: Number(intervalo.entrada.value), cienciaAutomatica: ciencia.checked });
+      aviso('Busca de NF-e ativada. As notas aparecem aqui depois da primeira consulta da ACBr à SEFAZ.', 7000);
+      reabrir();
+    } catch (err) {
+      if (err instanceof ErroApi && err.dados?.campos?.email) email.erro(err.dados.campos.email);
+      erro.textContent = err.message; erro.hidden = false;
+    } finally { botao.disabled = pend.length > 0; }
+  } }, email, ambiente, intervalo,
+  h('label', { class: 'caixa', for: 'nfe-ciencia-auto' }, ciencia, h('span', {}, h('strong', {}, 'Ciência da Operação automática'),
+    h('span', { class: 'ajuda' }, 'Registra a Ciência sozinha em toda nota que chegar: libera o XML completo e o DANFE. Não é a manifestação definitiva (confirmação ou desconhecimento), que continua com você. Cada Ciência consome 1 crédito da ACBr.'))),
+  erro, botao);
+  return h('div', {},
+    h('section', { class: 'cartao' },
+      h('h2', { style: 'font-size:19px;margin-top:0' }, 'NF-e recebidas (mercadorias)'),
+      h('p', {}, 'O app traz da SEFAZ, pela ACBr, as NF-e emitidas contra o CNPJ desta empresa: mostra o prazo de manifestação de cada uma e permite manifestar uma a uma ou em lote.'),
+      h('p', { class: 'suave' }, `Prazos (${NORMA}): a manifestação conclusiva vai até 90 dias da autorização da NF-e e a Ciência, até 10 dias. Sem manifestação conclusiva no prazo, a operação passa a valer como confirmada, inclusive uma nota fria contra o CNPJ.`)),
+    pend.length ? h('section', { class: 'cartao cartao-alerta', role: 'status' }, h('strong', {}, 'Antes de ativar:'),
+      h('ul', {}, pend.map((p) => h('li', {}, p.texto))),
+      pend.some((p) => p.id.startsWith('certificado')) ? h('a', { class: 'btn btn-pequeno', href: '#/perfil?secao=certificado' }, 'Abrir o certificado da empresa') : null) : null,
+    h('section', { class: 'cartao' }, h('h3', { style: 'margin-top:0' }, 'Configurar a busca'), form));
+}
+
+// ----------------------------------------------------------------- lista
+export async function lista(_, query) {
+  const situacao = FILTROS.some(([v]) => v === query.situacao) ? query.situacao : 'pendentes';
+  const vence = PRAZOS.some(([v]) => v && v === query.vence) ? query.vence : '';
+  let termo = query.q || '';
+  const qs = new URLSearchParams({ situacao, porPagina: '500', ...(vence ? { vence } : {}) });
+  const dados = await api('GET', `/api/nfe/recebidas?${qs}`);
+  const estado = dados.estado;
+  const reabrir = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  const rota = (mudar = {}) => { const p = new URLSearchParams({ situacao, ...(vence ? { vence } : {}), ...(termo ? { q: termo } : {}), ...mudar }); for (const [k, v] of [...p]) if (!v) p.delete(k); return `/nfe-recebidas?${p}`; };
+
+  if (!estado.ativa) {
+    return { titulo: 'Tomadas', aba: 'tomadas', node: h('div', {}, trocaRecebidas('nfe'), telaAtivacao(estado, { reabrir })) };
+  }
+
+  // Leitura do que a ACBr já trouxe (não consome créditos) e busca imediata na SEFAZ (consome).
+  const atualizar = h('button', { class: 'btn btn-pequeno', type: 'button', onclick: async () => {
+    atualizar.disabled = true; atualizar.textContent = 'Atualizando…';
+    try {
+      const { resultado: r } = await api('POST', '/api/nfe/recebidas/atualizar', {});
+      aviso(r.situacao === 'em_andamento' ? 'Uma atualização já está em andamento.' : r.documentosNovos ? `${plural(r.documentosNovos, 'documento novo', 'documentos novos')}.` : 'Nada novo desde a última leitura.');
+      reabrir();
+    } catch (e) { aviso(e.message, 7000); atualizar.disabled = false; atualizar.textContent = 'Atualizar'; }
+  } }, icone(ICONES.atualizar), 'Atualizar');
+  const buscarSefaz = h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: async () => {
+    if (!confirm('Pedir à SEFAZ agora as notas novas desta empresa? Consome créditos da ACBr. A SEFAZ só aceita uma consulta por hora para cada CNPJ.')) return;
+    buscarSefaz.disabled = true;
+    try {
+      const { resultado: r } = await api('POST', '/api/nfe/recebidas/buscar-sefaz', {});
+      aviso(r.status === 'concluido' ? (r.documentos ? `${plural(r.documentos, 'documento recebido', 'documentos recebidos')} da SEFAZ.` : 'A SEFAZ não tinha notas novas.') : `SEFAZ: ${r.motivo || r.status}`, 7000);
+      reabrir();
+    } catch (e) { aviso(e.message, 8000); buscarSefaz.disabled = false; }
+  } }, 'Buscar na SEFAZ agora');
+
+  const abas = h('div', { class: 'filtro-abas', role: 'group', 'aria-label': 'Filtrar por situação' },
+    FILTROS.map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(v === situacao), onclick: () => ir(rota({ situacao: v }), { substituir: true }) },
+      t, dados.totais?.[v] ? h('span', { class: 'contagem' }, ` ${dados.totais[v]}`) : null)));
+  const filtroPrazo = campo({ rotulo: 'Prazo', rotuloOculto: true, valor: vence, opcoes: PRAZOS, onchange: (e) => ir(rota({ vence: e.target.value }), { substituir: true }) });
+  const busca = campo({ rotulo: 'Pesquisar NF-e', rotuloOculto: true, valor: termo,
+    atributos: { type: 'search', autocomplete: 'off', placeholder: 'Buscar fornecedor, CNPJ, número ou chave' },
+    oninput: (e) => { termo = e.target.value; mostrar(); } });
+  busca.classList.add('busca-icone');
+
+  // Seleção para manifestar em lote (só as notas que ainda aceitam manifestação).
+  const selecionadas = new Set();
+  const contador = h('p', { class: 'suave', role: 'status' });
+  const ul = h('ul', { class: 'lista lista-nfe', 'aria-live': 'polite' });
+  const semItens = h('div');
+  let visiveis = [];
+  const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+  const barra = h('div', { class: 'barra-lote rodape-fixo', hidden: true });
+  const progresso = h('p', { class: 'suave', role: 'status', 'aria-live': 'polite' });
+  function atualizarBarra() {
+    const n = selecionadas.size;
+    barra.hidden = n === 0;
+    if (!n) return;
+    const notas = dados.notas.filter((x) => selecionadas.has(x.id));
+    const comum = Object.keys(TIPOS).filter((c) => notas.every((x) => x.possiveis.includes(c)));
+    barra.replaceChildren(
+      h('p', { class: 'barra-lote-titulo' }, h('strong', {}, plural(n, 'nota selecionada', 'notas selecionadas')),
+        h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: () => { selecionadas.clear(); mostrar(); atualizarBarra(); } }, 'Limpar')),
+      h('div', { class: 'barra-lote-acoes' }, comum.length ? comum.map((c) => h('button', { class: `btn btn-pequeno${c === '210200' ? ' btn-primario' : ''}`, type: 'button', onclick: () => manifestarLote(c, notas) }, TIPOS[c].botao))
+        : h('span', { class: 'suave' }, 'As notas escolhidas não aceitam a mesma manifestação.')),
+      progresso);
+  }
+
+  async function manifestarLote(codigo, notas) {
+    const t = TIPOS[codigo];
+    let justificativa = '';
+    if (t.justificativa === 'obrigatoria') {
+      justificativa = (prompt(`${t.nome}: escreva a justificativa (de 15 a 255 caracteres). Ela vai igual para as ${notas.length} notas.`) || '').trim();
+      if (justificativa.length < 15) { aviso('A justificativa precisa ter ao menos 15 caracteres. Nada foi enviado.'); return; }
+    }
+    if (!confirm(`Registrar "${t.nome}" em ${plural(notas.length, 'nota', 'notas')}? ${t.efeito} Cada manifestação consome 1 crédito da ACBr.`)) return;
+    for (const b of barra.querySelectorAll('button')) b.disabled = true;
+    const falhas = [];
+    let ok = 0;
+    for (const [i, n] of notas.entries()) {
+      progresso.textContent = `Enviando ${i + 1} de ${notas.length}… Não feche o app.`;
+      try { await api('POST', `/api/nfe/recebidas/${n.id}/manifestar`, { tipoEvento: codigo, ...(justificativa ? { justificativa } : {}) }); ok++; }
+      catch (e) { falhas.push(`${n.emitente.nome || 'Fornecedor'} (NF-e ${n.numero || chaveFormatada(n.chaveAcesso).slice(0, 14)}…): ${e.message}`); }
+    }
+    selecionadas.clear();
+    aviso(`${plural(ok, 'manifestação registrada', 'manifestações registradas')}${falhas.length ? `; ${plural(falhas.length, 'recusada', 'recusadas')}` : ''}.`, 8000);
+    if (falhas.length) alert(`Não registradas:\n\n${falhas.join('\n')}`);
+    reabrir();
+  }
+
+  const item = (n) => {
+    const pode = n.possiveis.length > 0;
+    const cx = pode ? h('input', { type: 'checkbox', 'aria-label': `Selecionar a NF-e de ${n.emitente.nome || 'fornecedor'} de ${moeda(n.valor)}`, checked: selecionadas.has(n.id),
+      onchange: (e) => { if (e.target.checked) selecionadas.add(n.id); else selecionadas.delete(n.id); atualizarBarra(); } }) : h('span', { class: 'nfe-sem-selecao', 'aria-hidden': 'true' });
+    return h('li', { class: 'nfe-item' }, cx,
+      h('a', { class: `linha-nfe${n.cancelada ? ' cancelada' : ''}`, href: `#/nfe-recebidas/${n.id}` },
+        h('span', { class: 'nfe-emitente' }, h('strong', {}, n.emitente.nome || 'Fornecedor'), h('small', {}, [documentoFormatado(n.emitente.documento), n.numero ? `NF-e nº ${n.numero}` : null].filter(Boolean).join(' · '))),
+        h('span', { class: 'nfe-data' }, data(n.dataEmissao || n.dataAutorizacao)),
+        h('span', { class: 'marcadores' }, seloNota(n), seloManifestacao(n)),
+        h('span', { class: 'nfe-prazo' }, seloPrazo(n)),
+        h('span', { class: 'nfe-valor' }, moeda(n.valor))));
+  };
+
+  function mostrar() {
+    const s = semAcento(termo).trim();
+    const dig = s.replace(/[^0-9a-z]/g, '');
+    visiveis = dados.notas.filter((n) => !s || semAcento(n.emitente.nome).includes(s)
+      || (dig.length >= 3 && [n.emitente.documento, n.chaveAcesso, n.numero].some((x) => String(x || '').toLowerCase().includes(dig))));
+    contador.textContent = plural(visiveis.length, 'nota', 'notas');
+    ul.replaceChildren(...visiveis.slice(0, 300).map(item));
+    semItens.replaceChildren(...(visiveis.length ? [] : [dados.notas.length
+      ? vazio({ icone: ICONES.busca, titulo: 'Nenhuma NF-e encontrada', texto: 'Confira o fornecedor, o CNPJ, o número ou a chave digitados.' })
+      : vazio({ icone: ICONES.recebida, titulo: situacao === 'pendentes' ? 'Nenhuma NF-e a manifestar' : 'Nenhuma NF-e neste filtro',
+        texto: dados.totais?.todas ? 'Escolha outro filtro para ver as demais notas.' : 'As notas aparecem depois da primeira consulta da ACBr à SEFAZ. Toque em "Atualizar" para ler o que já chegou.' })]));
+  }
+  mostrar();
+
+  const avisoErro = estado.ultimoErro ? h('p', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'Última leitura falhou: '), estado.ultimoErro,
+    estado.ultimoErroEm ? h('span', { class: 'suave' }, ` (${dataHora(estado.ultimoErroEm)})`) : null) : null;
+  const urgentes = (dados.totais?.pendentes || 0) && dados.notas.filter((n) => n.faixaPrazo === 'urgente').length;
+
+  return {
+    titulo: 'Tomadas', aba: 'tomadas',
+    node: h('div', {},
+      trocaRecebidas('nfe'),
+      h('p', { class: 'resumo-lista' }, h('span', {}, estado.ultimaSincronizacaoEm ? `Lido da ACBr em ${dataHora(estado.ultimaSincronizacaoEm)} · a ACBr consulta a SEFAZ a cada ${plural(estado.intervaloHoras, 'hora', 'horas')}.` : 'Ainda não lido da ACBr.'),
+        atualizar, buscarSefaz),
+      avisoErro,
+      estado.certificadoDesatualizado ? h('p', { class: 'cartao cartao-alerta' }, 'O certificado da empresa mudou: ele é enviado à ACBr na próxima atualização.') : null,
+      urgentes ? h('p', { class: 'alerta-linha', role: 'alert' }, h('span', {}, `${plural(urgentes, 'nota vence', 'notas vencem')} em até 5 dias. Sem manifestação conclusiva, a operação passa a valer como confirmada.`)) : null,
+      abas,
+      h('div', { class: 'filtros-linha' }, busca, filtroPrazo),
+      contador,
+      h('div', { class: 'cab-nfe', 'aria-hidden': 'true' }, h('span'), h('span', {}, 'Fornecedor'), h('span', {}, 'Emissão'), h('span', {}, 'Situação'), h('span', {}, 'Prazo'), h('span', {}, 'Valor')),
+      ul, semItens,
+      h('p', { class: 'suave nota-rodape' }, `Prazo: dias que faltam para a manifestação conclusiva, que vai até 90 dias da autorização da NF-e (${NORMA}, desde 01/06/2026). A Ciência vai até 10 dias e não encerra a pendência. Sem manifestação conclusiva no prazo, a operação passa a valer como confirmada.`),
+      h('details', {}, h('summary', {}, 'Configuração da busca'), telaAtivacao(estado, { reabrir }).lastChild,
+        h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {
+          if (!confirm('Desligar a busca de NF-e desta empresa? As notas já lidas continuam aqui.')) return;
+          try { await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: false, ambiente: estado.ambiente, intervaloHoras: estado.intervaloHoras }); aviso('Busca de NF-e desligada.'); reabrir(); } catch (e) { aviso(e.message); }
+        } }, 'Desligar a busca de NF-e')),
+      barra),
+  };
+}
+
+// ----------------------------------------------------------------- detalhe
+export async function detalhe({ id }) {
+  const { detalhe: d } = await api('GET', `/api/nfe/recebidas/${encodeURIComponent(id)}`);
+  const n = d.nota;
+  const reabrir = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  const linha = (rotulo, ...valor) => h('div', {}, h('dt', {}, rotulo), h('dd', {}, ...valor));
+
+  const alertaPrazo = n.diasRestantes === null ? null : h('div', { class: `cartao ${n.diasRestantes < 0 ? 'cartao-erro' : n.faixaPrazo === 'normal' ? '' : 'cartao-alerta'}`, role: n.faixaPrazo === 'normal' ? null : 'alert' },
+    h('p', { style: 'margin:0' }, n.diasRestantes < 0
+      ? `O prazo de 90 dias da autorização para a manifestação conclusiva venceu há ${plural(-n.diasRestantes, 'dia', 'dias')}. Sem ela, a operação passa a valer como confirmada (${NORMA}).`
+      : `${textoPrazo(n.diasRestantes)}${n.limiteConclusiva ? ` (até ${data(n.limiteConclusiva)})` : ''} para a manifestação conclusiva: confirmação, desconhecimento ou operação não realizada. Sem ela, a operação passa a valer como confirmada (${NORMA}).`));
+
+  // Ações de manifestação possíveis.
+  const erro = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
+  const justificativa = campo({ rotulo: 'Justificativa', area: true, ajuda: 'De 15 a 255 caracteres. Obrigatória em "Operação não Realizada"; opcional no "Desconhecimento".', atributos: { maxlength: 255, rows: 3 } });
+  const precisaJust = n.possiveis.some((c) => TIPOS[c].justificativa !== 'nao');
+  const acoes = n.possiveis.map((c) => {
+    const t = TIPOS[c];
+    const b = h('button', { class: `btn${c === '210200' ? ' btn-primario' : c === '210220' ? ' btn-perigo' : ''}`, type: 'button', onclick: async () => {
+      const j = justificativa.entrada.value.trim();
+      if (t.justificativa === 'obrigatoria' && j.length < 15) { justificativa.erro('Escreva a justificativa (de 15 a 255 caracteres).'); justificativa.entrada.focus(); return; }
+      if (!confirm(`Registrar "${t.nome}"? ${t.efeito} Consome 1 crédito da ACBr.`)) return;
+      erro.hidden = true;
+      for (const x of acoesEl.querySelectorAll('button')) x.disabled = true;
+      try {
+        const { manifestacao: m } = await api('POST', `/api/nfe/recebidas/${n.id}/manifestar`, { tipoEvento: c, ...(t.justificativa !== 'nao' && j ? { justificativa: j } : {}) });
+        aviso(m.situacao === 'registrado' ? `${t.nome} registrada na SEFAZ.` : m.situacao === 'pendente' ? 'Enviada. A SEFAZ ainda está processando: a situação aparece aqui em instantes.' : `Situação: ${m.situacao}. ${m.motivoStatus || ''}`, 7000);
+        reabrir();
+      } catch (e) {
+        if (e instanceof ErroApi && e.dados?.campos?.justificativa) justificativa.erro(e.dados.campos.justificativa);
+        erro.textContent = e.message; erro.hidden = false;
+        for (const x of acoesEl.querySelectorAll('button')) x.disabled = false;
+      }
+    } }, t.nome);
+    return h('div', { class: 'acao-manifestacao' }, b, h('p', { class: 'suave' }, t.efeito));
+  });
+  const acoesEl = h('div', {}, ...acoes);
+  const cienciaForaDoPrazo = n.possiveis.includes('210210') && !n.cienciaNoPrazo;
+
+  const docs = d.documentos.filter((x) => x.tipoDocumento === 'nota');
+  const eventos = d.documentos.filter((x) => x.tipoDocumento === 'evento');
+  const completa = docs.find((x) => x.temPdf);
+  const nomesEvento = { 110110: 'Carta de Correção', 110111: 'Cancelamento pelo emitente', 110112: 'Cancelamento por substituição', 210200: 'Confirmação da Operação',
+    210210: 'Ciência da Operação', 210220: 'Desconhecimento da Operação', 210240: 'Operação não Realizada' };
+
+  const buscarCompleta = !completa && !n.cancelada ? h('button', { class: 'btn btn-texto', type: 'button', onclick: async () => {
+    if (!confirm('Pedir à SEFAZ a NF-e completa desta chave? Consome créditos da ACBr. Normalmente ela chega sozinha na próxima leitura depois da Ciência.')) return;
+    try { const { resultado: r } = await api('POST', '/api/nfe/recebidas/buscar-sefaz', { documentoId: n.id }); aviso(r.motivo || 'Consulta feita.', 6000); reabrir(); } catch (e) { aviso(e.message, 7000); }
+  } }, 'Buscar a NF-e completa na SEFAZ') : null;
+
+  return {
+    titulo: n.numero ? `NF-e nº ${n.numero}` : 'NF-e recebida', aba: 'tomadas', voltar: true,
+    node: h('div', { class: 'form-estreito' },
+      h('div', { class: 'marcadores', style: 'margin:0 0 var(--esp-3)' }, seloNota(n), seloManifestacao(n), seloPrazo(n), d.ambiente === 'homologacao' ? h('span', { class: 'marcador' }, 'Homologação') : null),
+      n.cancelada ? h('p', { class: 'cartao cartao-erro' }, 'O emitente cancelou esta nota. Não há manifestação a fazer. Se ela já foi lançada, estorne o lançamento.') : null,
+      alertaPrazo,
+      h('dl', { class: 'dados cartao' },
+        linha('Fornecedor (emitente)', n.emitente.nome || '—', h('br'), h('span', { class: 'suave' }, [documentoFormatado(n.emitente.documento), n.emitente.ie ? `IE ${n.emitente.ie}` : null].filter(Boolean).join(' · '))),
+        linha('Valor total', moeda(n.valor)),
+        linha('Emissão', dataHora(n.dataEmissao)),
+        linha('Autorização', dataHora(n.dataAutorizacao)),
+        d.numeroProtocolo ? linha('Protocolo', d.numeroProtocolo) : null,
+        linha('Chave de acesso', h('span', { class: 'chave' }, chaveFormatada(n.chaveAcesso)),
+          h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: (e) => copiarTexto(n.chaveAcesso, e.currentTarget) }, icone(ICONES.copiar), 'Copiar chave'))),
+      n.possiveis.length ? h('section', { 'aria-labelledby': 'h-manif' },
+        h('h3', { id: 'h-manif' }, 'Manifestação do destinatário'),
+        h('p', { class: 'suave' }, 'A Ciência (até 10 dias da autorização) libera o XML completo, mas não encerra a pendência: registre a manifestação conclusiva em até 90 dias da autorização.'),
+        cienciaForaDoPrazo ? h('p', { class: 'cartao cartao-alerta' }, `O prazo da Ciência (10 dias da autorização) terminou${d.limiteCiencia ? ` em ${data(d.limiteCiencia)}` : ''}: a SEFAZ pode recusá-la, e o envio consome crédito. A manifestação conclusiva continua possível${n.diasRestantes >= 0 ? ` até ${data(n.limiteConclusiva)}` : ''}.`) : null,
+        precisaJust ? justificativa : null, acoesEl, erro) : null,
+      h('section', { 'aria-labelledby': 'h-arq' },
+        h('h3', { id: 'h-arq' }, 'Arquivos'),
+        h('div', { class: 'acoes-par' },
+          completa ? h('button', { class: 'btn', type: 'button', onclick: () => baixar(`/api/nfe/documentos/${completa.id}/pdf`, 'DANFE.pdf', { abrir: true }).catch((e) => aviso(e.message)) }, icone(ICONES.documento), 'Ver DANFE') : null,
+          h('button', { class: 'btn', type: 'button', onclick: () => baixar(`/api/nfe/documentos/${(completa || docs[0]).id}/xml`, 'NFe.xml').catch((e) => aviso(e.message)) }, icone(ICONES.baixar), completa ? 'Baixar XML' : 'Baixar XML (resumo)')),
+        completa ? null : h('p', { class: 'suave' }, 'Por enquanto só o resumo da nota chegou. O XML completo e o DANFE ficam disponíveis depois da Ciência ou da Confirmação.'),
+        buscarCompleta),
+      eventos.length || d.manifestacoes.length ? h('details', { open: d.manifestacoes.some((m) => m.situacao !== 'registrado') },
+        h('summary', {}, 'Eventos e manifestações'),
+        h('ul', { class: 'lista-simples' },
+          d.manifestacoes.map((m) => h('li', { class: 'suave', style: 'margin:6px 0' }, `${dataHora(m.dataRegistro || m.criadoEm)} · ${m.nome}${m.automatica ? ' (automática ou fora do app)' : ''}: ${m.situacao}${m.numeroProtocolo ? ` · protocolo ${m.numeroProtocolo}` : ''}${m.motivoStatus && m.situacao !== 'registrado' ? ` · ${m.motivoStatus}` : ''}`)),
+          eventos.filter((e) => !String(e.tipoEvento).startsWith('2102')).map((e) => h('li', { class: 'suave', style: 'margin:6px 0' }, `${dataHora(e.dataEvento || e.dataAutorizacao)} · ${nomesEvento[e.tipoEvento] || `Evento ${e.tipoEvento}`}`)))) : null,
+      h('a', { class: 'btn btn-texto', href: '#/nfe-recebidas' }, 'Voltar às NF-e recebidas')),
+  };
+}

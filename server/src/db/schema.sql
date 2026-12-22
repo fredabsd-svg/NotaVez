@@ -359,3 +359,89 @@ CREATE TABLE IF NOT EXISTS email_oauth_fluxos (
   voltar TEXT,
   expira_em TEXT NOT NULL
 );
+
+-- NF-e recebidas (mercadorias): a empresa é a DESTINATÁRIA. A ACBr API consulta a SEFAZ (distribuição de DF-e)
+-- com o certificado A1 da própria empresa; aqui ficam a configuração, os documentos lidos e as manifestações.
+-- Chave de acesso, emitente e XML ficam cifrados (a chave tem índice cego para juntar nota, eventos e manifestações).
+CREATE TABLE IF NOT EXISTS nfe_distribuicao (
+  prestador_id TEXT PRIMARY KEY REFERENCES prestadores(id) ON DELETE CASCADE,
+  ativa INTEGER NOT NULL DEFAULT 0,
+  ambiente TEXT NOT NULL DEFAULT 'producao',  -- producao | homologacao (notas de fornecedores existem na produção)
+  ciencia_automatica INTEGER NOT NULL DEFAULT 0,
+  intervalo_horas INTEGER NOT NULL DEFAULT 24,
+  cadastro_cifrado TEXT,             -- {email, fone, ie, endereco} enviados no cadastro da empresa na ACBr
+  empresa_cadastrada_em TEXT,
+  certificado_enviado_id TEXT,
+  certificado_enviado_em TEXT,
+  configurada_em TEXT,
+  ultima_sincronizacao_em TEXT,
+  ultimo_nsu BIGINT NOT NULL DEFAULT 0,
+  cursor TEXT,                       -- {nsu, pular, maiorNsu}: leitura longa que continua na próxima rodada
+  sincronizando_ate TEXT,
+  ultimo_erro_cifrado TEXT,
+  ultimo_erro_em TEXT,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nfe_documentos (
+  id TEXT PRIMARY KEY,
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  ambiente TEXT NOT NULL,
+  acbr_id TEXT NOT NULL,
+  nsu BIGINT,
+  esquema TEXT NOT NULL,             -- resNFe, procNFe, resEvento, procEventoNFe (com a versão)
+  tipo_documento TEXT NOT NULL,      -- nota | evento
+  resumo INTEGER NOT NULL DEFAULT 0,
+  chave_cifrada TEXT,
+  chave_indice TEXT,
+  tipo_evento TEXT,
+  numero_sequencial INTEGER,
+  data_evento TEXT,
+  data_autorizacao TEXT,             -- dhRecbto: autorização da NF-e (início dos prazos de manifestação)
+  data_emissao TEXT,
+  tipo_nfe INTEGER,
+  valor TEXT,
+  dados_cifrados TEXT,               -- {emitenteDocumento, emitenteNome, emitenteIe, numeroProtocolo, digestValue}
+  xml_cifrado TEXT,
+  xml_sha256 TEXT,
+  xml_baixado_em TEXT,
+  recebido_em TEXT,
+  criado_em TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_documentos_acbr ON nfe_documentos(prestador_id, acbr_id);
+CREATE INDEX IF NOT EXISTS ix_nfe_documentos_chave ON nfe_documentos(prestador_id, chave_indice);
+-- Manifestação do destinatário. Gravada como 'enviando' ANTES de chamar a ACBr; o índice parcial impede duas iguais
+-- em andamento ou registradas (duplo clique, duas abas, lote repetido).
+CREATE TABLE IF NOT EXISTS nfe_manifestacoes (
+  id TEXT PRIMARY KEY,
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  ambiente TEXT NOT NULL,
+  chave_cifrada TEXT NOT NULL,
+  chave_indice TEXT NOT NULL,
+  tipo_evento TEXT NOT NULL,         -- 210210 ciência, 210200 confirmação, 210220 desconhecimento, 210240 não realizada
+  justificativa_cifrada TEXT,
+  situacao TEXT NOT NULL,            -- enviando | pendente | registrado | rejeitado | erro
+  acbr_id TEXT,
+  codigo_status INTEGER,
+  motivo_status TEXT,
+  numero_protocolo TEXT,
+  data_registro TEXT,
+  automatica INTEGER NOT NULL DEFAULT 0,
+  criado_por TEXT,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_acbr ON nfe_manifestacoes(acbr_id) WHERE acbr_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_manifestacoes_ativa ON nfe_manifestacoes(prestador_id, chave_indice, tipo_evento)
+  WHERE situacao IN ('enviando', 'pendente', 'registrado');
+CREATE INDEX IF NOT EXISTS ix_nfe_manifestacoes_chave ON nfe_manifestacoes(prestador_id, chave_indice);
+-- Token da ACBr API (OAuth2 client_credentials): a ACBr emite no máximo 4 por hora, então ele é guardado (cifrado)
+-- e compartilhado por todas as instâncias do servidor. Não é dado de conta: fica fora do backup.
+CREATE TABLE IF NOT EXISTS acbr_tokens (
+  chave TEXT PRIMARY KEY,
+  token_cifrado TEXT,
+  expira_em TEXT,
+  falha_em TEXT,
+  falha_mensagem TEXT,
+  atualizado_em TEXT NOT NULL
+);
