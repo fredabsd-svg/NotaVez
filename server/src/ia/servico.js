@@ -6,11 +6,13 @@ import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
 import { config } from '../config.js';
 import { PROVEDORES, validarBaseUrl } from './provedores.js';
-import { chamarModelo, listarModelos } from './adaptadores.js';
+import { chamarModelo, listarModelos, ErroParada } from './adaptadores.js';
 import { lerAnexos } from './anexos.js';
 import { DEFINICOES, criarFerramentas, emitirConfirmada } from './ferramentas.js';
 import { formatarDocumento } from '../util/documentos.js';
 import { SISTEMA_FIXO, montarContexto } from './prompt.js';
+import { passoAgora, passoFeito } from './passos.js';
+import { sugestoesDaEmpresa } from './sugestoes.js';
 import { resumoNota } from '../routes/notas.js';
 import { fiscalPadrao } from '../cadastro/lote-empresas.js';
 
@@ -22,20 +24,13 @@ const MAX_RESULTADO = 24_000;        // caracteres de cada resultado de ferramen
 const MAX_HISTORICO_ENVIADO = 160;   // entradas do histórico mandadas ao modelo
 const MAX_HISTORICO_GUARDADO = 400;
 const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const ESFORCO_PADRAO = 'high';       // sem escolha da pessoa: uma nota errada custa mais que alguns segundos a mais
+const CONVERSAS_POR_EMPRESA = 50;
+const CONVERSAS_POR_CONTA = 2000;
+const VIGIA_MS = 1_200;              // de quanto em quanto tempo confere se a pessoa tocou em "Parar"
+const PARAR = '#parar';              // acrescentado ao prazo da reserva: continua valendo como prazo na comparação
 
-const ROTULOS_FERRAMENTA = {
-  listar_empresas: 'Consultou as empresas da conta', contexto_empresa: 'Leu os parâmetros fiscais da empresa', buscar_clientes: 'Procurou clientes',
-  ver_cliente: 'Abriu o cadastro do cliente', consultar_cnpj: 'Consultou o CNPJ na base pública', cadastrar_cliente: 'Cadastrou um cliente',
-  editar_cliente: 'Alterou o cliente', excluir_cliente: 'Excluiu o cliente', editar_servico: 'Alterou o serviço', excluir_servico: 'Excluiu o serviço',
-  atualizar_parametros_fiscais: 'Atualizou os parâmetros fiscais',
-  listar_servicos: 'Consultou os serviços salvos', cadastrar_servico: 'Salvou um serviço', buscar_codigo_servico: 'Pesquisou o código de serviço',
-  detalhar_codigo_servico: 'Conferiu o código de serviço e o IBS/CBS', buscar_municipio: 'Procurou o município', listar_notas: 'Consultou as notas',
-  ver_nota: 'Abriu a nota', criar_rascunho: 'Criou um rascunho', alterar_rascunho: 'Ajustou o rascunho', validar_nota: 'Validou com as regras oficiais',
-  emitir_nota: 'Emissão da NFS-e', verificar_nota: 'Verificou a situação na Receita', clonar_nota: 'Clonou uma nota', descartar_rascunho: 'Descartou um rascunho',
-  resumo_faturamento: 'Calculou o faturamento', listar_notas_tomadas: 'Consultou as notas tomadas', sincronizar_receita: 'Buscou notas na Receita',
-};
-
-export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarModelos, prazoMs = PRAZO_MS, log = null } = {}) {
+export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarModelos, prazoMs = PRAZO_MS, vigiaMs = VIGIA_MS, log = null } = {}) {
   const { db, repo } = appCtx;
 
   // ---------------------------------------------------------- configuração
@@ -65,7 +60,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const def = PROVEDORES[provedor];
     if (!def) erros.provedor = 'Escolha um provedor.';
     const modelo = String(b.modelo || '').trim().slice(0, 120);
-    if (!/^[\w.:/@-]{2,120}$/.test(modelo)) erros.modelo = 'Informe o nome do modelo (ex.: claude-opus-5-5).';
+    if (!/^[\w.:/@-]{2,120}$/.test(modelo)) erros.modelo = 'Informe o nome do modelo (ex.: claude-opus-5-6).';
     let baseUrl = '';
     if (String(b.baseUrl || '').trim()) {
       baseUrl = validarBaseUrl(b.baseUrl, { permitirLocal: config.dev || config.demo });
@@ -125,13 +120,22 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     return { modelos, sugeridos: def.modelos, modeloPadrao: def.modeloPadrao };
   }
 
-  // Troca rápida de modelo (pelo chat), mantendo provedor e chave.
-  async function trocarModelo(usuarioId, modeloPedido, ip = null) {
-    const modelo = String(modeloPedido || '').trim().slice(0, 120);
-    if (!/^[\w.:/@-]{2,120}$/.test(modelo)) throw invalido('Escolha um modelo válido.');
-    const r = await db.run('UPDATE ia_config SET modelo = ?, atualizado_em = ? WHERE usuario_id = ?', modelo, agora(), usuarioId);
+  // Troca rápida pelo chat (modelo e/ou profundidade do raciocínio), mantendo provedor e chave.
+  async function trocarModelo(usuarioId, pedido, ip = null) {
+    const { modelo: modeloPedido, esforco } = pedido && typeof pedido === 'object' ? pedido : { modelo: pedido };
+    const mudar = {};
+    if (modeloPedido !== undefined) {
+      mudar.modelo = String(modeloPedido || '').trim().slice(0, 120);
+      if (!/^[\w.:/@-]{2,120}$/.test(mudar.modelo)) throw invalido('Escolha um modelo válido.');
+    }
+    if (esforco !== undefined) {
+      if (esforco !== '' && !ESFORCOS.includes(esforco)) throw invalido('Escolha uma profundidade de raciocínio válida.');
+      mudar.esforco = esforco || null;
+    }
+    if (!Object.keys(mudar).length) throw invalido('Escolha um modelo válido.');
+    const r = await db.run(`UPDATE ia_config SET ${Object.keys(mudar).map((k) => `${k} = ?`).join(', ')}, atualizado_em = ? WHERE usuario_id = ?`, ...Object.values(mudar), agora(), usuarioId);
     if (!r.changes) throw new ErroApp(409, 'Configure o assistente com a sua chave antes de trocar o modelo.', { codigo: 'IA_NAO_CONFIGURADA' });
-    await auditar(db, { usuarioId, acao: 'ia.modelo_trocado', detalhes: { modelo }, ip });
+    await auditar(db, { usuarioId, acao: 'ia.modelo_trocado', detalhes: mudar, ip });
     return await configPublica(usuarioId);
   }
 
@@ -161,20 +165,62 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const r = await db.run('UPDATE ia_conversas SET ocupada_ate = ? WHERE usuario_id = ? AND id = ? AND versao = ? AND (ocupada_ate IS NULL OR ocupada_ate <= ?)', ate, usuarioId, c.id, c.versao, agora());
     if (r.changes !== 1) throw new ErroApp(409, 'O assistente ainda está respondendo nesta conversa. Aguarde.');
     c.historico.push(...respostaInterrompida(c.historico));
-    return async () => { await db.run('UPDATE ia_conversas SET ocupada_ate = NULL WHERE usuario_id = ? AND id = ? AND ocupada_ate = ?', usuarioId, c.id, ate).catch((e) => log?.error?.(e)); };
+    return async () => { await db.run('UPDATE ia_conversas SET ocupada_ate = NULL WHERE usuario_id = ? AND id = ? AND ocupada_ate IN (?, ?)', usuarioId, c.id, ate, ate + PARAR).catch((e) => log?.error?.(e)); };
+  }
+
+  // A pessoa tocou em "Parar": o servidor que está respondendo (pode ser outra instância) lê o recado no banco.
+  async function parar(usuarioId, id) {
+    const r = await db.run(`UPDATE ia_conversas SET ocupada_ate = ocupada_ate || '${PARAR}' WHERE usuario_id = ? AND id = ? AND ocupada_ate > ? AND ocupada_ate NOT LIKE '%${PARAR}'`, usuarioId, String(id || ''), agora());
+    return r.changes === 1;
+  }
+  function vigiar(usuarioId, id) {
+    const controle = new AbortController();
+    let conferindo = false;
+    const conferir = async () => {
+      if (conferindo || controle.signal.aborted) return;
+      conferindo = true;
+      try { if ((await db.get('SELECT ocupada_ate FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, id))?.ocupada_ate?.endsWith(PARAR)) controle.abort(); } catch { /* confere de novo já já */ } finally { conferindo = false; }
+    };
+    const relogio = setInterval(conferir, vigiaMs);
+    relogio.unref?.();
+    return { sinal: controle.signal, conferir, encerrar: () => clearInterval(relogio) };
   }
 
   async function criarConversa(usuarioId, prestadorId) {
     const id = novoId();
     await db.run('INSERT INTO ia_conversas (id, usuario_id, prestador_id, titulo_cifrado, mensagens_cifradas, pendentes_cifrados, criado_em, atualizado_em) VALUES (?,?,?,?,?,?,?,?)',
       id, usuarioId, prestadorId || null, cifrar('Nova conversa'), cifrar([]), cifrar([]), agora(), agora());
-    // Guarda só as 50 conversas mais recentes da conta.
-    await db.run(`DELETE FROM ia_conversas WHERE usuario_id = ? AND id NOT IN (SELECT id FROM ia_conversas WHERE usuario_id = ? ORDER BY atualizado_em DESC LIMIT 50)`, usuarioId, usuarioId);
+    // Guarda as conversas mais recentes de CADA empresa (o escritório com dezenas de empresas não perde as de uma ao usar
+    // o assistente em outra) e joga fora as que foram abertas e nunca usadas.
+    await db.run(`DELETE FROM ia_conversas WHERE usuario_id = ? AND prestador_id IS NOT DISTINCT FROM ? AND id <> ? AND id NOT IN
+      (SELECT id FROM ia_conversas WHERE usuario_id = ? AND prestador_id IS NOT DISTINCT FROM ? ORDER BY atualizado_em DESC LIMIT ${CONVERSAS_POR_EMPRESA})`, usuarioId, prestadorId || null, id, usuarioId, prestadorId || null);
+    await db.run('DELETE FROM ia_conversas WHERE usuario_id = ? AND versao = 1 AND criado_em < ?', usuarioId, new Date(Date.now() - 86_400_000).toISOString());
+    await db.run(`DELETE FROM ia_conversas WHERE usuario_id = ? AND id <> ? AND id NOT IN (SELECT id FROM ia_conversas WHERE usuario_id = ? ORDER BY atualizado_em DESC LIMIT ${CONVERSAS_POR_CONTA})`, usuarioId, id, usuarioId);
     return id;
   }
 
-  const listarConversas = async (usuarioId) => (await db.all('SELECT id, prestador_id, titulo_cifrado, atualizado_em FROM ia_conversas WHERE usuario_id = ? ORDER BY atualizado_em DESC LIMIT 50', usuarioId))
-    .map((r) => ({ id: r.id, titulo: decifrar(r.titulo_cifrado) || 'Nova conversa', empresaId: r.prestador_id, atualizadoEm: r.atualizado_em }));
+  // `empresaId`: só as desta empresa (null = conversas sem empresa). Sem ele, as da conta inteira, com o nome da empresa.
+  // versao 1 = aberta e nunca usada: não aparece.
+  async function listarConversas(usuarioId, { empresaId } = {}) {
+    const daEmpresa = empresaId !== undefined;
+    const linhas = await db.all(`SELECT c.id, c.prestador_id, c.titulo_cifrado, c.atualizado_em, p.nome AS empresa_nome FROM ia_conversas c
+      LEFT JOIN prestadores p ON p.id = c.prestador_id AND p.usuario_id = c.usuario_id
+      WHERE c.usuario_id = ? AND c.versao > 1${daEmpresa ? ' AND c.prestador_id IS NOT DISTINCT FROM ?' : ''} ORDER BY c.atualizado_em DESC LIMIT ?`,
+    usuarioId, ...(daEmpresa ? [empresaId || null] : []), daEmpresa ? CONVERSAS_POR_EMPRESA : 500);
+    return linhas.map((r) => ({ id: r.id, titulo: decifrar(r.titulo_cifrado) || 'Nova conversa', empresaId: r.prestador_id, empresaNome: r.empresa_nome || null, atualizadoEm: r.atualizado_em }));
+  }
+
+  // Tudo o que a tela precisa para abrir, numa viagem só.
+  async function abertura(usuario, empresa) {
+    const cfg = await configPublica(usuario.id);
+    if (!cfg.configurado) return { config: cfg, conversas: [], emOutrasEmpresas: 0, sugestoes: [] };
+    const [conversas, outras, sugestoes] = await Promise.all([
+      listarConversas(usuario.id, { empresaId: empresa?.id || null }),
+      db.get('SELECT COUNT(*) AS n FROM ia_conversas WHERE usuario_id = ? AND versao > 1 AND prestador_id IS DISTINCT FROM ?', usuario.id, empresa?.id || null),
+      sugestoesDaEmpresa(repo, usuario.id, empresa).catch((e) => { log?.error?.(e); return []; }),
+    ]);
+    return { config: cfg, conversas, emOutrasEmpresas: Number(outras?.n || 0), sugestoes };
+  }
 
   async function removerConversa(usuarioId, id) {
     return (await db.run('DELETE FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, String(id || ''))).changes === 1;
@@ -194,25 +240,36 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
 
   async function visao(usuarioId, c) {
     const itens = [];
-    let ultimoAssistente = null;
+    let resposta = null; let perguntaEm = null;
+    const NOTAS_TOCADAS = ['criar_rascunho', 'alterar_rascunho', 'emitir_nota', 'verificar_nota', 'clonar_nota'];
     for (const m of c.historico) {
       if (m.papel === 'usuario') {
         itens.push({ tipo: 'usuario', texto: m.texto, ...(m.anexos?.length ? { anexos: m.anexos.map((a) => ({ nome: a.nome, tipo: a.tipo, detalhe: a.detalhe })) } : {}) });
-        ultimoAssistente = null;
-      } else if (m.papel === 'aviso') { itens.push({ tipo: 'aviso', texto: m.tela || m.texto }); ultimoAssistente = null; } else if (m.papel === 'assistente') {
-        if (!ultimoAssistente) { ultimoAssistente = { tipo: 'assistente', texto: '', acoes: [], notas: [] }; itens.push(ultimoAssistente); }
-        if (m.texto) ultimoAssistente.texto = ultimoAssistente.texto ? `${ultimoAssistente.texto}\n\n${m.texto}` : m.texto;
-        for (const ch of m.chamadas || []) ultimoAssistente.acoes.push({ ferramenta: ch.nome, rotulo: ROTULOS_FERRAMENTA[ch.nome] || ch.nome, id: ch.id });
-      } else if (m.papel === 'ferramentas' && ultimoAssistente) {
+        resposta = null; perguntaEm = m.em || null;
+      } else if (m.papel === 'aviso') { itens.push({ tipo: 'aviso', texto: m.tela || m.texto }); resposta = null; perguntaEm = null; } else if (m.papel === 'assistente') {
+        if (!resposta) { resposta = { tipo: 'assistente', texto: '', passos: [], acoes: [], notas: [] }; itens.push(resposta); }
+        for (const p of raciocinioDe(m)) resposta.passos.push({ tipo: 'pensamento', texto: p });
+        const { texto, opcoes } = separarOpcoes(m.texto);
+        // Uma frase curta antes de consultar ("Vou procurar o cliente") é andamento; o resto é resposta.
+        if (texto && m.chamadas?.length && texto.length <= 240 && !/\n\s*([-*|]|\d+[.)])/.test(texto)) resposta.passos.push({ tipo: 'comentario', texto });
+        else if (texto) resposta.texto = resposta.texto ? `${resposta.texto}\n\n${texto}` : texto;
+        resposta.opcoes = opcoes;
+        for (const ch of m.chamadas || []) resposta.passos.push({ tipo: 'ferramenta', id: ch.id, ferramenta: ch.nome, texto: passoAgora(ch.nome, ch.args), args: ch.args, semResultado: true });
+        if (m.modelo) resposta.modelo = m.modelo;
+        if (m.em && perguntaEm) resposta.segundos = Math.max(0, Math.round((Date.parse(m.em) - Date.parse(perguntaEm)) / 1000));
+      } else if (m.papel === 'ferramentas' && resposta) {
         for (const r of m.resultados) {
-          const acao = ultimoAssistente.acoes.find((a) => a.id === r.id);
-          if (acao) acao.erro = !!r.erro;
+          const passo = resposta.passos.findLast((p) => p.id === r.id);
+          if (passo) {
+            Object.assign(passo, r.passo || passoFeito(r.nome, passo.args, r.conteudo, r.erro), r.empresaNome ? { empresa: r.empresaNome } : {});
+            delete passo.semResultado;
+          }
           // Notas tocadas pelo assistente viram atalhos na tela.
-          if (['criar_rascunho', 'alterar_rascunho', 'emitir_nota', 'verificar_nota', 'clonar_nota'].includes(r.nome) && !r.erro) {
+          if (NOTAS_TOCADAS.includes(r.nome) && !r.erro) {
             try {
               const d = JSON.parse(r.conteudo);
               const id = d?.nota?.id || d?.id;
-              if (id && !ultimoAssistente.notas.includes(id)) ultimoAssistente.notas.push(id);
+              if (id && !resposta.notas.includes(id)) resposta.notas.push(id);
             } catch { /* resultado truncado: sem atalho */ }
           }
         }
@@ -221,19 +278,28 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     // Todas as notas citadas numa consulta só, e apenas as desta conta.
     const notas = new Map();
     for (const n of await repo.notasDaConta(usuarioId, [...itens.flatMap((it) => it.notas || []), ...c.pendentes.map((x) => x.notaId)])) notas.set(n.id, await notaParaTela(n));
+    const ultimo = itens.at(-1);
     for (const it of itens) {
       if (it.tipo !== 'assistente') continue;
-      it.acoes = it.acoes.map(({ id, ...resto }) => resto); // eslint-disable-line no-unused-vars
+      it.passos = it.passos.map(({ id, args, ...p }) => p); // eslint-disable-line no-unused-vars
+      // Versões do app ainda guardadas nos aparelhos mostram só esta lista.
+      it.acoes = it.passos.filter((p) => p.tipo === 'ferramenta').map((p) => ({ ferramenta: p.ferramenta, rotulo: p.texto, erro: !!p.erro }));
       it.notas = it.notas.map((id) => notas.get(id)).filter(Boolean);
+      if (it !== ultimo || !it.opcoes?.length) delete it.opcoes; // só a última pergunta ainda espera resposta
     }
-    if (c.ocupada) itens.push({ tipo: 'aviso', texto: 'O assistente ainda está respondendo nesta conversa. Abra de novo em instantes.' });
+    // `respondendo`: o app mostra o andamento no lugar deste aviso (que serve às versões ainda guardadas nos aparelhos).
+    if (c.ocupada) itens.push({ tipo: 'aviso', respondendo: true, texto: 'O assistente ainda está respondendo nesta conversa. Abra de novo em instantes.' });
     else if (c.aberta && !terminada(c.historico)) itens.push({ tipo: 'aviso', texto: 'Esta resposta parou antes de terminar. O que já foi feito aparece acima: confira em Notas antes de repetir o pedido.' });
     const pendentes = c.pendentes.map((x) => notas.get(x.notaId)).filter((n) => n && ['rascunho', 'rejeitada'].includes(n.situacao));
-    return { id: c.id, titulo: c.titulo, empresaId: c.prestadorId, atualizadoEm: c.atualizadoEm, itens, pendentes };
+    const p = c.prestadorId ? await repo.prestadorDoUsuarioPorId(usuarioId, c.prestadorId) : null;
+    return { id: c.id, titulo: c.titulo, empresaId: c.prestadorId || null, empresaNome: p?.nome || null, empresaRemovida: !!c.prestadorId && !p,
+      atualizadoEm: c.atualizadoEm, respondendo: !!c.aberta && !!c.ocupada, itens, pendentes };
   }
 
   // ---------------------------------------------------------- laço principal
-  async function enviarMensagem({ usuario, empresa, conversaId, texto, anexos: anexosEnviados, ip }) {
+  // `aoEvento`: acompanha a resposta enquanto ela acontece (ver routes/ia.js). Sem ele, só o resultado final.
+  async function enviarMensagem({ usuario, empresa, conversaId, texto, titulo = '', anexos: anexosEnviados, ip, aoEvento = null }) {
+    const avisar = (e) => { try { aoEvento?.(e); } catch { /* quem acompanhava saiu: a resposta continua e fica gravada */ } };
     const fim = Date.now() + prazoMs;
     let t = String(texto ?? '').trim();
     if (t.length > 8000) throw invalido('Mensagem longa demais (até 8.000 caracteres).');
@@ -244,7 +310,13 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!t) t = anexos.length === 1 ? `Analise o arquivo ${anexos[0].nome}.` : 'Analise os arquivos anexados.';
     const c = await conversaBruta(usuario.id, conversaId);
     if (!c) throw naoEncontrado('Conversa');
+    // A conversa é de UMA empresa, do começo ao fim: com outra aberta, "emita uma nota" sairia pela empresa errada.
+    if (empresa && (!c.prestadorId || !c.historico.length)) c.prestadorId = empresa.id;
+    const empresaAtual = c.prestadorId ? await repo.prestadorDoUsuarioPorId(usuario.id, c.prestadorId) : null;
+    if (c.prestadorId && !empresaAtual) throw new ErroApp(409, 'A empresa desta conversa não está mais na sua conta. Comece uma nova conversa.', { codigo: 'CONVERSA_SEM_EMPRESA' });
+    if (c.prestadorId && c.prestadorId !== (empresa?.id || null)) throw new ErroApp(409, `Esta conversa é da empresa ${empresaAtual.nome}. Abra essa empresa para continuar, ou comece uma nova conversa.`, { codigo: 'CONVERSA_DE_OUTRA_EMPRESA', empresaId: empresaAtual.id });
     const liberar = await reservar(usuario.id, c);
+    const vigia = vigiar(usuario.id, c.id);
     // Cada passo fica gravado assim que acontece: se a função cair ou o tempo acabar, a conversa mostra o que já foi feito
     // (e o assistente sabe disso na próxima mensagem, em vez de repetir uma emissão).
     const registrarPasso = async (entrada) => {
@@ -252,50 +324,74 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
       if (!await guardar(usuario.id, c)) throw new ErroApp(409, 'Esta conversa foi apagada ou restaurada em outro aparelho. O que o assistente já fez está em Notas.');
     };
     try {
-      if (!c.historico.length) c.titulo = t.replace(/\s+/g, ' ').slice(0, 70);
-      if (empresa) c.prestadorId = empresa.id;
-      const empresaAtual = (c.prestadorId && await repo.prestadorDoUsuarioPorId(usuario.id, c.prestadorId)) || empresa || null;
+      if (!c.historico.length) c.titulo = tituloDe(String(titulo || '').trim() || t);
       // Contexto do emissor calculado UMA vez por mensagem e guardado com ela: as chamadas seguintes (nesta resposta e
       // nas próximas) reenviam exatamente o mesmo texto. Assim o começo da conversa nunca é reescrito — exigência do
       // raciocínio preservado da Anthropic (modelos 5 em diante) e o que mantém o cache de prompt valendo.
-      const sistemaVariavel = await montarContexto({ ctx: appCtx, usuario, empresa: empresaAtual && await repo.prestadorDoUsuarioPorId(usuario.id, empresaAtual.id),
+      const sistemaVariavel = await montarContexto({ ctx: appCtx, usuario, empresa: empresaAtual,
         emissaoAutonoma: cfg.emissaoAutonoma, pendentes: c.pendentes, ia: { modelo: cfg.modelo, provedorNome: PROVEDORES[cfg.provedor]?.nome || cfg.provedor } });
       await registrarPasso({ papel: 'usuario', texto: t, em: agora(), ...(anexos.length ? { anexos } : {}), ...contextoParaGuardar(c.historico, sistemaVariavel) });
+      avisar({ tipo: 'inicio', titulo: c.titulo });
       const ctxFerramentas = { app: { ...appCtx, log }, usuario, empresaPadrao: empresaAtual, ip, emissaoAutonoma: cfg.emissaoAutonoma, pendentes: c.pendentes };
       const executar = criarFerramentas(ctxFerramentas);
-      let erro = null;
+      const nomes = new Map();
+      const nomeDaOutra = async (id) => { // passo feito em outra empresa da conta: a tela diz qual
+        if (!id || id === empresaAtual?.id) return null;
+        if (!nomes.has(id)) nomes.set(id, (await repo.prestadorDoUsuarioPorId(usuario.id, String(id)))?.nome || null);
+        return nomes.get(id);
+      };
+      let erro = null; let escrito = '';
       try {
         for (let etapa = 0; etapa < MAX_ETAPAS; etapa++) {
+          if (vigia.sinal.aborted) throw new ErroParada();
           if (etapa && fim - Date.now() < MINIMO_ETAPA_MS) {
             c.historico.push({ papel: 'aviso', texto: 'O assistente chegou ao tempo máximo de uma resposta e parou aqui. O que já foi feito aparece acima. Peça para continuar, se preciso.' });
             break;
           }
-          const r = await chamar({ ...cfg, sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log, prazoMs: Math.max(1, fim - Date.now()),
-            historico: recortar(c.historico, MAX_HISTORICO_ENVIADO), ferramentas: DEFINICOES });
-          const entrada = { papel: 'assistente', texto: r.texto, chamadas: r.chamadas.map(({ argsInvalidos, ...x }) => x), nativo: r.nativo || undefined, modelo: r.modeloUsado }; // eslint-disable-line no-unused-vars
+          escrito = '';
+          avisar({ tipo: 'etapa' });
+          const acompanhar = (ev) => {
+            if (ev.tipo === 'texto') escrito += ev.texto; else if (ev.tipo === 'recomeco') escrito = '';
+            avisar(ev.tipo === 'preparando' ? { tipo: 'preparando', texto: passoAgora(ev.nome) } : ev);
+          };
+          const r = await chamar({ ...cfg, esforco: cfg.esforco || ESFORCO_PADRAO, esforcoEscolhido: cfg.esforco, sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log,
+            prazoMs: Math.max(1, fim - Date.now()), historico: recortar(c.historico, MAX_HISTORICO_ENVIADO), ferramentas: DEFINICOES, sinal: vigia.sinal, ...(aoEvento ? { aoEvento: acompanhar } : {}) });
+          const entrada = { papel: 'assistente', texto: r.texto, chamadas: r.chamadas.map(({ argsInvalidos, ...x }) => x), nativo: r.nativo || undefined, modelo: r.modeloUsado, em: agora() }; // eslint-disable-line no-unused-vars
           if (r.fim === 'recusa' && !r.texto) entrada.texto = 'O provedor de IA recusou responder a este pedido. Reformule ou tente outro modelo.';
           if (r.fim === 'limite' && !r.chamadas.length) entrada.texto = `${r.texto}\n\n(A resposta foi cortada pelo limite de tamanho. Peça para continuar.)`.trim();
           if (r.fim !== 'ferramentas') { c.historico.push(entrada); break; }
           await registrarPasso(entrada);
+          escrito = '';
           const resultados = [];
           for (const ch of r.chamadas) {
-            const res = ch.argsInvalidos
-              ? { erro: true, conteudo: JSON.stringify({ erro: 'Argumentos em JSON inválido. Envie de novo.' }) }
-              : await executar(ch.nome, ch.args);
+            // "Parar" no meio de uma rodada: a ferramenta em curso termina (pode ser um envio à Receita); as seguintes não começam.
+            await vigia.conferir();
+            const parada = vigia.sinal.aborted;
+            const empresaNome = await nomeDaOutra(ch.args?.empresaId);
+            const identificacao = { id: ch.id, ...(empresaNome ? { empresa: empresaNome } : {}) };
+            if (!parada) avisar({ tipo: 'passo', estado: 'fazendo', ...identificacao, texto: passoAgora(ch.nome, ch.args) });
+            const res = parada ? { erro: true, conteudo: JSON.stringify({ erro: 'Não foi feita: o usuário interrompeu antes de ela começar.' }) }
+              : ch.argsInvalidos ? { erro: true, conteudo: JSON.stringify({ erro: 'Argumentos em JSON inválido. Envie de novo.' }) }
+                : await executar(ch.nome, ch.args);
+            const passo = res.passo || passoFeito(ch.nome, ch.args, res.conteudo, res.erro);
             const conteudo = res.conteudo.length > MAX_RESULTADO ? `${res.conteudo.slice(0, MAX_RESULTADO)}… [resultado cortado]` : res.conteudo;
-            resultados.push({ id: ch.id, nome: ch.nome, conteudo, erro: res.erro, empresaId: ch.args?.empresaId || empresaAtual?.id || null });
+            resultados.push({ id: ch.id, nome: ch.nome, conteudo, erro: res.erro, passo, empresaId: ch.args?.empresaId || empresaAtual?.id || null, ...(empresaNome ? { empresaNome } : {}) });
+            avisar({ tipo: 'passo', estado: passo.erro ? 'erro' : 'feito', ...identificacao, ...passo });
           }
           await registrarPasso({ papel: 'ferramentas', resultados });
           if (etapa === MAX_ETAPAS - 1) c.historico.push({ papel: 'aviso', texto: 'O assistente fez muitas etapas seguidas e parou aqui. Peça para continuar, se preciso.' });
         }
       } catch (e) {
         // Erro do provedor (ou limite): o que já aconteceu nesta mensagem fica guardado e a tela mostra o motivo.
-        if (e instanceof ErroApp) erro = e.message; else { log?.error?.(e); erro = 'Falha inesperada ao falar com o provedor de IA.'; }
+        if (e instanceof ErroParada) {
+          if (escrito.trim()) c.historico.push({ papel: 'assistente', texto: escrito.trim(), chamadas: [], em: agora() });
+          c.historico.push({ papel: 'aviso', texto: 'O usuário tocou em "Parar" antes de a resposta terminar. Não retome o pedido interrompido sem ele pedir.', tela: 'Você interrompeu a resposta.' });
+        } else if (e instanceof ErroApp) erro = e.message; else { log?.error?.(e); erro = 'Falha inesperada ao falar com o provedor de IA.'; }
       }
       await guardar(usuario.id, c);
       await auditar(db, { usuarioId: usuario.id, prestadorId: empresaAtual?.id || null, acao: 'ia.mensagem', entidade: 'ia_conversa', entidadeId: c.id, detalhes: { provedor: cfg.provedor, modelo: cfg.modelo, erro: !!erro }, ip });
       return { conversa: await visao(usuario.id, c), erro };
-    } finally { await liberar(); }
+    } finally { vigia.encerrar(); await liberar(); }
   }
 
   // O usuário tocou em "Emitir agora" (ou em "Não emitir") no cartão de uma nota preparada pelo assistente.
@@ -364,9 +460,31 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   }
 
   return {
-    configPublica, salvarConfig, removerConfig, testarConfig, modelosDisponiveis, trocarModelo, criarConversa, listarConversas, removerConversa, enviarMensagem, decidirEmissao, revisarEmpresas, gerarTexto,
+    configPublica, salvarConfig, removerConfig, testarConfig, modelosDisponiveis, trocarModelo, criarConversa, parar, abertura, listarConversas, removerConversa, enviarMensagem, decidirEmissao, revisarEmpresas, gerarTexto,
     conversa: async (usuarioId, id) => { const c = await conversaBruta(usuarioId, id); if (!c) throw naoEncontrado('Conversa'); return await visao(usuarioId, { ...c, aberta: true }); },
   };
+}
+
+// Raciocínio guardado com a resposta (resumido pela Anthropic; inteiro em alguns dos outros provedores), só para a tela.
+const MAX_RACIOCINIO = 4_000;
+const raciocinioDe = (m) => (m.nativo?.dialeto === 'anthropic' && Array.isArray(m.nativo.conteudo) ? m.nativo.conteudo.filter((b) => b?.type === 'thinking').map((b) => b.thinking) : [m.nativo?.raciocinio])
+  .filter((t) => typeof t === 'string' && t.trim()).map((t) => (t.length > MAX_RACIOCINIO ? `${t.trim().slice(0, MAX_RACIOCINIO)}…` : t.trim()));
+// Última linha "[[opções: A | B]]": respostas prontas que a tela mostra como botões.
+const OPCOES = /\s*\[\[\s*op[cç][oõ]es\s*:\s*([^\]]+)\]\]\s*$/i;
+export function separarOpcoes(texto) {
+  const t = String(texto || '');
+  const m = OPCOES.exec(t);
+  if (!m) return { texto: t.trim(), opcoes: [] };
+  return { texto: t.slice(0, m.index).trim(), opcoes: [...new Set(m[1].split('|').map((o) => o.trim()).filter((o) => o && o.length <= 80))].slice(0, 5) };
+}
+
+// Nome da conversa no histórico: a primeira frase do pedido, sem cortar palavra no meio.
+export function tituloDe(texto) {
+  const t = String(texto || '').replace(/\s+/g, ' ').trim();
+  const frase = /^.{12,}?[.?!:](?=\s)/.exec(t)?.[0].replace(/[.:]$/, '') || t;
+  if (frase.length <= 60) return frase;
+  const corte = frase.slice(0, 60);
+  return `${corte.slice(0, corte.lastIndexOf(' ') > 30 ? corte.lastIndexOf(' ') : 60).replace(/[\s,;:]+$/, '')}…`;
 }
 
 // A última resposta chegou ao fim? (Falso: o tempo acabou, a função caiu ou o provedor falhou no meio.)

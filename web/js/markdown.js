@@ -1,0 +1,82 @@
+// Markdown mínimo e seguro (sem innerHTML), para as respostas do assistente: parágrafos, títulos, listas (com um nível
+// de recuo), tabelas, **negrito**, *itálico*, `código`, blocos de código, citações, linhas e links http(s).
+import { h } from './ui.js';
+
+const TRECHO = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s)<>]+|\*[^*\s][^*\n]*\*)/g;
+const link = (url, texto) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, texto);
+export function trecho(texto) {
+  const partes = [];
+  let i = 0;
+  for (const m of String(texto).matchAll(TRECHO)) {
+    // "180.000*6%*2" é conta, não itálico. (Sem lookbehind: o Safari antigo recusaria o arquivo inteiro.)
+    if (/^\*[^*]/.test(m[0]) && /[\p{L}\p{N}*]/u.test(`${texto[m.index - 1] || ''}${texto[m.index + m[0].length] || ''}`)) continue;
+    if (m.index > i) partes.push(texto.slice(i, m.index));
+    let t = m[0]; let sobra = '';
+    if (t.startsWith('**')) partes.push(h('strong', {}, trecho(t.slice(2, -2))));
+    else if (t.startsWith('`')) partes.push(h('code', {}, t.slice(1, -1)));
+    else if (t.startsWith('[')) { const [, nome, url] = /^\[([^\]]+)\]\((.+)\)$/.exec(t); partes.push(link(url, nome)); }
+    else if (t.startsWith('*')) partes.push(h('em', {}, t.slice(1, -1)));
+    else { sobra = /[.,;:!?]+$/.exec(t)?.[0] || ''; t = t.slice(0, t.length - sobra.length); partes.push(link(t, t), sobra); }
+    i = m.index + m[0].length;
+  }
+  if (i < texto.length) partes.push(texto.slice(i));
+  return partes;
+}
+
+// Tabela (| a | b |): rola na horizontal no celular; coluna só de números e valores alinha à direita.
+const NUMERO = /^(R\$\s*)?-?[\d.]+(,\d+)?\s*%?$|^—?$/;
+function tabela(linhas) {
+  const celulas = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  const [cab, ...resto] = linhas.filter((l) => !/^\s*\|?(\s*:?-{2,}:?\s*\|?)+\s*$/.test(l)).map(celulas);
+  const numerica = (cab || []).map((_, i) => resto.length > 0 && resto.every((l) => NUMERO.test((l[i] || '').replaceAll('**', ''))) && resto.some((l) => l[i]));
+  const classe = (c, i) => [String(c).length <= 28 ? 'curta' : '', numerica[i] ? 'numero' : ''].filter(Boolean).join(' ') || null;
+  return h('div', { class: 'ia-tabela', tabindex: '0', role: 'group', 'aria-label': 'Tabela' }, h('table', {},
+    h('thead', {}, h('tr', {}, (cab || []).map((c, i) => h('th', { scope: 'col', class: numerica[i] ? 'numero' : null }, trecho(c))))),
+    h('tbody', {}, resto.map((l) => h('tr', {}, l.map((c, i) => h('td', { class: classe(c, i) }, trecho(c))))))));
+}
+
+export function formatado(texto) {
+  const blocos = [];
+  const linhas = String(texto || '').split('\n');
+  let lista = null; let paragrafo = null;
+  const fechar = () => { lista = null; paragrafo = null; };
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i];
+    if (/^\s*```/.test(linha)) {
+      const codigo = [];
+      while (++i < linhas.length && !/^\s*```/.test(linhas[i])) codigo.push(linhas[i]);
+      fechar(); blocos.push(h('pre', { tabindex: '0' }, h('code', {}, codigo.join('\n')))); continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(linha)) {
+      const grupo = [];
+      while (i < linhas.length && /^\s*\|.*\|?\s*$/.test(linhas[i])) grupo.push(linhas[i++]);
+      i--;
+      fechar(); blocos.push(tabela(grupo)); continue;
+    }
+    if (!linha.trim()) { paragrafo = null; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(linha)) { fechar(); blocos.push(h('hr')); continue; }
+    const titulo = linha.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+    if (titulo) { fechar(); blocos.push(h('p', { class: 'ia-titulo-bloco' }, h('strong', {}, trecho(titulo[1].replaceAll('**', ''))))); continue; }
+    const item = linha.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
+    if (item) {
+      const tipo = /\d/.test(item[2]) ? 'ol' : 'ul';
+      const nova = () => h(tipo, tipo === 'ol' && parseInt(item[2], 10) > 1 ? { start: String(parseInt(item[2], 10)) } : {});
+      const li = h('li', {}, trecho(item[3]));
+      if (lista && item[1].length > lista.recuo + 1 && lista.el.lastElementChild) {
+        const pai = lista.el.lastElementChild;
+        if (pai.lastElementChild?.localName !== tipo) pai.append(nova());
+        pai.lastElementChild.append(li);
+      } else {
+        if (!lista || lista.el.localName !== tipo) { lista = { el: nova(), recuo: item[1].length }; blocos.push(lista.el); }
+        lista.el.append(li);
+      }
+      paragrafo = null; continue;
+    }
+    const citacao = linha.match(/^\s*>\s?(.*)$/);
+    if (citacao) { fechar(); const ant = blocos.at(-1); const p = h('p', {}, trecho(citacao[1])); if (ant?.localName === 'blockquote') ant.append(p); else blocos.push(h('blockquote', {}, p)); continue; }
+    // Linha recuada logo abaixo de um item continua o item.
+    if (lista && /^\s{2,}/.test(linha) && lista.el.lastElementChild) { lista.el.lastElementChild.append(h('br'), ...trecho(linha.trim())); continue; }
+    if (paragrafo) paragrafo.append(h('br'), ...trecho(linha)); else { fechar(); paragrafo = h('p', {}, trecho(linha)); blocos.push(paragrafo); }
+  }
+  return blocos;
+}
