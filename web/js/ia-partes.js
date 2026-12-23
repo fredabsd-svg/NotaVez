@@ -111,7 +111,8 @@ export function trabalhoAoVivo({ aoMudar = () => {}, iniciais = [] } = {}) {
       }
     },
     parando() { dizer('Parando…'); },
-    encerrar() { clearInterval(relogio); if (quadro) cancelAnimationFrame(quadro); if (anuncio) anuncio.textContent = 'O assistente respondeu.'; },
+    encerrar() { clearInterval(relogio); if (quadro) cancelAnimationFrame(quadro); if (anuncio && el.isConnected) anuncio.textContent = 'O assistente respondeu.'; },
+    dizer,
   };
 }
 

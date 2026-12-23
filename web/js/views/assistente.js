@@ -61,7 +61,8 @@ export async function tela({ id } = {}) {
   let { conversas, emOutrasEmpresas } = abertura;
   let conversa = lembrada && (id || lembrada.respondendo || Date.now() - Date.parse(lembrada.atualizadoEm) < RETOMAR_MS) ? lembrada : vazia();
   let ocupado = null; // { id, trabalho, comecou }: a resposta em andamento nesta tela
-  const deOutra = () => !!conversa.id && (conversa.empresaRemovida || (conversa.empresaId || null) !== (empresa?.id || null));
+  // Conversa sem empresa (começada antes de cadastrar a primeira) continua em qualquer uma: a próxima mensagem a adota.
+  const deOutra = () => !!conversa.id && !!conversa.empresaId && (conversa.empresaRemovida || conversa.empresaId !== (empresa?.id || null));
   if (conversa.id && !deOutra()) lembrar(conversa.id);
 
   const lista = h('div', { class: 'ia-chat', role: 'log', 'aria-live': 'off', 'aria-label': 'Conversa com o assistente' });
@@ -204,7 +205,12 @@ export async function tela({ id } = {}) {
     const c = conversa.id;
     try {
       const r = await api('POST', `/api/ia/conversas/${c}/emissao`, { notaId: n.id, emitir });
-      if (conversa.id === c) desenhar(r.conversa);
+      if (conversa.id === c) {
+        desenhar(r.conversa);
+        // O cartão saiu da tela: o foco vai para o resultado, e o leitor de tela o ouve.
+        const fim = lista.lastElementChild;
+        if (fim) { fim.tabIndex = -1; fim.focus({ preventScroll: true }); document.getElementById('anuncio').textContent = r.conversa.itens.at(-1)?.texto || ''; }
+      }
       if (r.resultado?.situacao === 'emitida') aviso('NFS-e emitida.');
       else if (r.resultado) aviso(r.resultado.mensagem || `Situação: ${r.resultado.situacao}`, 7000);
       estado.inicio = null;
@@ -267,23 +273,24 @@ export async function tela({ id } = {}) {
 
   // ---------------- modelo e raciocínio, num painel só
   const rotuloModelo = h('span', {});
-  const mostrarModelo = () => { rotuloModelo.textContent = `${nomeModelo(config.modelo).replace(/^Claude /, '')} · ${NOME_ESFORCO[config.esforco] || 'Profundo'}`; };
+  const mostrarModelo = () => { rotuloModelo.textContent = [nomeModelo(config.modelo).replace(/^Claude /, ''), NOME_ESFORCO[config.raciocinio?.nivel]].filter(Boolean).join(' · '); };
   const botaoModelo = h('button', { class: 'ia-ferramenta ia-modelo', type: 'button', title: 'Modelo de IA e profundidade do raciocínio', onclick: () => abrirModelo() }, rotuloModelo, icone('M6 9l6 6 6-6'));
   function abrirModelo() {
     const cModelo = campo({ rotulo: 'Modelo', valor: config.modelo, opcoes: [[config.modelo, nomeModelo(config.modelo)]] });
     const estadoLista = h('p', { class: 'suave', role: 'status' }, 'Carregando os modelos da sua conta…');
-    const atual = config.esforco || 'high';
-    const niveis = ESFORCOS.some(([v]) => v === atual) ? ESFORCOS : [...ESFORCOS, [atual, NOME_ESFORCO[atual], 'Escolhido na configuração']];
+    const { ajustavel, nivel: atual } = config.raciocinio || { ajustavel: false, nivel: '' };
+    const niveis = !atual || ESFORCOS.some(([v]) => v === atual) ? ESFORCOS : [...ESFORCOS, [atual, NOME_ESFORCO[atual], 'Escolhido na configuração']];
     const grupo = h('fieldset', { class: 'ia-niveis' }, h('legend', {}, 'Raciocínio'), niveis.map(([v, t, d]) => h('label', {}, h('input', { type: 'radio', name: 'ia-nivel', value: v, checked: v === atual }), h('span', {}, h('strong', {}, t), h('span', {}, d)))));
+    if (!ajustavel) grupo.replaceChildren(h('legend', {}, 'Raciocínio'), h('p', { class: 'suave' }, 'Neste provedor, a profundidade é a do próprio modelo.'));
     const falha = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
     const salvar = h('button', { class: 'btn btn-primario', type: 'button', onclick: async () => {
       const esforco = d.querySelector('input[name="ia-nivel"]:checked')?.value || atual;
       if (cModelo.entrada.value === config.modelo && esforco === atual) { d.close(); return; }
       salvar.disabled = true;
-      try { const r = await api('PUT', '/api/ia/config/modelo', { modelo: cModelo.entrada.value, esforco }); Object.assign(config, r.config); mostrarModelo(); d.close(); } catch (e) { falha.textContent = e.message; falha.hidden = false; salvar.disabled = false; }
+      try { const r = await api('PUT', '/api/ia/config/modelo', { modelo: cModelo.entrada.value, ...(esforco !== atual ? { esforco } : {}) }); Object.assign(config, r.config); mostrarModelo(); d.close(); } catch (e) { falha.textContent = e.message; falha.hidden = false; salvar.disabled = false; }
     } }, 'Usar');
     const d = h('dialog', { class: 'ia-dialogo', 'aria-labelledby': 'ia-modelo-titulo' }, h('h2', { id: 'ia-modelo-titulo' }, 'Modelo e raciocínio'), cModelo, estadoLista, grupo,
-      h('p', { class: 'suave' }, 'Quanto mais profundo, mais cuidadosa, mais demorada e mais cara é a resposta. A cobrança é da sua chave.'), falha,
+      ajustavel ? h('p', { class: 'suave' }, 'Quanto mais profundo, mais cuidadosa, mais demorada e mais cara é a resposta. A cobrança é da sua chave.') : null, falha,
       h('div', { class: 'ia-dialogo-acoes' }, h('a', { class: 'link', href: '#/assistente/configurar', onclick: () => d.close() }, 'Provedor, chave e emissão'), h('button', { class: 'btn btn-texto', type: 'button', onclick: () => d.close() }, 'Cancelar'), salvar));
     d.addEventListener('close', () => { d.remove(); botaoModelo.focus(); });
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
@@ -313,20 +320,23 @@ export async function tela({ id } = {}) {
     enviar.setAttribute('aria-label', respondendo ? 'Parar a resposta' : 'Enviar');
     enviar.title = respondendo ? 'Parar (Esc)' : 'Enviar (Enter)';
     enviar.replaceChildren(icone(respondendo ? ICONE_PARAR : ICONE_ENVIAR));
-    enviar.disabled = respondendo ? !!ocupado.parando || !conversa.id : !entrada.value.trim() && !anexos.length;
+    enviar.disabled = respondendo ? !!ocupado.parando : !entrada.value.trim() && !anexos.length;
   }
   function escrever(texto) { entrada.value = texto; ajustarEntrada(); entrada.focus(); entrada.setSelectionRange(texto.length, texto.length); }
-  let tituloSugerido = ''; // o pedido da sugestão é longo; no histórico fica o nome dela
-  function enviarTexto(texto, nome = '') { if (ocupado) return; tituloSugerido = nome; entrada.value = texto; ajustarEntrada(); form.requestSubmit(); }
+  // Sugestões e respostas prontas vão direto, sem mexer no que a pessoa já estava digitando.
+  // `nome`: o pedido da sugestão é longo; no histórico fica o título dela.
+  const enviarTexto = (texto, nome = '') => { if (!ocupado) pedir({ texto, nome }); };
+  // Insiste até o servidor confirmar (o pedido pode ainda estar subindo, com um arquivo pesado) ou a resposta terminar.
   async function parar() {
-    if (!ocupado || ocupado.parando || !conversa.id) return;
+    if (!ocupado || ocupado.parando) return;
     const este = ocupado; este.parando = true; este.trabalho.parando(); atualizarBotao();
-    // Se o pedido ainda está a caminho do servidor, tenta de novo até ele começar.
-    for (let i = 0; i < 6 && ocupado === este; i++) {
-      try { if ((await api('POST', `/api/ia/conversas/${conversa.id}/parar`, {})).ok) return; } catch (e) { aviso(e.message); break; }
+    let falhas = 0;
+    while (ocupado === este && telaNode.isConnected) {
+      if (este.id) {
+        try { if ((await api('POST', `/api/ia/conversas/${este.id}/parar`, {})).ok) return; falhas = 0; } catch { if (++falhas === 3) aviso('Ainda não consegui avisar o servidor para parar. Tentando de novo…', 6000); }
+      }
       await new Promise((ok) => { setTimeout(ok, 500); });
     }
-    if (ocupado === este) { este.parando = false; atualizarBotao(); }
   }
 
   // A conversa foi aberta (ou a conexão caiu) no meio de uma resposta: acompanha pelo que o servidor já gravou.
@@ -348,35 +358,45 @@ export async function tela({ id } = {}) {
     setTimeout(conferir, ACOMPANHAR_MS);
   }
 
-  const form = h('form', { class: 'ia-compor', onsubmit: async (e) => {
-    e.preventDefault();
-    if (ocupado) { parar(); return; }
-    ditado?.stop();
-    const texto = entrada.value.trim();
-    if (!texto && !anexos.length) return;
+  async function pedir({ texto, nome = '', enviando = [], daCaixa = false }) {
     erro.hidden = true;
-    const enviando = anexos;
-    const nome = tituloSugerido; tituloSugerido = '';
     lista.querySelector('.ia-vazio')?.remove();
     lista.querySelector('.ia-opcoes')?.remove(); // a pergunta foi respondida
     const minha = mensagem({ tipo: 'usuario', texto: texto || (enviando.length === 1 ? `Analise o arquivo ${enviando[0].name}.` : 'Analise os arquivos anexados.'), anexos: enviando.map((a) => ({ nome: a.name, detalhe: tamanho(a.size) })) });
     const trabalho = trabalhoAoVivo({ aoMudar: acompanhar });
     const este = { id: conversa.id, trabalho }; ocupado = este;
     lista.append(minha, trabalho.el);
-    entrada.value = ''; anexos = []; desenharChips(); ajustarEntrada(); irAoFim();
+    atualizarBotao(); irAoFim();
     const visivel = () => ocupado === este && telaNode.isConnected;
     const terminar = () => { trabalho.encerrar(); if (ocupado === este) { ocupado = null; atualizarBotao(); } };
+    // O pedido é da conta e da empresa de quando a pessoa enviou. Trocou enquanto um arquivo era lido: nada sai.
+    const dono = `${estado.conta?.usuarioId}:${estado.conta?.prestadorId || ''}`;
+    const mesmoDono = () => `${estado.conta?.usuarioId}:${estado.conta?.prestadorId || ''}` === dono;
+    const conferirDono = () => { if (!mesmoDono()) throw new ErroApi(409, { erro: 'Você trocou de empresa antes de o pedido sair. Nada foi enviado ao assistente.', trocou: true }); };
+    const devolver = () => { // nada foi feito: a conversa volta a como estava, e o texto, para a caixa
+      minha.remove(); trabalho.el.remove();
+      if (!lista.childElementCount) lista.replaceChildren(inicioDaConversa()); else if (conversa.itens.at(-1)?.opcoes?.length) desenhar(conversa, { rolar: false });
+      if ((daCaixa || nome) && !entrada.value) entrada.value = texto;
+      if (enviando.length && !anexos.length) anexos = enviando;
+      desenharChips(); ajustarEntrada();
+    };
     try {
       const arquivos = await Promise.all(enviando.map(async (a) => ({ nome: a.name, tipo: a.type, base64: await paraBase64(a) })));
+      conferirDono();
       if (!este.id) { // a conversa nasce com a primeira mensagem: abrir a tela não enche o histórico de conversas vazias
         const nova = (await api('POST', '/api/ia/conversas', {})).conversa;
+        conferirDono();
         este.id = nova.id;
-        if (visivel()) { conversa = { ...conversa, id: nova.id, empresaId: nova.empresaId }; endereco(nova.id, true); lembrar(nova.id); atualizarBotao(); }
+        if (visivel()) { conversa = { ...conversa, id: nova.id, empresaId: nova.empresaId }; endereco(nova.id, true); lembrar(nova.id); }
       }
+      if (este.parando) throw new ErroApi(499, { parado: true }); // parou antes de sair daqui
+      este.enviado = true;
       const r = await apiAoVivo(`/api/ia/conversas/${este.id}/mensagens`, { texto, ...(nome ? { titulo: nome } : {}), ...(arquivos.length ? { anexos: arquivos } : {}) }, (ev) => {
         if (ev.tipo === 'inicio') { este.comecou = true; if (visivel()) { titulo.textContent = ev.titulo; subirNoHistorico({ id: este.id, titulo: ev.titulo, empresaId: conversa.empresaId, empresaNome: empresa?.nome }); } }
         trabalho.evento(ev);
+        if (este.parando) trabalho.parando();
       });
+      if (!mesmoDono()) { terminar(); if (estado.conta?.usuarioId === dono.split(':')[0]) aviso('O assistente terminou a resposta na outra empresa.', 6000); return; }
       estado.inicio = null; // o resumo do Início pode ter mudado (nota emitida)
       const naTela = visivel();
       terminar();
@@ -386,19 +406,48 @@ export async function tela({ id } = {}) {
     } catch (err) {
       const naTela = visivel();
       terminar();
+      if (err.dados?.trocou) { if (estado.conta) aviso(err.message, 6000); return; }
       if (!naTela) return;
+      if (err.dados?.parado) { devolver(); return; }
       if (err instanceof ErroApi && err.dados?.codigo === 'IA_NAO_CONFIGURADA') { ir('/assistente/configurar'); return; }
-      // A conexão caiu, mas o servidor continua e grava cada passo: acompanha por lá, em vez de devolver o texto para a
-      // caixa como se nada tivesse acontecido (repetir o pedido poderia repetir uma emissão).
-      const gravada = este.id && (este.comecou || err.status === 0 || err.status >= 500) ? await api('GET', `/api/ia/conversas/${este.id}`).then((r) => semAvisoDeEspera(r.conversa)).catch(() => null) : null;
-      if (gravada && gravada.itens.length > conversa.itens.length) { estado.inicio = null; subirNoHistorico(gravada); desenhar(gravada); if (!gravada.respondendo && err.status >= 500) mostrarErro(err.message); return; }
-      if (este.comecou) { mostrarErro('A conexão caiu no meio da resposta. O assistente continua trabalhando: quando a internet voltar, veja como ficou antes de repetir o pedido.', h('button', { class: 'btn btn-pequeno', type: 'button', onclick: async () => { try { desenhar((await api('GET', `/api/ia/conversas/${este.id}`)).conversa); } catch (e2) { aviso(e2.message); } } }, 'Ver como ficou')); return; }
-      minha.remove(); trabalho.el.remove();
-      if (!lista.childElementCount) lista.replaceChildren(inicioDaConversa());
-      if (!entrada.value) entrada.value = texto;
-      anexos = enviando; desenharChips(); ajustarEntrada();
-      mostrarErro(err.status === 0 ? 'Sem internet: o assistente precisa de conexão.' : err.status === 413 ? 'Arquivos grandes demais para enviar de uma vez.' : err.message);
-    } finally { if (telaNode.isConnected && matchMedia('(hover: hover)').matches) entrada.focus({ preventScroll: true }); }
+      // Sem resposta, o pedido pode ter chegado: o servidor continua e grava cada passo. Só volta para a caixa o que
+      // comprovadamente não chegou, porque repetir o pedido poderia repetir uma nota.
+      const talvezChegou = este.enviado && !err.dados?.naoEnviado && (err.status === 0 || err.status >= 500);
+      if (talvezChegou && !(await conferirChegada(este, minha, trabalho, devolver, err))) return;
+      if (!talvezChegou) devolver();
+      mostrarErro(err.status === 0 ? 'Sem internet: o pedido não chegou ao assistente.' : err.status === 413 ? 'Arquivos grandes demais para enviar de uma vez.' : err.message);
+    } finally {
+      // Devolve o foco só a quem estava na caixa (ou ficou sem foco): quem está lendo ou em outro botão continua onde está.
+      const f = document.activeElement;
+      if (telaNode.isConnected && matchMedia('(hover: hover)').matches && (!f || f === document.body || form.contains(f))) entrada.focus({ preventScroll: true });
+    }
+  }
+  // Devolve true quando o pedido comprovadamente NÃO chegou (e já o devolveu à caixa).
+  async function conferirChegada(este, minha, trabalho, devolver, err) {
+    const antes = conversa.itens.length;
+    const ler = () => api('GET', `/api/ia/conversas/${este.id}`).then((r) => semAvisoDeEspera(r.conversa)).catch(() => null);
+    let gravada = await ler();
+    // Nada ainda? O pedido pode estar terminando de entrar: olha outra vez antes de dizer que não chegou.
+    if (gravada && !gravada.respondendo && gravada.itens.length <= antes) { await new Promise((ok) => { setTimeout(ok, 1500); }); gravada = await ler(); }
+    if (conversa.id !== este.id || !telaNode.isConnected) return false;
+    if (gravada && gravada.itens.length > antes) { estado.inicio = null; subirNoHistorico(gravada); desenhar(gravada); if (!gravada.respondendo && err.status >= 500) mostrarErro(err.message); return false; }
+    if (gravada && !gravada.respondendo) { devolver(); return true; }
+    trabalho.el.remove(); minha.classList.add('ia-incerta');
+    const ver = async () => { window.removeEventListener('online', ver); if (telaNode.isConnected && conversa.id === este.id && !ocupado) { erro.hidden = true; if (await conferirChegada(este, minha, trabalho, devolver, err)) mostrarErro('O pedido não chegou ao assistente. Ele voltou para a caixa: envie de novo.'); } };
+    window.addEventListener('online', ver);
+    mostrarErro('A conexão caiu, e o pedido pode ter chegado ao assistente. Confira antes de repetir, para não fazer duas vezes a mesma coisa.', h('button', { class: 'btn btn-pequeno', type: 'button', onclick: ver }, 'Conferir agora'));
+    return false;
+  }
+
+  const form = h('form', { class: 'ia-compor', onsubmit: (e) => {
+    e.preventDefault();
+    if (ocupado) { parar(); return; }
+    ditado?.stop();
+    const texto = entrada.value.trim();
+    if (!texto && !anexos.length) return;
+    const enviando = anexos;
+    entrada.value = ''; anexos = []; desenharChips(); ajustarEntrada();
+    pedir({ texto, enviando, daCaixa: true });
   } }, chips, entrada, h('div', { class: 'ia-compor-barra' }, clipe, seletor, microfone, h('span', { class: 'ia-espaco' }), config.origem === 'conta' ? botaoModelo : null, enviar));
 
   const rodape = h('p', { class: 'suave ia-rodape' }, config.emissaoAutonoma

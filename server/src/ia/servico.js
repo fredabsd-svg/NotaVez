@@ -6,7 +6,7 @@ import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
 import { config } from '../config.js';
 import { PROVEDORES, validarBaseUrl } from './provedores.js';
-import { chamarModelo, listarModelos, ErroParada } from './adaptadores.js';
+import { chamarModelo, listarModelos, aceitaNivel, ErroParada } from './adaptadores.js';
 import { lerAnexos } from './anexos.js';
 import { DEFINICOES, criarFerramentas, emitirConfirmada } from './ferramentas.js';
 import { formatarDocumento } from '../util/documentos.js';
@@ -24,7 +24,9 @@ const MAX_RESULTADO = 24_000;        // caracteres de cada resultado de ferramen
 const MAX_HISTORICO_ENVIADO = 160;   // entradas do histórico mandadas ao modelo
 const MAX_HISTORICO_GUARDADO = 400;
 const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const ESFORCO_PADRAO = 'high';       // sem escolha da pessoa: uma nota errada custa mais que alguns segundos a mais
+// Sem escolha da pessoa, raciocínio profundo: uma nota errada custa mais que alguns segundos. Só na Anthropic: nos outros
+// provedores, pedir um nível que a pessoa não escolheu pode ser recusado conforme o modelo.
+const esforcoPadrao = (provedor) => (provedor === 'anthropic' ? 'high' : '');
 const CONVERSAS_POR_EMPRESA = 50;
 const CONVERSAS_POR_CONTA = 2000;
 const VIGIA_MS = 1_200;              // de quanto em quanto tempo confere se a pessoa tocou em "Parar"
@@ -51,6 +53,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!c) return { configurado: false };
     return { configurado: !!c.chave, origem: c.origem, provedor: c.provedor, provedorNome: PROVEDORES[c.provedor]?.nome || c.provedor, modelo: c.modelo,
       baseUrl: c.origem === 'conta' ? c.baseUrl : '', esforco: c.esforco || '', emissaoAutonoma: c.emissaoAutonoma,
+      raciocinio: { ajustavel: aceitaNivel(c.provedor, c.modelo), nivel: aceitaNivel(c.provedor, c.modelo) ? c.esforco || esforcoPadrao(c.provedor) : '' },
       chaveFinal: c.origem === 'conta' && c.chave ? `••••${c.chave.slice(-4)}` : null };
   }
 
@@ -175,15 +178,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   }
   function vigiar(usuarioId, id) {
     const controle = new AbortController();
-    let conferindo = false;
-    const conferir = async () => {
-      if (conferindo || controle.signal.aborted) return;
-      conferindo = true;
-      try { if ((await db.get('SELECT ocupada_ate FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, id))?.ocupada_ate?.endsWith(PARAR)) controle.abort(); } catch { /* confere de novo já já */ } finally { conferindo = false; }
-    };
+    let emCurso = null;
+    const ler = async () => { if ((await db.get('SELECT ocupada_ate FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, id))?.ocupada_ate?.endsWith(PARAR)) controle.abort(); };
+    const conferir = () => { if (!controle.signal.aborted) emCurso ||= ler().catch(() => {}).finally(() => { emCurso = null; }); return emCurso; }; // falhou: o relógio confere de novo já já
+    // Antes de cada ferramenta: leitura nova, feita agora. Sem conseguir ler, não segue (a ferramenta pode ser uma emissão).
+    const confirmar = async () => { await emCurso; if (!controle.signal.aborted) await ler(); return !controle.signal.aborted; };
     const relogio = setInterval(conferir, vigiaMs);
     relogio.unref?.();
-    return { sinal: controle.signal, conferir, encerrar: () => clearInterval(relogio) };
+    return { sinal: controle.signal, confirmar, encerrar: () => clearInterval(relogio) };
   }
 
   async function criarConversa(usuarioId, prestadorId) {
@@ -281,7 +283,8 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const ultimo = itens.at(-1);
     for (const it of itens) {
       if (it.tipo !== 'assistente') continue;
-      it.passos = it.passos.map(({ id, args, ...p }) => p); // eslint-disable-line no-unused-vars
+      it.passos = it.passos.map(({ id, args, ...p }) => (p.semResultado && !(c.aberta && c.ocupada) // eslint-disable-line no-unused-vars
+        ? { ...p, semResultado: undefined, erro: true, detalhe: 'Interrompido antes de registrar o resultado. Confira em Notas antes de repetir.' } : p));
       // Versões do app ainda guardadas nos aparelhos mostram só esta lista.
       it.acoes = it.passos.filter((p) => p.tipo === 'ferramenta').map((p) => ({ ferramenta: p.ferramenta, rotulo: p.texto, erro: !!p.erro }));
       it.notas = it.notas.map((id) => notas.get(id)).filter(Boolean);
@@ -354,21 +357,20 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
             if (ev.tipo === 'texto') escrito += ev.texto; else if (ev.tipo === 'recomeco') escrito = '';
             avisar(ev.tipo === 'preparando' ? { tipo: 'preparando', texto: passoAgora(ev.nome) } : ev);
           };
-          const r = await chamar({ ...cfg, esforco: cfg.esforco || ESFORCO_PADRAO, esforcoEscolhido: cfg.esforco, sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log,
+          const r = await chamar({ ...cfg, esforco: cfg.esforco || esforcoPadrao(cfg.provedor), sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log,
             prazoMs: Math.max(1, fim - Date.now()), historico: recortar(c.historico, MAX_HISTORICO_ENVIADO), ferramentas: DEFINICOES, sinal: vigia.sinal, ...(aoEvento ? { aoEvento: acompanhar } : {}) });
           const entrada = { papel: 'assistente', texto: r.texto, chamadas: r.chamadas.map(({ argsInvalidos, ...x }) => x), nativo: r.nativo || undefined, modelo: r.modeloUsado, em: agora() }; // eslint-disable-line no-unused-vars
           if (r.fim === 'recusa' && !r.texto) entrada.texto = 'O provedor de IA recusou responder a este pedido. Reformule ou tente outro modelo.';
-          if (r.fim === 'limite' && !r.chamadas.length) entrada.texto = `${r.texto}\n\n(A resposta foi cortada pelo limite de tamanho. Peça para continuar.)`.trim();
+          if (r.fim === 'limite' && !r.chamadas.length) entrada.texto = `${r.texto}\n\n(A resposta foi cortada antes de terminar. Peça para continuar.)`.trim();
           if (r.fim !== 'ferramentas') { c.historico.push(entrada); break; }
           await registrarPasso(entrada);
           escrito = '';
           const resultados = [];
           for (const ch of r.chamadas) {
             // "Parar" no meio de uma rodada: a ferramenta em curso termina (pode ser um envio à Receita); as seguintes não começam.
-            await vigia.conferir();
-            const parada = vigia.sinal.aborted;
+            const parada = !(await vigia.confirmar());
             const empresaNome = await nomeDaOutra(ch.args?.empresaId);
-            const identificacao = { id: ch.id, ...(empresaNome ? { empresa: empresaNome } : {}) };
+            const identificacao = { id: `${etapa}:${ch.id}`, ...(empresaNome ? { empresa: empresaNome } : {}) };
             if (!parada) avisar({ tipo: 'passo', estado: 'fazendo', ...identificacao, texto: passoAgora(ch.nome, ch.args) });
             const res = parada ? { erro: true, conteudo: JSON.stringify({ erro: 'Não foi feita: o usuário interrompeu antes de ela começar.' }) }
               : ch.argsInvalidos ? { erro: true, conteudo: JSON.stringify({ erro: 'Argumentos em JSON inválido. Envie de novo.' }) }
@@ -384,9 +386,13 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
       } catch (e) {
         // Erro do provedor (ou limite): o que já aconteceu nesta mensagem fica guardado e a tela mostra o motivo.
         if (e instanceof ErroParada) {
-          if (escrito.trim()) c.historico.push({ papel: 'assistente', texto: escrito.trim(), chamadas: [], em: agora() });
+          if (semOpcaoPelaMetade(escrito)) c.historico.push({ papel: 'assistente', texto: semOpcaoPelaMetade(escrito), chamadas: [], em: agora() });
           c.historico.push({ papel: 'aviso', texto: 'O usuário tocou em "Parar" antes de a resposta terminar. Não retome o pedido interrompido sem ele pedir.', tela: 'Você interrompeu a resposta.' });
-        } else if (e instanceof ErroApp) erro = e.message; else { log?.error?.(e); erro = 'Falha inesperada ao falar com o provedor de IA.'; }
+        } else {
+          // O que a pessoa já leu não some da tela.
+          if (semOpcaoPelaMetade(escrito)) c.historico.push({ papel: 'assistente', texto: `${semOpcaoPelaMetade(escrito)}\n\n(A resposta parou aqui por uma falha.)`, chamadas: [], em: agora() });
+          if (e instanceof ErroApp) erro = e.message; else { log?.error?.(e); erro = 'Falha inesperada ao falar com o provedor de IA.'; }
+        }
       }
       await guardar(usuario.id, c);
       await auditar(db, { usuarioId: usuario.id, prestadorId: empresaAtual?.id || null, acao: 'ia.mensagem', entidade: 'ia_conversa', entidadeId: c.id, detalhes: { provedor: cfg.provedor, modelo: cfg.modelo, erro: !!erro }, ip });
@@ -471,8 +477,9 @@ const raciocinioDe = (m) => (m.nativo?.dialeto === 'anthropic' && Array.isArray(
   .filter((t) => typeof t === 'string' && t.trim()).map((t) => (t.length > MAX_RACIOCINIO ? `${t.trim().slice(0, MAX_RACIOCINIO)}…` : t.trim()));
 // Última linha "[[opções: A | B]]": respostas prontas que a tela mostra como botões.
 const OPCOES = /\s*\[\[\s*op[cç][oõ]es\s*:\s*([^\]]+)\]\]\s*$/i;
+const semOpcaoPelaMetade = (t) => String(t || '').replace(/\s*\[\[?\s*(o[^\]]*)?\]?\s*$/i, '').trim();
 export function separarOpcoes(texto) {
-  const t = String(texto || '');
+  const t = String(texto || '').replace(/\s*\[\[\s*op[cç][^\]]*\]?\s*$/i, '');
   const m = OPCOES.exec(t);
   if (!m) return { texto: t.trim(), opcoes: [] };
   return { texto: t.slice(0, m.index).trim(), opcoes: [...new Set(m[1].split('|').map((o) => o.trim()).filter((o) => o && o.length <= 80))].slice(0, 5) };

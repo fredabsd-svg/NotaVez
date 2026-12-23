@@ -110,7 +110,7 @@ export const DEFINICOES = [
   { nome: 'descartar_rascunho', descricao: 'Apaga um rascunho ou nota rejeitada (nunca uma nota emitida).', parametros: obj({ empresaId, notaId }, ['notaId']) },
   { nome: 'resumo_faturamento', descricao: 'Total emitido por mês (últimos 6) e no ano, quantidade de notas por situação e, para MEI, o uso do limite anual.', parametros: obj({ empresaId }) },
   { nome: 'analisar_notas', descricao: 'Soma TODAS as notas emitidas de um período e agrupa por cliente, serviço, mês ou município: total, quantidade, participação, valor com ISS retido e retenções federais. Use para "maiores clientes", "quanto faturei para X", comparações entre períodos e conferência de retenções — nunca some a lista de listar_notas de cabeça.', parametros: obj({ empresaId, de: { type: 'string', description: 'Primeiro mês, AAAA-MM. Padrão: janeiro deste ano.' }, ate: { type: 'string', description: 'Último mês, AAAA-MM. Padrão: o mês atual.' }, agruparPor: { type: 'string', enum: ['cliente', 'servico', 'mes', 'municipio'], description: 'Padrão: cliente.' }, busca: { type: 'string', description: 'Só notas de clientes com este nome ou documento.' } }) },
-  { nome: 'calcular_simples', descricao: 'Calcula a alíquota efetiva do Simples Nacional para serviços (Anexos III, IV e V), a parte do ISS e o Fator R, com a conta aberta. Use sempre que precisar dessa conta. Sem rbt12, soma as notas dos 12 meses anteriores que estão no app (confirme com o usuário se há receita fora dele).', parametros: obj({ empresaId, anexo: { type: 'string', enum: ['III', 'IV', 'V'] }, rbt12: { type: 'string', description: 'Receita bruta dos 12 meses anteriores, em reais com ponto decimal. Omita para usar as notas do app.' }, folha12: { type: 'string', description: 'Folha de salários dos 12 meses, com encargos e pró-labore (Fator R).' }, competencia: { type: 'string', description: 'Mês da nota, AAAA-MM. Padrão: o mês atual.' } }, ['anexo']) },
+  { nome: 'calcular_simples', descricao: 'Calcula a alíquota efetiva do Simples Nacional para serviços (Anexos III, IV e V), a parte do ISS e o Fator R, com a conta aberta. Use sempre que precisar dessa conta. Sem rbt12, soma as notas dos 12 meses anteriores que estão no app (confirme com o usuário se há receita fora dele).', parametros: obj({ empresaId, anexo: { type: 'string', enum: ['III', 'IV', 'V'], description: 'Anexo da atividade. III só para as fixas nele (ex.: escritório de contabilidade, agência de viagem, creche). Atividade que depende do Fator R (ex.: engenharia, consultoria, TI, medicina, publicidade): use V e informe folha12; o cálculo passa ao III se o fator chegar a 28%.' }, rbt12: { type: 'string', description: 'Receita bruta dos 12 meses anteriores, em reais com ponto decimal. Omita para usar as notas do app.' }, folha12: { type: 'string', description: 'Folha de salários dos 12 meses, com encargos e pró-labore (Fator R).' }, competencia: { type: 'string', description: 'Mês da nota, AAAA-MM. Padrão: o mês atual.' } }, ['anexo']) },
   { nome: 'listar_nfe_recebidas', descricao: 'NF-e de mercadorias emitidas contra o CNPJ da empresa (busca na SEFAZ pela ACBr), com o prazo de manifestação do destinatário. Só leitura: a manifestação é feita na tela Tomadas › NF-e (mercadorias).', parametros: obj({ empresaId, situacao: { type: 'string', enum: ['pendentes', 'sem_manifestacao', 'ciencia', 'concluidas', 'canceladas', 'vencidas', 'todas'], description: 'Padrão: pendentes (sem manifestação conclusiva).' }, venceEmDias: { type: 'integer', minimum: 0, maximum: 90 }, busca: { type: 'string', description: 'Nome, CNPJ, número ou chave' } }) },
   { nome: 'listar_notas_tomadas', descricao: 'NFS-e recebidas pela empresa (em que ela é a tomadora), baixadas da Receita, com totais.', parametros: obj({ empresaId, competencia: { type: 'string', description: 'Mês AAAA-MM' } }) },
   { nome: 'sincronizar_receita', descricao: 'Busca na Receita (Ambiente de Dados Nacional) as notas emitidas fora do app, as tomadas e os cancelamentos. Só leitura; precisa de certificado.', parametros: obj({ empresaId }) },
@@ -391,8 +391,8 @@ export function criarFerramentas(ctx) {
     async emitir_nota(a) {
       const p = await empresa(a);
       const n = await nota(p, a.notaId);
-      if (n.situacao === 'emitida') return { situacao: 'emitida', mensagem: 'Esta nota já foi emitida. Não emita de novo.', nota: await notaCurta(repo, p, n) };
-      if (['pendente', 'enviando'].includes(n.situacao)) return { situacao: n.situacao, mensagem: 'Nota pendente de confirmação da Receita. NÃO reenvie: use verificar_nota.' };
+      if (n.situacao === 'emitida') return { situacao: 'emitida', jaEstava: true, mensagem: 'Esta nota já foi emitida. Não emita de novo.', nota: await notaCurta(repo, p, n) };
+      if (['pendente', 'enviando'].includes(n.situacao)) return { situacao: n.situacao, jaEstava: true, mensagem: 'Nota pendente de confirmação da Receita. NÃO reenvie: use verificar_nota.' };
       const v = await emissao.validarNota(p, n.id);
       if (!v.ok) return { situacao: 'nao_enviada', mensagem: 'A nota não passou na validação. Nada foi enviado. Corrija com alterar_rascunho.', erros: validacaoCurta(v).erros };
       if (!emissaoAutonoma) {
@@ -485,16 +485,24 @@ export function criarFerramentas(ctx) {
       const p = await empresa(a);
       const comp = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(a.competencia || '')) ? a.competencia : hojeBrasilia().slice(0, 7);
       const [ano, mesN] = comp.split('-').map(Number);
-      let { rbt12 } = a; let origem = 'informada pelo usuário';
+      let { rbt12 } = a; let origem = 'informada pelo usuário'; let issParaRetencao;
+      const receitaAntesDe = async (y, m) => { // 12 meses anteriores ao mês m do ano y, pelas notas do app
+        const [de, ate] = [new Date(Date.UTC(y - 1, m - 1, 1)), new Date(Date.UTC(y, m - 1, 1))].map((d) => d.toISOString().slice(0, 10));
+        const meses = await repo.emitidasPorMes(p.id, p.ambiente, de, ate);
+        return { meses: meses.length, total: (meses.reduce((s, x) => s + Number(x.centavos), 0) / 100).toFixed(2) };
+      };
       if (rbt12 === undefined || rbt12 === null || String(rbt12).trim() === '') {
-        const de = new Date(Date.UTC(ano - 1, mesN - 1, 1)).toISOString().slice(0, 10);
-        const meses = await repo.emitidasPorMes(p.id, p.ambiente, de, `${comp}-01`);
-        rbt12 = (meses.reduce((s, m) => s + Number(m.centavos), 0) / 100).toFixed(2);
-        origem = `notas emitidas no app em ${meses.length} dos 12 meses anteriores a ${comp.slice(5)}/${comp.slice(0, 4)}: confirme se houve receita fora do app ou meses faltando`;
+        const atual = await receitaAntesDe(ano, mesN);
+        rbt12 = atual.total;
+        origem = `notas emitidas no app em ${atual.meses} dos 12 meses anteriores a ${comp.slice(5)}/${comp.slice(0, 4)}: confirme se houve receita fora do app ou meses faltando`;
+        // Na retenção, a alíquota é a efetiva do mês ANTERIOR ao da prestação (LC 123/2006, art. 21, § 4º, I).
+        const [anoAnt, mesAnt] = mesN === 1 ? [ano - 1, 12] : [ano, mesN - 1];
+        const antes = aliquotaSimples({ anexo: a.anexo, rbt12: (await receitaAntesDe(anoAnt, mesAnt)).total, folha12: a.folha12 ?? null });
+        if (!antes.erro) issParaRetencao = { mes: `${anoAnt}-${String(mesAnt).padStart(2, '0')}`, aliquota: antes.issNaAliquota };
       }
       const r = aliquotaSimples({ anexo: a.anexo, rbt12, folha12: a.folha12 ?? null });
       if (r.erro) throw invalido(r.erro);
-      return { ...r, origemDaReceita: origem, observacao: 'aliquotaEfetiva é o % aproximado de tributos (pTotTribSN); issNaAliquota é a alíquota informada quando o cliente retém o ISS. Empresa com menos de 13 meses de atividade usa a receita média multiplicada por 12 (LC 123/2006, art. 18, § 2º).' };
+      return { ...r, issParaRetencao, origemDaReceita: origem, observacao: 'aliquotaEfetiva é o % aproximado de tributos (pTotTribSN); Quando o cliente retém o ISS, a nota informa a alíquota efetiva de ISS do mês anterior ao da prestação (issParaRetencao; com rbt12 informado, calcule de novo com a receita dos 12 meses anteriores àquele mês), e 2% no mês de início de atividades (LC 123/2006, art. 21, § 4º). Empresa com menos de 13 meses de atividade usa a receita média multiplicada por 12 (LC 123/2006, art. 18, § 2º).' };
     },
 
     async listar_nfe_recebidas(a) {

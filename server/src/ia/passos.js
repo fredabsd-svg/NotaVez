@@ -2,7 +2,11 @@
 // foi procurado e o que foi encontrado. Só usa os argumentos e o resultado da ferramenta: não consulta nada.
 import { formatarDocumento, normalizarCnpj } from '../util/documentos.js';
 
-const reais = (v) => (v === null || v === undefined || v === '' ? null : `R$\u00a0${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+function reais(v) { // "1500.00", 1500 ou, quando o modelo escreve à brasileira, "1.500,00"
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(String(v).includes(',') ? String(v).replace(/\./g, '').replace(',', '.') : v);
+  return `R$\u00a0${Number.isFinite(n) ? n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(v).slice(0, 20)}`;
+}
 const dia = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 10).split('-').reverse().join('/') : null);
 const mes = (m) => (/^\d{4}-\d{2}/.test(String(m || '')) ? `${String(m).slice(5, 7)}/${String(m).slice(0, 4)}` : null);
 const n = (q, um, varios) => `${q} ${q === 1 ? um : varios}`;
@@ -41,7 +45,8 @@ const PASSOS = {
   criar_rascunho: { grupo: 'acao', agora: (a) => `Montando o rascunho da nota${a.valor ? ` de ${reais(a.valor)}` : ''}`, feito: (a, r) => { const c = conferida(r.validacao); return { texto: 'Montou o rascunho e conferiu com as regras oficiais', detalhe: juntar(nota(r.nota), c.detalhe), itens: c.itens }; } },
   alterar_rascunho: { grupo: 'acao', agora: () => 'Ajustando o rascunho', feito: (a, r) => { const c = conferida(r.validacao); return { texto: 'Ajustou o rascunho e conferiu de novo', detalhe: juntar(nota(r.nota), c.detalhe), itens: c.itens }; } },
   validar_nota: { agora: () => 'Conferindo a nota com as regras oficiais', feito: (a, r) => ({ texto: 'Conferiu a nota com as regras oficiais', ...(r.erros ? conferida(r) : { detalhe: r.mensagem }) }) },
-  emitir_nota: { grupo: 'receita', agora: () => 'Preparando a emissão da NFS-e', feito: (a, r) => ({ texto: r.situacao === 'aguardando_confirmacao' ? 'Deixou a nota pronta para você confirmar' : r.situacao === 'emitida' ? 'Emitiu a NFS-e' : r.situacao === 'rejeitada' ? 'A Receita rejeitou a nota' : r.situacao === 'pendente' ? 'Enviou a nota; a Receita ainda não confirmou' : 'A nota não foi enviada',
+  emitir_nota: { grupo: 'receita', agora: () => 'Preparando a emissão da NFS-e', feito: (a, r) => ({ texto: { aguardando_confirmacao: 'Deixou a nota pronta para você confirmar', emitida: r.jaEstava ? 'Esta nota já estava emitida: nada foi enviado de novo' : 'Emitiu a NFS-e', rejeitada: 'A Receita rejeitou a nota',
+    pendente: r.jaEstava ? 'A nota já está com a Receita, que ainda não confirmou: nada foi enviado de novo' : 'Enviou a nota; a Receita ainda não confirmou', enviando: 'A nota já está sendo enviada à Receita: nada foi enviado de novo', nao_enviada: 'A nota não foi enviada' }[r.situacao] || 'Verificou a emissão da nota',
     detalhe: juntar(r.nota?.numeroNfse && `nº ${r.nota.numeroNfse}`, r.nota && nota(r.nota)), itens: r.erros?.map((e) => curto(e.mensagem, 160)), falhou: ['rejeitada', 'nao_enviada'].includes(r.situacao) }) },
   verificar_nota: { grupo: 'receita', agora: () => 'Consultando a situação da nota na Receita', feito: (a, r) => ({ texto: 'Consultou a situação da nota na Receita', detalhe: juntar(r.rotulo, r.numeroNfse && `nº ${r.numeroNfse}`) }) },
   clonar_nota: { grupo: 'acao', agora: () => 'Clonando a nota', feito: (a, r) => ({ texto: 'Clonou a nota em um rascunho novo', detalhe: nota(r.nota) }) },

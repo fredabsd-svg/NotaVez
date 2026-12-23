@@ -9,6 +9,8 @@ export const FATOR_R_MINIMO = 28;
 const doisDecimais = (v) => (Math.round((v + Number.EPSILON) * 100) / 100).toFixed(2);
 
 // rbt12: receita bruta dos 12 meses anteriores. folha12 (opcional): folha com encargos e pró-labore, para o Fator R.
+// O Fator R só vale para as atividades que dependem dele (LC 123, art. 18, §§ 5º-I, 5º-J e 5º-M): peça-as com o anexo V, e
+// o cálculo passa ao III quando ele chega a 28%. Atividade fixa no Anexo III ou IV ignora a folha.
 export function aliquotaSimples({ anexo, rbt12, folha12 = null }) {
   let usado = String(anexo || '').toUpperCase();
   if (!TABELAS[usado]) return { erro: 'Informe o anexo do serviço: III, IV ou V.' };
@@ -17,12 +19,13 @@ export function aliquotaSimples({ anexo, rbt12, folha12 = null }) {
   if (receita > 4800000) return { erro: 'A receita passa de R$ 4,8 milhões em 12 meses: está acima do limite do Simples Nacional.' };
   const conta = [];
   let fatorR = null;
-  if (folha12 !== null && folha12 !== undefined && folha12 !== '' && usado !== 'IV') {
+  const temFolha = folha12 !== null && folha12 !== undefined && folha12 !== '';
+  if (temFolha && usado === 'V') {
     const folha = Number(folha12);
     if (!Number.isFinite(folha) || folha < 0) return { erro: 'A folha dos 12 meses não é um valor válido.' };
     // Início de atividade, sem receita nos 12 meses: com folha, o Fator R é de 28% ou mais; sem folha, 0,01 (Res. CGSN 140/2018, art. 26).
     const percentual = receita > 0 ? (folha / receita) * 100 : folha > 0 ? FATOR_R_MINIMO : 1;
-    fatorR = doisDecimais(percentual);
+    fatorR = (Math.floor(percentual * 100 + 1e-6) / 100).toFixed(2); // truncado: 27,996% não chega a 28%
     usado = percentual >= FATOR_R_MINIMO ? 'III' : 'V';
     conta.push(`Fator R = ${fatorR.replace('.', ',')}% → Anexo ${usado}`);
   }
@@ -38,6 +41,8 @@ export function aliquotaSimples({ anexo, rbt12, folha12 = null }) {
     aliquotaEfetiva: doisDecimais(efetiva), issNaAliquota: parteIss ? doisDecimais(iss) : null, fatorR, conta,
     avisos: [
       ...(parteIss ? [] : ['Na 6ª faixa (acima de R$ 3,6 milhões) o ISS é recolhido fora do DAS, pela regra do município.']),
+      ...(temFolha && fatorR === null ? [`A folha não muda a conta de uma atividade fixa no Anexo ${usado}. Se a atividade depende do Fator R (LC 123, art. 18, §§ 5º-I e 5º-M), calcule de novo com o Anexo V e a mesma folha.`] : []),
+      ...(temFolha && fatorR !== null && receita === 0 ? ['Sem receita nos 12 meses, o Fator R tem regra própria (Resolução CGSN 140/2018, art. 26): confirme com o contador.'] : []),
       ...(usado === 'IV' ? ['No Anexo IV a contribuição previdenciária patronal fica fora do DAS.'] : []),
       ...(usado === 'V' && fatorR === null ? ['Se o Fator R for de 28% ou mais, a atividade vai para o Anexo III: informe a folha dos 12 meses para conferir.'] : []),
     ] };

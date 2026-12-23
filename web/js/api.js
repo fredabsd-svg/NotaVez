@@ -66,7 +66,7 @@ function recusar(r, dados, url) {
 // Pedido com resposta ao vivo (Server-Sent Events): `aoEvento` recebe cada acontecimento, e a promessa resolve com o
 // resultado final. Conexão perdida depois de começar: ErroApi(0) com `dados.comecou` (o servidor continua e grava).
 export async function apiAoVivo(url, corpo, aoEvento) {
-  if (!navigator.onLine) throw new ErroApi(0);
+  if (!navigator.onLine) throw new ErroApi(0, { naoEnviado: true });
   let comecou = false;
   try {
     const r = await fetch(url, { method: 'POST', credentials: 'same-origin', body: JSON.stringify(corpo),

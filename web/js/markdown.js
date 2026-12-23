@@ -27,13 +27,16 @@ export function trecho(texto) {
 const NUMERO = /^(R\$\s*)?-?[\d.]+(,\d+)?\s*%?$|^—?$/;
 function tabela(linhas) {
   const celulas = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-  const [cab, ...resto] = linhas.filter((l) => !/^\s*\|?(\s*:?-{2,}:?\s*\|?)+\s*$/.test(l)).map(celulas);
+  const [cab, ...resto] = linhas.map(celulas).filter((l) => !separadora(l));
   const numerica = (cab || []).map((_, i) => resto.length > 0 && resto.every((l) => NUMERO.test((l[i] || '').replaceAll('**', ''))) && resto.some((l) => l[i]));
   const classe = (c, i) => [String(c).length <= 28 ? 'curta' : '', numerica[i] ? 'numero' : ''].filter(Boolean).join(' ') || null;
   return h('div', { class: 'ia-tabela', tabindex: '0', role: 'group', 'aria-label': 'Tabela' }, h('table', {},
     h('thead', {}, h('tr', {}, (cab || []).map((c, i) => h('th', { scope: 'col', class: numerica[i] ? 'numero' : null }, trecho(c))))),
     h('tbody', {}, resto.map((l) => h('tr', {}, l.map((c, i) => h('td', { class: classe(c, i) }, trecho(c))))))));
 }
+
+// Linha "|---|:-:|" (célula por célula: uma expressão só para a linha inteira travava a tela em tabelas comuns).
+const separadora = (celulas) => celulas.length > 0 && celulas.every((c) => /^:?-+:?$/.test(c));
 
 export function formatado(texto) {
   const blocos = [];

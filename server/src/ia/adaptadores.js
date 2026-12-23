@@ -162,11 +162,13 @@ async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, s
   const texto = r.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
   const chamadas = r.content.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, nome: b.name, args: b.input && typeof b.input === 'object' ? b.input : {} }));
   const fim = r.stop_reason === 'tool_use' && chamadas.length ? 'ferramentas'
-    : r.stop_reason === 'refusal' ? 'recusa' : r.stop_reason === 'max_tokens' ? 'limite' : 'fim';
+    : r.stop_reason === 'refusal' ? 'recusa' : ['end_turn', 'stop_sequence'].includes(r.stop_reason) ? 'fim' : 'limite'; // max_tokens, janela cheia…
+  // Cortada no meio de um pedido de ferramenta: ele não é executado nem volta ao modelo (exigiria um resultado).
+  const cortada = fim !== 'ferramentas' && chamadas.length > 0;
   return {
-    texto, chamadas, fim,
+    texto, chamadas: cortada ? [] : chamadas, fim,
     // A resposta inteira volta na próxima chamada (inclusive blocos de raciocínio e de fallback).
-    nativo: { dialeto: 'anthropic', modelo: r.model, conteudo: r.content },
+    nativo: cortada ? null : { dialeto: 'anthropic', modelo: r.model, conteudo: r.content },
     uso: { entrada: r.usage?.input_tokens ?? null, saida: r.usage?.output_tokens ?? null, cache: r.usage?.cache_read_input_tokens ?? null },
     modeloUsado: r.model,
   };
@@ -230,12 +232,20 @@ function historicoOpenAI(historico, { devolverRaciocinio, provedor }) {
   return msgs;
 }
 
+const NIVEL_OPENAI = /^(gpt-[5-9]|o\d)/;
+// O modelo aceita escolher a profundidade do raciocínio? (A tela só oferece quando a escolha chega ao provedor.)
+export const aceitaNivel = (provedor, modelo) => (provedor === 'anthropic' ? !!esforcoAnthropic(modelo, 'high') : provedor === 'openai' ? NIVEL_OPENAI.test(modelo) : provedor === 'openrouter');
+// Motivos que dizem "a resposta terminou". Qualquer outro (length, insufficient_system_resource, network_error, nenhum…)
+// é resposta cortada: uma ferramenta pedida nela pode estar pela metade e não é executada.
+const TERMINOU = new Set(['stop', 'tool_calls', 'function_call', 'tool_use', 'end_turn', 'stop_sequence', 'eos']);
+
 const textoDe = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
 
 // Lê a transmissão (Server-Sent Events) e devolve a resposta montada no mesmo formato da resposta comum.
 async function lerFluxoOpenAI(corpo, aoEvento, nomeProvedor) {
   const msg = { content: '', reasoning_content: '', tool_calls: [], reasoning_details: [] };
   let motivo = null; let modelo = null; let uso = null; let terminou = false; let pendente = '';
+  const porIndice = new Map();
   const visivel = separadorDeRaciocinio((t) => aoEvento({ tipo: 'pensamento', texto: t }), (t) => aoEvento({ tipo: 'texto', texto: t }));
   const linha = (l) => {
     if (!l.startsWith('data:')) return;
@@ -255,7 +265,9 @@ async function lerFluxoOpenAI(corpo, aoEvento, nomeProvedor) {
     if (escrito) { msg.content += escrito; visivel.mandar(escrito); }
     for (const c of x.tool_calls || []) {
       const i = c.index ?? (c.id ? msg.tool_calls.length : Math.max(0, msg.tool_calls.length - 1));
-      const t = (msg.tool_calls[i] ||= { id: '', function: { name: '', arguments: '' } });
+      // Duas chamadas com o mesmo índice e ids diferentes são duas chamadas (há provedor que manda tudo com índice 0).
+      let t = porIndice.get(i);
+      if (!t || (c.id && t.id && c.id !== t.id)) { t = { id: '', function: { name: '', arguments: '' } }; msg.tool_calls.push(t); porIndice.set(i, t); }
       if (c.id) t.id = c.id;
       if (c.function?.name && !t.function.name) { t.function.name = c.function.name; aoEvento({ tipo: 'preparando', nome: c.function.name }); }
       if (typeof c.function?.arguments === 'string') t.function.arguments += c.function.arguments;
@@ -273,11 +285,10 @@ async function lerFluxoOpenAI(corpo, aoEvento, nomeProvedor) {
   visivel.fim();
   // Acabou sem o sinal de fim: a resposta veio cortada, e uma ferramenta pedida pela metade não pode ser executada.
   if (!terminou && !motivo) throw new Error('fluxo interrompido');
-  msg.tool_calls = msg.tool_calls.filter(Boolean);
   return { transmitida: true, model: modelo, usage: uso, choices: [{ message: msg, finish_reason: motivo }] };
 }
 
-async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, esforcoEscolhido = '', sistemaFixo, sistemaVariavel, historico, ferramentas, prazoMs = PRAZO_MS, fetch = globalThis.fetch, aoEvento = null, sinal = null }) {
+async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, sistemaFixo, sistemaVariavel, historico, ferramentas, prazoMs = PRAZO_MS, fetch = globalThis.fetch, aoEvento = null, sinal = null }) {
   const prazo = AbortSignal.any([AbortSignal.timeout(prazoMs), ...(sinal ? [sinal] : [])]);
   const def = PROVEDORES[provedor] || PROVEDORES.personalizado;
   const base = (baseUrl || def.baseUrl).replace(/\/+$/, '');
@@ -288,8 +299,8 @@ async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, esforco
     ...(ferramentas.length ? { tools: ferramentas.map((f) => ({ type: 'function', function: { name: f.nome, description: f.descricao, parameters: f.parametros } })), tool_choice: 'auto' } : {}),
     ...(def.campoLimite ? { [def.campoLimite]: LIMITE_SAIDA } : {}),
     // Só os modelos de raciocínio da OpenAI aceitam o nível; os outros recusariam o pedido inteiro.
-    ...(esforco && provedor === 'openai' && /^(gpt-[5-9]|o\d)/.test(modelo) ? { reasoning_effort: esforco === 'max' || esforco === 'xhigh' ? 'high' : esforco } : {}),
-    ...(esforcoEscolhido && provedor === 'openrouter' ? { reasoning: { effort: esforcoEscolhido } } : {}),
+    ...(esforco && provedor === 'openai' && NIVEL_OPENAI.test(modelo) ? { reasoning_effort: esforco === 'max' || esforco === 'xhigh' ? 'high' : esforco } : {}),
+    ...(esforco && provedor === 'openrouter' ? { reasoning: { effort: esforco } } : {}),
   };
   let resp; let dados;
   for (let tentativa = 0; tentativa < 2; tentativa++) {
@@ -314,6 +325,8 @@ async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, esforco
     }
     dados = await resp.json().catch(() => null);
     paradaPedida(sinal);
+    // Modelo que não aceita o nível de raciocínio junto com ferramentas: repete sem ele, em vez de não responder.
+    if (resp.status === 400 && (corpo.reasoning_effort || corpo.reasoning) && /reasoning/i.test(JSON.stringify(dados || ''))) { delete corpo.reasoning_effort; delete corpo.reasoning; tentativa = -1; continue; }
     if (resp.ok || !(resp.status === 429 || resp.status >= 500) || tentativa === 1) break;
     await new Promise((ok) => setTimeout(ok, 1500));
   }
@@ -337,9 +350,12 @@ async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, esforco
     try { args = c.function.arguments ? JSON.parse(c.function.arguments) : {}; if (!args || typeof args !== 'object' || Array.isArray(args)) { args = {}; invalidos = true; } } catch { invalidos = true; }
     return { id: c.id || `chamada_${Date.now()}_${i}`, nome: c.function.name, args, ...(invalidos ? { argsInvalidos: true } : {}) };
   });
-  const fim = chamadas.length ? 'ferramentas' : escolha.finish_reason === 'length' ? 'limite' : escolha.finish_reason === 'content_filter' ? 'recusa' : 'fim';
+  const motivo = escolha.finish_reason;
+  const fim = motivo === 'content_filter' ? 'recusa' : TERMINOU.has(motivo) ? (chamadas.length ? 'ferramentas' : 'fim')
+    // Alguns provedores não dizem o motivo: um texto vale; uma ferramenta, não.
+    : !motivo && !chamadas.length ? 'fim' : 'limite';
   return {
-    texto: texto.trim(), chamadas, fim,
+    texto: texto.trim(), chamadas: fim === 'ferramentas' ? chamadas : [], fim,
     nativo: raciocinio || m.reasoning_details?.length ? { dialeto: 'openai', raciocinio, ...(noTexto ? { noTexto: true } : {}), ...(m.reasoning_details?.length ? { detalhes: m.reasoning_details } : {}) } : null,
     uso: { entrada: dados.usage?.prompt_tokens ?? null, saida: dados.usage?.completion_tokens ?? null, cache: dados.usage?.prompt_tokens_details?.cached_tokens ?? null },
     modeloUsado: dados.model || modelo,
