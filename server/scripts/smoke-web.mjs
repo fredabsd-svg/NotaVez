@@ -7,6 +7,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { gerarCertificadoTeste } from '../test/apoio/certificado-teste.js';
 import { iniciarSefinSimulada } from '../test/apoio/sefin-simulada.js';
 const { criarApp } = await import('../src/app.js');
+const { ErroParada } = await import('../src/ia/adaptadores.js');
 const { criarClienteSefin } = await import('../src/fiscal/sefin/cliente.js');
 const { ambientesSefin } = await import('../src/config.js');
 const { criarConsultaCnpj } = await import('../src/cadastro/consulta-cnpj.js');
@@ -27,7 +28,15 @@ ambientesSefin.producao_restrita.consultaPublica = null;
 ambientesSefin.producao_restrita.adn = sefin.baseAdn;
 sefin.adicionarTomada({ tomador: '11222333000181', nome: 'FORNECEDOR FICTICIO LTDA', valor: '450.00', competencia: '2026-09-10' });
 // Sem espera entre buscas na Receita simulada: o roteiro consulta a mesma empresa várias vezes.
-const app = await criarApp({ banco: ':memory:', logger: false, servirWeb: true, pausaEntreEmpresasMs: 0, intervaloSincronizacaoMs: 0,
+// "Modelo" de mentira: raciocina, consulta o app de verdade e pergunta com respostas prontas.
+const iaSimulada = async ({ historico, aoEvento, sinal }) => {
+  const texto = historico.findLast((m) => m.papel === 'usuario').texto;
+  const pausa = (ms) => new Promise((ok, falha) => { setTimeout(ok, ms); sinal.addEventListener('abort', () => falha(new ErroParada())); });
+  if (/demorado/.test(texto)) { aoEvento({ tipo: 'texto', texto: 'Um instante' }); await pausa(20_000); }
+  if (historico.at(-1).papel === 'usuario' && !/Ver todos/.test(texto)) { aoEvento({ tipo: 'pensamento', texto: 'Preciso ver os clientes.' }); await pausa(700); return { texto: 'Vou consultar os clientes.', chamadas: [{ id: `c${Date.now()}`, nome: 'buscar_clientes', args: {} }], fim: 'ferramentas', nativo: { dialeto: 'openai', raciocinio: 'Preciso ver os clientes.' }, modeloUsado: 'simulado' }; }
+  return { texto: 'Pronto, **consultei**.\n\n| Cliente | Valor |\n|---|---|\n| Teste | R$ 10,00 |\n\n[[opções: Ver todos | Agora não]]', chamadas: [], fim: 'fim', nativo: null, modeloUsado: 'simulado' };
+};
+const app = await criarApp({ banco: ':memory:', logger: false, chamarIa: iaSimulada, listarModelosIa: async () => [{ id: 'claude-opus-5-6', nome: 'Claude Opus 5.6' }], vigiaIaMs: 100, servirWeb: true, pausaEntreEmpresasMs: 0, intervaloSincronizacaoMs: 0,
   contaPublica: { responsavel: 'Responsável fictício de teste', contatoPrivacidade: 'teste@example.invalid', retencao: 'Ambiente efêmero de teste.' },
   fabricaCliente: (o) => criarClienteSefin({ ...o, ca: sefin.ca }), consultarCnpj: criarConsultaCnpj({ buscar: basePublica }) });
 let browser; let page;
@@ -346,6 +355,39 @@ try {
   await page.waitForTimeout(1300);
   assert.equal(await page.evaluate(async () => (await import('/js/app.js')).estado.conta.prestadorId), ids['CONSULTORIA FICTICIA LTDA'], 'troca cancelada não acontece depois');
   await page.unroute('**/api/conta?empresa=*');
+  // Assistente: raciocínio e consultas à vista, resposta pronta com um toque, Parar, e conversas separadas por empresa.
+  const antesDaIa = page.url();
+  await page.evaluate(async (id) => {
+    const [a, b] = await Promise.all([import('/js/app.js'), import('/js/api.js')]);
+    await b.api('PUT', '/api/ia/config', { provedor: 'anthropic', modelo: 'claude-opus-5-6', chave: 'sk-ant-simulada-0000' });
+    await a.entrarNaEmpresa(id, '/assistente');
+  }, ids['CONSULTORIA FICTICIA LTDA']);
+  const caixaIa = page.getByLabel('Mensagem para o assistente'); const conversasIa = page.locator('.ia-lateral .ia-conversa');
+  await page.locator('.ia-sugestao', { hasText: 'Emitir uma nota' }).click();
+  assert.equal(await caixaIa.inputValue(), 'Emita uma nota de R$ ', 'a sugestão começa o pedido, sem reticências para apagar');
+  assert.equal(await conversasIa.count(), 0, 'abrir a tela não cria conversa');
+  await caixaIa.fill('Quem são meus clientes?'); await page.keyboard.press('Enter');
+  await page.locator('.ia-ao-vivo .ia-passo.pensamento').getByText('Preciso ver os clientes.').waitFor();
+  await page.locator('.ia-resposta table').waitFor();
+  await page.locator('.ia-trabalho > summary').click();
+  await page.locator('.ia-passo.feito').getByText('Procurou clientes').waitFor();
+  assert.ok(!(await page.locator('.ia-chat').textContent()).includes('[['), 'a marca das respostas prontas não aparece');
+  await page.getByRole('button', { name: 'Ver todos' }).click();
+  await page.locator('.ia-usuario').nth(1).getByText('Ver todos').waitFor();
+  await page.locator('.ia-resposta table').nth(1).waitFor();
+  await caixaIa.fill('algo demorado'); await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Parar a resposta' }).click();
+  await page.getByText('Você interrompeu a resposta.').waitFor();
+  assert.equal(await conversasIa.count(), 1);
+  const conversaDaConsultoria = page.url();
+  await page.evaluate(async (id) => (await import('/js/app.js')).entrarNaEmpresa(id, '/assistente'), ids['EMPRESA FICTICIA SMOKE MEI']);
+  await page.locator('.ia-vazio').waitFor(); assert.equal(await conversasIa.count(), 0, 'o histórico é da empresa aberta');
+  await page.goto(conversaDaConsultoria);
+  await page.getByText('Esta conversa é da empresa CONSULTORIA FICTICIA LTDA.').waitFor();
+  assert.ok(!(await caixaIa.isVisible()), 'não dá para pedir nada pela empresa errada');
+  await page.getByRole('button', { name: 'Abrir CONSULTORIA FICTICIA LTDA e continuar' }).click(); await caixaIa.waitFor();
+  await page.goto(antesDaIa);
+
   // Com uma nota a caminho da Receita, o app não troca de empresa.
   const recusa = await page.evaluate(async (id) => { const a = await import('/js/app.js'); a.estado.emitindo = true; try { await a.entrarNaEmpresa(id); return null; } catch (e) { return e.message; } finally { a.estado.emitindo = false; } }, ids['EMPRESA FICTICIA SMOKE MEI']);
   assert.match(recusa, /Aguarde a resposta da Receita/);
@@ -415,7 +457,7 @@ try {
   await page.getByText('Responsável fictício de teste', { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.violacoesCsp), []);
   assert.deepEqual(erros, []);
-  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, troca rápida de empresa (mesma área e mês, teclado, Voltar), busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
+  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, assistente ao vivo (raciocínio, consultas, Parar, conversas por empresa), troca rápida de empresa (mesma área e mês, teclado, Voltar), busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
 } catch (e) {
   if (page) {
     await mkdir('test-results', { recursive: true });

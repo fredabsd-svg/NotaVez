@@ -299,7 +299,7 @@ test('dialeto Anthropic: SDK oficial, cache no prompt fixo, raciocínio devolvid
   assert.equal(corpo.model, 'claude-opus-5-5');
   assert.deepEqual(corpo.output_config, { effort: 'high' });
   // Opus 5.5 (raciocínio sempre ligado): bloco de raciocínio que não valer mais é descartado, não derruba o pedido.
-  assert.deepEqual(corpo.thinking, { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
+  assert.deepEqual(corpo.thinking, { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
   assert.equal(corpo.temperature, undefined);
   assert.deepEqual(corpo.system[0], { type: 'text', text: 'FIXO', cache_control: { type: 'ephemeral' } });
   assert.equal(corpo.system[1].text, 'VAR');
@@ -320,12 +320,14 @@ test('dialeto Anthropic: SDK oficial, cache no prompt fixo, raciocínio devolvid
     fetch: fetchFalso([{ corpo: { id: 'm', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'oi' }], usage: { input_tokens: 1, output_tokens: 1 } } }], cap2) });
   assert.equal(cap2[0].corpo.fallbacks, undefined);
 
-  // Modelo anterior à família 5 (raciocínio desligado por padrão): nada de raciocínio nem do cabeçalho de vínculo.
-  for (const modelo of ['claude-opus-4-8', 'claude-haiku-4-5', 'claude-sonnet-4-6']) {
+  // Modelos anteriores à família 5: raciocínio adaptativo só nos que aceitam (4.6 a 4.8), sem o cabeçalho de vínculo; e o
+  // nível de esforço só vai para quem o aceita (o Haiku 4.5 recusaria o pedido inteiro).
+  for (const [modelo, thinking, nivel] of [['claude-opus-4-8', { type: 'adaptive', display: 'summarized' }, 'xhigh'], ['claude-haiku-4-5', undefined, undefined], ['claude-sonnet-4-6', { type: 'adaptive', display: 'summarized' }, 'high']]) {
     const cap3 = [];
-    await chamarModelo({ provedor: 'anthropic', modelo, chave: 'k', sistemaFixo: 'F', sistemaVariavel: 'V', historico: [{ papel: 'usuario', texto: 'oi' }], ferramentas: [],
+    await chamarModelo({ provedor: 'anthropic', modelo, chave: 'k', esforco: 'xhigh', sistemaFixo: 'F', sistemaVariavel: 'V', historico: [{ papel: 'usuario', texto: 'oi' }], ferramentas: [],
       fetch: fetchFalso([{ corpo: { id: 'm', type: 'message', role: 'assistant', model: modelo, stop_reason: 'end_turn', content: [{ type: 'text', text: 'oi' }], usage: { input_tokens: 1, output_tokens: 1 } } }], cap3) });
-    assert.equal(cap3[0].corpo.thinking, undefined, modelo);
+    assert.deepEqual(cap3[0].corpo.thinking, thinking, modelo);
+    assert.equal(cap3[0].corpo.output_config?.effort, nivel, modelo);
     assert.doesNotMatch(cap3[0].headers['anthropic-beta'] || '', /thinking-binding/, modelo);
   }
 
@@ -383,7 +385,7 @@ test('conversa só cresce: a cada chamada à Anthropic o começo (system, ferram
   for (const [i, c] of corpos.entries()) {
     assert.deepEqual(c.system, corpos[0].system, `system idêntico na chamada ${i + 1}`);
     assert.deepEqual(c.tools, corpos[0].tools, `ferramentas idênticas na chamada ${i + 1}`);
-    assert.deepEqual(c.thinking, { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
+    assert.deepEqual(c.thinking, { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
     if (i) assert.deepEqual(c.messages.slice(0, corpos[i - 1].messages.length), corpos[i - 1].messages, `chamada ${i + 1} só acrescenta mensagens no fim`);
   }
   assert.equal(corpos[0].system.length, 1, 'o contexto do emissor não fica mais no system (que mudava a cada chamada)');

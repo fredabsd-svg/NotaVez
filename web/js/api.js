@@ -51,10 +51,52 @@ export async function api(metodo, url, corpo) {
     throw new ErroApi(401, { erro: identidade && identidadePedido?.usuarioId === identidade.usuarioId
       ? 'Você trocou de empresa enquanto isto terminava. O resultado está na empresa anterior.' : 'A conta mudou durante esta operação.' });
   }
+  recusar(r, dados, url);
+  return dados;
+}
+
+function recusar(r, dados, url) {
   if (!r.ok) {
     if ((r.status === 401 && !url.includes('/api/conta/')) || dados?.codigo === 'CONTA_ALTERADA') window.dispatchEvent(new CustomEvent('notavez:sessao-expirada'));
     if (dados?.codigo === 'EMPRESA_INDISPONIVEL') window.dispatchEvent(new CustomEvent('notavez:empresa-indisponivel'));
     throw new ErroApi(r.status, dados);
   }
-  return dados;
+}
+
+// Pedido com resposta ao vivo (Server-Sent Events): `aoEvento` recebe cada acontecimento, e a promessa resolve com o
+// resultado final. Conexão perdida depois de começar: ErroApi(0) com `dados.comecou` (o servidor continua e grava).
+export async function apiAoVivo(url, corpo, aoEvento) {
+  if (!navigator.onLine) throw new ErroApi(0, { naoEnviado: true });
+  let comecou = false;
+  try {
+    const r = await fetch(url, { method: 'POST', credentials: 'same-origin', body: JSON.stringify(corpo),
+      headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', 'X-NotaVez': '1', ...cabecalhosIdentidade() } });
+    if (!(r.headers.get('content-type') || '').includes('event-stream')) {
+      const dados = await r.json().catch(() => null);
+      recusar(r, dados, url);
+      return dados;
+    }
+    const leitor = r.body.getReader();
+    const texto = new TextDecoder();
+    let resto = '';
+    for (;;) {
+      const { done, value } = await leitor.read();
+      if (done) break;
+      resto += texto.decode(value, { stream: true });
+      const partes = resto.split('\n\n');
+      resto = partes.pop();
+      for (const p of partes) {
+        if (!p.startsWith('data: ')) continue; // sinal de vida
+        const ev = JSON.parse(p.slice(6));
+        comecou = true;
+        if (ev.tipo === 'fim') return ev;
+        if (ev.tipo === 'erro') throw new ErroApi(ev.status || 500, ev);
+        aoEvento(ev);
+      }
+    }
+  } catch (e) {
+    if (e instanceof ErroApi) throw e;
+    if (!(e instanceof TypeError) && e?.name !== 'AbortError') console.error(e);
+  }
+  throw new ErroApi(0, comecou ? { comecou: true, erro: 'A conexão caiu no meio da resposta.' } : undefined);
 }

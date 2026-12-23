@@ -10,6 +10,8 @@ import { buscarMunicipios, buscarServicos, municipio, servicoNacional } from '..
 import { opcoesIbsCbs, inicioObrigatoriedade } from '../fiscal/ibscbs.js';
 import { escolherPacote } from '../fiscal/regras/index.js';
 import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
+import { aliquotaSimples } from '../fiscal/regras/simples-servicos.js';
+import { passoFeito } from './passos.js';
 import { resumoNota, comTomadorAtual, comServico, clonarNota } from '../routes/notas.js';
 import { perfilPublico, regimeDescricao, elegibilidadeDe, painelDe, certPublico, situacaoReceita, lerPerfil } from '../routes/perfil.js';
 import { lerServico } from '../routes/servicos.js';
@@ -107,6 +109,9 @@ export const DEFINICOES = [
   { nome: 'clonar_nota', descricao: 'Cria um rascunho a partir de uma nota (padrão: a última emitida), com novos identificadores. Competência, valor, descrição e tributação precisam ser conferidos.', parametros: obj({ empresaId, notaId: { type: 'string', description: 'Nota de origem. Omita para clonar a última emitida.' } }) },
   { nome: 'descartar_rascunho', descricao: 'Apaga um rascunho ou nota rejeitada (nunca uma nota emitida).', parametros: obj({ empresaId, notaId }, ['notaId']) },
   { nome: 'resumo_faturamento', descricao: 'Total emitido por mês (últimos 6) e no ano, quantidade de notas por situação e, para MEI, o uso do limite anual.', parametros: obj({ empresaId }) },
+  { nome: 'analisar_notas', descricao: 'Soma TODAS as notas emitidas de um período e agrupa por cliente, serviço, mês ou município: total, quantidade, participação, valor com ISS retido e retenções federais. Use para "maiores clientes", "quanto faturei para X", comparações entre períodos e conferência de retenções — nunca some a lista de listar_notas de cabeça.', parametros: obj({ empresaId, de: { type: 'string', description: 'Primeiro mês, AAAA-MM. Padrão: janeiro deste ano.' }, ate: { type: 'string', description: 'Último mês, AAAA-MM. Padrão: o mês atual.' }, agruparPor: { type: 'string', enum: ['cliente', 'servico', 'mes', 'municipio'], description: 'Padrão: cliente.' }, busca: { type: 'string', description: 'Só notas de clientes com este nome ou documento.' } }) },
+  { nome: 'calcular_simples', descricao: 'Calcula a alíquota efetiva do Simples Nacional para serviços (Anexos III, IV e V), a parte do ISS e o Fator R, com a conta aberta. Use sempre que precisar dessa conta. Sem rbt12, soma as notas dos 12 meses anteriores que estão no app (confirme com o usuário se há receita fora dele).', parametros: obj({ empresaId, anexo: { type: 'string', enum: ['III', 'IV', 'V'], description: 'Anexo da atividade. III só para as fixas nele (ex.: escritório de contabilidade, agência de viagem, creche). Atividade que depende do Fator R (ex.: engenharia, consultoria, TI, medicina, publicidade): use V e informe folha12; o cálculo passa ao III se o fator chegar a 28%.' }, rbt12: { type: 'string', description: 'Receita bruta dos 12 meses anteriores, em reais com ponto decimal. Omita para usar as notas do app.' }, folha12: { type: 'string', description: 'Folha de salários dos 12 meses, com encargos e pró-labore (Fator R).' }, competencia: { type: 'string', description: 'Mês da nota, AAAA-MM. Padrão: o mês atual.' } }, ['anexo']) },
+  { nome: 'listar_nfe_recebidas', descricao: 'NF-e de mercadorias emitidas contra o CNPJ da empresa (busca na SEFAZ pela ACBr), com o prazo de manifestação do destinatário. Só leitura: a manifestação é feita na tela Tomadas › NF-e (mercadorias).', parametros: obj({ empresaId, situacao: { type: 'string', enum: ['pendentes', 'sem_manifestacao', 'ciencia', 'concluidas', 'canceladas', 'vencidas', 'todas'], description: 'Padrão: pendentes (sem manifestação conclusiva).' }, venceEmDias: { type: 'integer', minimum: 0, maximum: 90 }, busca: { type: 'string', description: 'Nome, CNPJ, número ou chave' } }) },
   { nome: 'listar_notas_tomadas', descricao: 'NFS-e recebidas pela empresa (em que ela é a tomadora), baixadas da Receita, com totais.', parametros: obj({ empresaId, competencia: { type: 'string', description: 'Mês AAAA-MM' } }) },
   { nome: 'sincronizar_receita', descricao: 'Busca na Receita (Ambiente de Dados Nacional) as notas emitidas fora do app, as tomadas e os cancelamentos. Só leitura; precisa de certificado.', parametros: obj({ empresaId }) },
 ];
@@ -156,7 +161,7 @@ const REVISAO_DE = { competencia: 'competencia', valor: 'valor', descricao: 'des
 // ------------------------------------------------------------------ execução
 export function criarFerramentas(ctx) {
   const { app, usuario, empresaPadrao, ip, emissaoAutonoma, pendentes } = ctx;
-  const { repo, db, emissao, consultarCnpj, limites, tomadas } = app;
+  const { repo, db, emissao, consultarCnpj, limites, tomadas, nfeRecebidas } = app;
   const empresa = async (args) => {
     const id = args?.empresaId;
     const p = id ? await repo.prestadorDoUsuarioPorId(usuario.id, id) : (empresaPadrao && await repo.prestadorDoUsuarioPorId(usuario.id, empresaPadrao.id));
@@ -386,8 +391,8 @@ export function criarFerramentas(ctx) {
     async emitir_nota(a) {
       const p = await empresa(a);
       const n = await nota(p, a.notaId);
-      if (n.situacao === 'emitida') return { situacao: 'emitida', mensagem: 'Esta nota já foi emitida. Não emita de novo.', nota: await notaCurta(repo, p, n) };
-      if (['pendente', 'enviando'].includes(n.situacao)) return { situacao: n.situacao, mensagem: 'Nota pendente de confirmação da Receita. NÃO reenvie: use verificar_nota.' };
+      if (n.situacao === 'emitida') return { situacao: 'emitida', jaEstava: true, mensagem: 'Esta nota já foi emitida. Não emita de novo.', nota: await notaCurta(repo, p, n) };
+      if (['pendente', 'enviando'].includes(n.situacao)) return { situacao: n.situacao, jaEstava: true, mensagem: 'Nota pendente de confirmação da Receita. NÃO reenvie: use verificar_nota.' };
       const v = await emissao.validarNota(p, n.id);
       if (!v.ok) return { situacao: 'nao_enviada', mensagem: 'A nota não passou na validação. Nada foi enviado. Corrija com alterar_rascunho.', erros: validacaoCurta(v).erros };
       if (!emissaoAutonoma) {
@@ -433,6 +438,81 @@ export function criarFerramentas(ctx) {
       return { faturamento: await painelDe(repo, p), notasPorSituacao: await repo.contarNotasPorSituacao(p.id), observacao: 'Totais só das notas emitidas por este app ou trazidas da Receita, por competência, no ambiente atual da empresa.' };
     },
 
+    async analisar_notas(a) {
+      const p = await empresa(a);
+      const hoje = hojeBrasilia();
+      const mesValido = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
+      const ate = mesValido(a.ate) ? a.ate : hoje.slice(0, 7);
+      const de = mesValido(a.de) ? a.de : `${ate.slice(0, 4)}-01`;
+      if (de > ate) throw invalido('O período está invertido: "de" vem depois de "ate".');
+      const q = semAcento(a.busca).trim();
+      const doc = normalizarCnpj(q);
+      const LIMITE = 5000;
+      let notas = (await repo.listarNotas(p.id, { situacao: 'emitida', de: `${de}-01`, ate: `${ate}-31`, limite: LIMITE + 1 })).filter((n) => !n.ambiente || n.ambiente === p.ambiente);
+      if (notas.length > LIMITE) throw invalido(`São mais de ${LIMITE} notas neste período. Peça um período menor.`);
+      if (q) notas = notas.filter((n) => semAcento(n.rascunho?.tomador?.nome).includes(q) || (doc.length >= 3 && String(n.rascunho?.tomador?.documento || '').includes(doc)));
+      const centavos = (v) => Math.round(Number(v || 0) * 100);
+      const por = ['cliente', 'servico', 'mes', 'municipio'].includes(a.agruparPor) ? a.agruparPor : 'cliente';
+      const chave = {
+        cliente: (r) => [r.tomador?.documento || r.tomador?.nome || '-', r.tomador?.nome || 'Sem tomador identificado'],
+        servico: (r) => [r.cTribNac || '-', r.cTribNac ? `${r.cTribNac.replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3')} — ${String(servicoNacional(r.cTribNac)?.descricao || '').slice(0, 90)}` : 'Sem código'],
+        mes: (r) => [String(r.competencia || '').slice(0, 7), String(r.competencia || '').slice(0, 7)],
+        municipio: (r) => { const m = municipio(r.localPrestacaoIbge || p.municipioIbge); return [m?.ibge || '-', m ? `${m.nome}/${m.uf}` : 'Não informado']; },
+      }[por];
+      const novo = (nome) => ({ nome, quantidade: 0, valor: 0, comIssRetido: 0, irrf: 0, inss: 0, pisCofinsCsll: 0 });
+      const total = novo('total'); const grupos = new Map();
+      for (const n of notas) {
+        const r = { ...n.rascunho, competencia: n.rascunho?.competencia || n.competencia };
+        const [k, nome] = chave(r);
+        if (!grupos.has(k)) grupos.set(k, novo(nome));
+        for (const g of [total, grupos.get(k)]) {
+          const v = centavos(r.valor);
+          g.quantidade += 1; g.valor += v; if (r.issRetido) g.comIssRetido += v;
+          g.irrf += centavos(r.retencoesFederais?.irrf); g.inss += centavos(r.retencoesFederais?.cp); g.pisCofinsCsll += centavos(r.retencoesFederais?.valorContribuicoes);
+        }
+      }
+      const emReais = ({ nome, quantidade, ...v }) => ({ ...(nome === 'total' ? {} : { nome }), quantidade, ...Object.fromEntries(Object.entries(v).map(([k, c]) => [k, (c / 100).toFixed(2)])) });
+      const ordenados = [...grupos.values()].sort((x, y) => (por === 'mes' ? x.nome.localeCompare(y.nome) : y.valor - x.valor));
+      return {
+        periodo: { de, ate }, agrupadoPor: por, totais: emReais(total),
+        grupos: ordenados.slice(0, LIMITE_LISTA).map((g) => ({ ...emReais(g), participacao: total.valor ? ((g.valor / total.valor) * 100).toFixed(1) : '0.0' })),
+        outrosGrupos: Math.max(0, ordenados.length - LIMITE_LISTA) || undefined,
+        observacao: 'Notas emitidas (sem as canceladas) que estão no app, por competência, no ambiente atual da empresa.',
+      };
+    },
+
+    async calcular_simples(a) {
+      const p = await empresa(a);
+      const comp = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(a.competencia || '')) ? a.competencia : hojeBrasilia().slice(0, 7);
+      const [ano, mesN] = comp.split('-').map(Number);
+      let { rbt12 } = a; let origem = 'informada pelo usuário'; let issParaRetencao;
+      const receitaAntesDe = async (y, m) => { // 12 meses anteriores ao mês m do ano y, pelas notas do app
+        const [de, ate] = [new Date(Date.UTC(y - 1, m - 1, 1)), new Date(Date.UTC(y, m - 1, 1))].map((d) => d.toISOString().slice(0, 10));
+        const meses = await repo.emitidasPorMes(p.id, p.ambiente, de, ate);
+        return { meses: meses.length, total: (meses.reduce((s, x) => s + Number(x.centavos), 0) / 100).toFixed(2) };
+      };
+      if (rbt12 === undefined || rbt12 === null || String(rbt12).trim() === '') {
+        const atual = await receitaAntesDe(ano, mesN);
+        rbt12 = atual.total;
+        origem = `notas emitidas no app em ${atual.meses} dos 12 meses anteriores a ${comp.slice(5)}/${comp.slice(0, 4)}: confirme se houve receita fora do app ou meses faltando`;
+        // Na retenção, a alíquota é a efetiva do mês ANTERIOR ao da prestação (LC 123/2006, art. 21, § 4º, I).
+        const [anoAnt, mesAnt] = mesN === 1 ? [ano - 1, 12] : [ano, mesN - 1];
+        const antes = aliquotaSimples({ anexo: a.anexo, rbt12: (await receitaAntesDe(anoAnt, mesAnt)).total, folha12: a.folha12 ?? null });
+        if (!antes.erro) issParaRetencao = { mes: `${anoAnt}-${String(mesAnt).padStart(2, '0')}`, aliquota: antes.issNaAliquota };
+      }
+      const r = aliquotaSimples({ anexo: a.anexo, rbt12, folha12: a.folha12 ?? null });
+      if (r.erro) throw invalido(r.erro);
+      return { ...r, issParaRetencao, origemDaReceita: origem, observacao: 'aliquotaEfetiva é o % aproximado de tributos (pTotTribSN); Quando o cliente retém o ISS, a nota informa a alíquota efetiva de ISS do mês anterior ao da prestação (issParaRetencao; com rbt12 informado, calcule de novo com a receita dos 12 meses anteriores àquele mês), e 2% no mês de início de atividades (LC 123/2006, art. 21, § 4º). Empresa com menos de 13 meses de atividade usa a receita média multiplicada por 12 (LC 123/2006, art. 18, § 2º).' };
+    },
+
+    async listar_nfe_recebidas(a) {
+      const p = await empresa(a);
+      if (!nfeRecebidas) throw new ErroApp(409, 'A busca de NF-e recebidas não está disponível neste servidor.');
+      const r = await nfeRecebidas.listar(p, { situacao: a.situacao || 'pendentes', vence: a.venceEmDias ?? null, busca: a.busca || '', porPagina: LIMITE_LISTA });
+      return { total: r.total, totais: r.totais, notas: r.notas.map((n) => ({ emitente: n.emitente?.nome, cnpjEmitente: n.emitente?.documento, numero: n.numero, serie: n.serie, emissao: String(n.dataEmissao || '').slice(0, 10), valor: n.valor, situacao: n.situacao, diasRestantes: n.diasRestantes ?? null, chaveAcesso: n.chaveAcesso })),
+        observacao: 'Se a lista estiver vazia, a busca de NF-e pode não estar ativada nesta empresa (Tomadas › NF-e).' };
+    },
+
     async listar_notas_tomadas(a) {
       const p = await empresa(a);
       const competencia = /^\d{4}-\d{2}$/.test(String(a.competencia || '')) ? a.competencia : undefined;
@@ -458,8 +538,8 @@ export function criarFerramentas(ctx) {
     const f = exec[nome];
     if (!f) return { erro: true, conteudo: JSON.stringify({ erro: `Ferramenta desconhecida: ${nome}` }) };
     try {
-      const r = await f(args || {});
-      return { erro: false, conteudo: JSON.stringify(r) };
+      const conteudo = JSON.stringify(await f(args || {}));
+      return { erro: false, conteudo, passo: passoFeito(nome, args, conteudo) };
     } catch (e) {
       if (e instanceof ErroApp) return { erro: true, conteudo: JSON.stringify({ erro: e.message, status: e.status, ...e.extra }) };
       app.log?.error?.(e);

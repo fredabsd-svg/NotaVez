@@ -40,7 +40,7 @@ import { criarEntregaRecuperacao } from './security/recuperacao-entrega.js';
 
 export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = criarClienteSefin, logger = !config.dev, servirWeb = config.servirWeb,
   entregarRecuperacao = criarEntregaRecuperacao(), contaPublica = config.contaPublica, proxiesConfiaveis = config.proxiesConfiaveis,
-  assetlinksArquivo = config.assetlinksArquivo, consultarCnpj = criarConsultaCnpj(), consultarCep = criarConsultaCep(), govbr = config.govbr, pausaEntreEmpresasMs, intervaloSincronizacaoMs, chamarIa, listarModelosIa, sondasBackup,
+  assetlinksArquivo = config.assetlinksArquivo, consultarCnpj = criarConsultaCnpj(), consultarCep = criarConsultaCep(), govbr = config.govbr, pausaEntreEmpresasMs, intervaloSincronizacaoMs, chamarIa, listarModelosIa, vigiaIaMs, sondasBackup,
   enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr, fetchGraph } = {}) {
   const db = await abrirBanco(banco);
   const repo = criarRepositorio(db);
@@ -55,7 +55,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     ...(intervaloSincronizacaoMs !== undefined ? { intervaloMinimoMs: intervaloSincronizacaoMs } : {}) });
   app.decorate('ctx', { db, repo, auth, emissao, tomadas, limites, consultarCnpj, contaPublica, govbr: criarGovBr(db, govbr) });
   // Assistente de IA da conta: usado no chat, na revisão do cadastro em lote e no texto do e-mail das notas.
-  app.ctx.ia = criarServicoIa(app.ctx, { ...(chamarIa ? { chamar: chamarIa } : {}), ...(listarModelosIa ? { listar: listarModelosIa } : {}), log: app.log });
+  app.ctx.ia = criarServicoIa(app.ctx, { ...(chamarIa ? { chamar: chamarIa } : {}), ...(listarModelosIa ? { listar: listarModelosIa } : {}), ...(vigiaIaMs ? { vigiaMs: vigiaIaMs } : {}), log: app.log });
   // E-mail das notas: conta Google/Microsoft conectada (OAuth) ou SMTP com usuário e senha.
   app.ctx.emailOAuth = criarOAuthEmail({ db, credenciais: emailOAuth, ...(fetchEmailOAuth ? { fetch: fetchEmailOAuth } : {}) });
   // NF-e recebidas (mercadorias) pela ACBr API: busca na SEFAZ, XML, DANFE e manifestação do destinatário.

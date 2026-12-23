@@ -20,6 +20,7 @@ import * as onedrive from './views/onedrive.js';
 import * as assistida from './views/assistida.js';
 import * as procurador from './views/procurador.js';
 import * as assistente from './views/assistente.js';
+import * as assistenteConfig from './views/assistente-config.js';
 import * as empresasLote from './views/empresas-lote.js';
 import * as backup from './views/backup.js';
 import * as email from './views/email.js';
@@ -59,12 +60,12 @@ const rotas = [
   ['/nfe-recebidas/:id', nfeRecebidas.detalhe],
   ['/onedrive', onedrive.tela],
   ['/assistente', assistente.tela],
-  ['/assistente/configurar', assistente.configurar],
+  ['/assistente/configurar', assistenteConfig.configurar],
   ['/assistente/:id', assistente.tela],
 ];
 // Áreas que existem em qualquer empresa: ao trocar de empresa, a pessoa continua na mesma área
 // (das notas tomadas de uma para as notas tomadas da outra), em vez de voltar ao Início.
-export const AREAS_DA_EMPRESA = ['/', '/notas', '/tomadas', '/nfe-recebidas', '/clientes', '/servicos', '/perfil'];
+export const AREAS_DA_EMPRESA = ['/', '/notas', '/tomadas', '/nfe-recebidas', '/clientes', '/servicos', '/perfil', '/assistente'];
 export const areaDe = (caminho) => { const a = `/${String(caminho || '').split('/')[1] || ''}`; return AREAS_DA_EMPRESA.includes(a) ? a : '/'; };
 // Fechar o mês de dezenas de empresas: a troca leva junto o período e a situação escolhidos na lista.
 // Busca digitada e o registro aberto ficam para trás: são daquela empresa.
@@ -93,7 +94,7 @@ function lembrarEmpresa(id) {
 
 // Telas que funcionam sem uma empresa escolhida.
 const SEM_EMPRESA = new Set(['/entrar', '/conta', '/instalar', '/empresas', '/empresas/nova', '/empresas/lote', '/backup', '/email', '/onedrive', '/procurador', '/assistente', '/assistente/configurar']);
-const semEmpresa = (caminho) => SEM_EMPRESA.has(caminho) || caminho.startsWith('/assistente/'); // conversas são da conta
+const semEmpresa = (caminho) => SEM_EMPRESA.has(caminho) || caminho.startsWith('/assistente/');
 
 // `emitindo`: há uma nota a caminho da Receita nesta aba (não é hora de trocar de empresa).
 export const estado = { conta: null, inicio: null, emitindo: false };
@@ -184,7 +185,8 @@ async function renderizar() {
   document.title = `${tela.titulo ? `${tela.titulo} · ` : ''}Nota Sem Stress`;
   document.getElementById('voltar').hidden = !tela.voltar;
   // Telas de conta/escritório não são de uma empresa; telas de tarefa (nova nota, revisão…) escondem as abas no celular.
-  const naEmpresa = !!estado.conta?.prestadorId && !semEmpresa(caminho) && !tela.semAbas;
+  // `daEmpresa`: a tela também abre sem empresa, mas agora mostra dados da que está aberta (conversas do assistente).
+  const naEmpresa = !!estado.conta?.prestadorId && (!semEmpresa(caminho) || !!tela.daEmpresa) && !tela.semAbas;
   document.getElementById('abas').hidden = !estado.conta || !estado.conta.prestadorId || tela.semAbas;
   document.body.classList.toggle('sem-abas', !!tela.tarefa || !!tela.semAbas);
   document.body.dataset.tela = caminho.split('/')[1] || 'inicio';
