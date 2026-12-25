@@ -23,6 +23,13 @@ export async function rotasNfe(app) {
     return { ...lista, estado };
   });
 
+  // A mesma lista para a busca digitada e o "carregar mais" da tela: vai no corpo, porque a chave de acesso e o CNPJ
+  // pesquisados não podem ir na URL nem nos registros do servidor.
+  app.post('/recebidas/pesquisar', async (req) => {
+    const b = req.body || {};
+    return nfe.listar(exigirPrestador(req), { situacao: b.situacao || 'todas', vence: b.vence || null, busca: String(b.q || ''), pagina: b.pagina, porPagina: b.porPagina });
+  });
+
   // Lê o que a ACBr já trouxe da SEFAZ (não consome créditos).
   app.post('/recebidas/atualizar', async (req) => {
     const p = exigirPrestador(req);

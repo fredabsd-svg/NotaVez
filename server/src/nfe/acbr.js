@@ -54,6 +54,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a) }) {
   const memoria = new Map(); // chave -> { token, expiraEm }
+  const pedindo = new Map(); // chave e tipo de pedido -> promessa do token em andamento nesta instância
   // Inclui o segredo (só pelo hash): corrigir uma credencial errada não herda a falha anterior.
   const chaveDe = (c) => createHash('sha256').update(`${c.authUrl}\n${c.clientId}\n${c.escopos}\n${c.clientSecret}`).digest('hex');
 
@@ -94,6 +95,14 @@ export function criarAcbr({ db, fetch: buscar = (...a) => globalThis.fetch(...a)
       if (salvo) { memoria.set(chave, salvo); return salvo.token; }
     }
     memoria.delete(chave);
+    // Quem espera a trava do banco segura uma conexão: várias chamadas juntas esgotariam o pool. Nesta instância, todas
+    // esperam o mesmo pedido (quem precisa renovar não aproveita um pedido sem renovação).
+    const id = `${chave}:${renovar}`;
+    if (!pedindo.has(id)) pedindo.set(id, pedirSobTrava(c, chave, renovar).finally(() => pedindo.delete(id)));
+    return pedindo.get(id);
+  }
+
+  async function pedirSobTrava(c, chave, renovar) {
     // Trava no banco: só uma instância pede token de cada vez (as outras reaproveitam o que ela obtiver). READ COMMITTED:
     // quem esperou a trava precisa enxergar o token que a outra acabou de gravar.
     const resultado = await db.transacao(async () => {
