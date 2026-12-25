@@ -3,7 +3,7 @@
 // Restaurar: o arquivo sobe em partes, o servidor confere tudo (senha, integridade, versão) e mostra o que muda;
 // só com a confirmação explícita ele guarda um backup de segurança do estado atual e troca os dados numa
 // operação única, que se desfaz sozinha se algo falhar.
-import { h, campo, aviso, icone, ICONES, plural, dataHora, baixarArquivo } from '../ui.js';
+import { h, campo, aviso, icone, ICONES, plural, dataHora, baixarArquivo, avisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { carregarConta } from '../app.js';
 
@@ -147,7 +147,7 @@ export async function tela() {
     e.preventDefault();
     cSenhaR.erro('');
     if (!arquivo) { aviso('Escolha o arquivo de backup.'); return; }
-    if (!cSenhaR.entrada.value) { cSenhaR.erro('Informe a senha do backup.'); return; }
+    if (!cSenhaR.entrada.value) { cSenhaR.erro('Informe a senha do backup.'); cSenhaR.entrada.focus(); return; }
     if (arquivo.size > (dados.limites?.maxArquivo || Infinity)) { aviso('O arquivo passa do tamanho máximo de um backup.'); return; }
     botaoConferir.disabled = true;
     previa.replaceChildren();
@@ -273,7 +273,7 @@ export async function tela() {
       aviso('Backup de segurança conferido e entregue ao navegador.');
     } catch (err) {
       // A confirmação da senha vale por pouco tempo: depois disso, baixa pelo histórico, que pede de novo.
-      aviso(err.codigo === 'BACKUP_SENHA_CONTA' ? 'Use "Baixar" no histórico abaixo e informe a senha da conta.' : mensagemDe(err), 7000);
+      avisoErro(err.codigo === 'BACKUP_SENHA_CONTA' ? 'Use "Baixar" no histórico abaixo e informe a senha da conta.' : mensagemDe(err));
     } finally {
       if (botao) botao.disabled = false;
       await recarregarHistorico();
@@ -338,7 +338,7 @@ export async function tela() {
           : b.baixadoEm ? 'Excluir este backup do servidor? A cópia que você baixou continua com você.'
             : 'Este backup nunca foi baixado. Excluir apaga a cópia guardada no servidor e não há como recuperar. Excluir mesmo assim?';
         if (!window.confirm(pergunta)) return;
-        try { await api('DELETE', `/api/backup/${encodeURIComponent(b.id)}`); await recarregarHistorico(); } catch (err) { aviso(mensagemDe(err)); }
+        try { await api('DELETE', `/api/backup/${encodeURIComponent(b.id)}`); await recarregarHistorico(); } catch (err) { avisoErro(mensagemDe(err)); }
       } }, 'Excluir')) : null;
     return h('li', { class: 'bk-item' },
       h('div', {}, h('strong', {}, TIPOS[b.tipo] || 'Backup'), ' · ', dataHora(b.geradoEm || b.criadoEm)),

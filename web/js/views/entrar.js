@@ -74,11 +74,15 @@ export async function tela(_, query) {
           } catch (err) {
             erro.textContent = err instanceof ErroApi ? err.message : 'Não foi possível entrar.';
             erro.hidden = false;
-          } finally { botao.disabled = false; }
+          } finally {
+            botao.disabled = false;
+            // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+            if (document.activeElement === document.body && botao.isConnected) botao.focus();
+          }
         },
       }, usuario, senha, manter, erro, botao),
       h('div', { class: 'acesso-links' },
-        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'cadastro'; montar(); } }, 'Fazer primeiro acesso'),
+        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'cadastro'; montar(); anunciarModo(); } }, 'Fazer primeiro acesso'),
         h('a', { href: '/recuperar-conta.html' }, 'Esqueci a minha senha')));
   }
 
@@ -103,7 +107,7 @@ export async function tela(_, query) {
           e.preventDefault();
           erro.hidden = true;
           mostrarErros({ documento, email, senha }, {});
-          if (senha.entrada.value !== repetir.entrada.value) { repetir.erro('As senhas precisam ser iguais.'); return; }
+          if (senha.entrada.value !== repetir.entrada.value) { repetir.erro('As senhas precisam ser iguais.'); repetir.entrada.focus(); return; }
           repetir.erro('');
           botao.disabled = true;
           try {
@@ -118,17 +122,30 @@ export async function tela(_, query) {
             erro.textContent = err instanceof ErroApi ? err.message : 'Não foi possível criar o acesso.';
             erro.hidden = false;
             if (err.dados?.campos) mostrarErros({ documento, email, senha }, err.dados.campos);
-          } finally { botao.disabled = false; }
+          } finally {
+            botao.disabled = false;
+            // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+            if (document.activeElement === document.body && botao.isConnected) botao.focus();
+          }
         },
       }, documento, nome, email, senha, repetir, manter, erro, botao),
       h('div', { class: 'acesso-links' },
-        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'entrar'; montar(); } }, 'Já tenho acesso')));
+        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'entrar'; montar(); anunciarModo(); } }, 'Já tenho acesso')));
   }
 
   function mostrarCodigo(codigo, continuar) {
     if (!codigo) { continuar(); return; }
     node.replaceChildren(cartaoCodigoRecuperacao(codigo, { aoConcluir: continuar, textoBotao: 'Guardei o código — continuar' }));
     node.querySelector('button')?.focus();
+  }
+
+  // Trocar entre entrar e primeiro acesso é trocar de tela: título e foco acompanham.
+  function anunciarModo() {
+    const titulo = modo === 'cadastro' ? 'Primeiro acesso' : 'Entrar';
+    document.getElementById('titulo').textContent = titulo;
+    document.title = `${titulo} · Nota Sem Stress`;
+    const h2 = node.querySelector('h2');
+    if (h2) { h2.tabIndex = -1; h2.focus(); }
   }
 
   function montar() {

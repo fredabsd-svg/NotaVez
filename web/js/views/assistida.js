@@ -1,7 +1,7 @@
 // Emitir pelo Emissor Nacional (site oficial, com usuário e senha ou gov.br), para
 // quem não tem certificado A1: o app mostra os dados na ordem das telas do site,
 // com botão de copiar, e depois recebe o XML da NFS-e emitida.
-import { h, aviso, icone, ICONES, copiarTexto } from '../ui.js';
+import { h, aviso, icone, ICONES, copiarTexto, avisoErro } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { rascunhoLocal, removerLocal } from '../store.js';
 import { salvarAgora } from '../rascunho.js';
@@ -30,7 +30,7 @@ export function botaoImportarXml({ notaId = null, texto = 'Enviar o XML da nota 
       ir(`/notas/${nota.id}`, { substituir: !!notaId });
     } catch (e) {
       if (e instanceof ErroApi && e.dados?.notaId) { aviso(e.message); ir(`/notas/${e.dados.notaId}`); return; }
-      aviso(e instanceof ErroApi && e.status === 0 ? 'Sem internet: envie o XML quando tiver conexão.' : e.message, 9000);
+      avisoErro(e instanceof ErroApi && e.status === 0 ? 'Sem internet: envie o XML quando tiver conexão.' : e.message);
     } finally { botao.disabled = false; }
   });
   return h('span', {}, botao, arquivo);

@@ -1,5 +1,5 @@
 import { h, aviso } from '../ui.js';
-import { pedirInstalacao, estado } from '../app.js';
+import { pedirInstalacao, consumirPedidoInstalacao, estado } from '../app.js';
 
 export async function tela() {
   const pedido = pedirInstalacao();
@@ -10,7 +10,14 @@ export async function tela() {
       instalado ? h('p', { class: 'cartao cartao-ok' }, 'O Nota Sem Stress já está instalado neste aparelho.') : null,
       pedido ? h('button', {
         class: 'btn btn-primario btn-grande', type: 'button',
-        onclick: async () => { pedido.prompt(); const r = await pedido.userChoice; if (r.outcome === 'accepted') aviso('Pronto! Procure o ícone Nota Sem Stress.'); },
+        // O pedido do navegador só vale uma vez: o botão sai junto (as instruções continuam na tela).
+        onclick: async (e) => {
+          e.currentTarget.remove();
+          consumirPedidoInstalacao(pedido);
+          pedido.prompt();
+          const r = await pedido.userChoice;
+          if (r.outcome === 'accepted') aviso('Pronto! Procure o ícone Nota Sem Stress.');
+        },
       }, 'Instalar agora') : null,
       h('section', { class: 'cartao', 'aria-labelledby': 'and' },
         h('h2', { id: 'and', style: 'margin-top:0' }, 'Android (Chrome)'),

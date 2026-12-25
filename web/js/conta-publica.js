@@ -23,7 +23,11 @@ function configurarForm(id, acao) {
     resultado.textContent = 'Aguarde…';
     try { await acao(form, resultado); }
     catch (err) { resultado.textContent = err instanceof TypeError ? 'Sem conexão. Tente novamente quando estiver online.' : err.message; }
-    finally { botao.disabled = false; }
+    finally {
+      botao.disabled = false;
+      // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+      if (document.activeElement === document.body) botao.focus();
+    }
   });
 }
 configurarForm('excluir-conta', async (form, resultado) => {

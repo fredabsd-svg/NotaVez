@@ -18,9 +18,9 @@ export function lerServico(b = {}) {
   if (cNBS && cNBS.length !== 9) erros.cNBS = 'O código NBS tem 9 dígitos.';
   const cTribMun = somenteDigitos(b.cTribMun) || null;
   if (cTribMun && cTribMun.length !== 3) erros.cTribMun = 'O código municipal tem 3 dígitos.';
-  // Valor que não dá para ler é recusado: gravar em branco apagaria o valor de costume sem ninguém ver.
+  // Valor que não dá para ler ("150,000", "1500 reais") não pode virar "sem valor" com a mensagem "Serviço salvo".
   const valorPadrao = valorDecimal(b.valorPadrao) || null;
-  if (!valorPadrao && String(b.valorPadrao ?? '').trim()) erros.valorPadrao = 'Não entendi este valor. Use, por exemplo, 1.500,00.';
+  if (!valorPadrao && String(b.valorPadrao ?? '').trim()) erros.valorPadrao = 'Não entendi o valor de costume. Use, por exemplo, 1.500,00, ou deixe em branco.';
   if (Object.keys(erros).length) throw invalido('Confira os dados do serviço.', erros);
   return { apelido, cTribNac, cTribMun, cNBS, descricao, valorPadrao };
 }

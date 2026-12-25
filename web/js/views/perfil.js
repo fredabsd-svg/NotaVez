@@ -276,7 +276,7 @@ export function formularioCertificado({ url, ajuda, textoBotao = 'Enviar certifi
       e.preventDefault();
       erroCert.hidden = true;
       const f = arquivo.entrada.files?.[0];
-      if (!f) { arquivo.erro('Escolha o arquivo do certificado.'); return; }
+      if (!f) { arquivo.erro('Escolha o arquivo do certificado.'); arquivo.entrada.focus(); return; }
       if (!consentimento.checked) { erroCert.textContent = 'Marque a autorização para continuar.'; erroCert.hidden = false; return; }
       enviar.disabled = true;
       try {
@@ -289,7 +289,10 @@ export function formularioCertificado({ url, ajuda, textoBotao = 'Enviar certifi
       } catch (err) {
         erroCert.replaceChildren(err.message, ...(err.dados?.problemas || []).map((x) => h('span', { style: 'display:block' }, `• ${x}`)));
         erroCert.hidden = false;
-      } finally { enviar.disabled = false; }
+      } finally {
+        enviar.disabled = false;
+        if (document.activeElement === document.body && enviar.isConnected) enviar.focus();
+      }
     },
   }, arquivo, senha,
   h('label', { class: 'caixa', for: idConsentimento }, consentimento,
@@ -367,8 +370,8 @@ export async function tela(_params, query = {}) {
         checklist(dados.elegibilidade))
       : h('section', { class: 'cartao' }, h('h2', { style: 'font-size:19px;margin-top:0' }, 'O que falta para emitir'), checklist(dados.elegibilidade)),
     // Sem certificado (nem procuração), ele é o primeiro passo: vem antes dos dados fiscais.
-    certPendente ? null : [h('h3', {}, 'Dados fiscais'), formPerfil],
-    h('h3', { id: 'certificado' }, 'Certificado digital'),
+    certPendente ? null : [h('h2', { class: 'secao' }, 'Dados fiscais'), formPerfil],
+    h('h2', { id: 'certificado', class: 'secao' }, 'Certificado digital'),
     h('details', { class: 'cartao' }, h('summary', {}, 'Por que preciso do certificado?'),
       h('p', {}, 'A Receita só aceita notas enviadas por aplicativos quando são assinadas com um certificado digital ICP-Brasil: o do próprio CNPJ (e-CNPJ) ou, desde 1º/11/2026, o de um procurador com procuração eletrônica NFS-e da empresa. O login gov.br e o usuário e senha do Portal servem para o Emissor Nacional no site, não para outros aplicativos.'),
       h('p', {}, 'Aceitamos o modelo A1 (arquivo). O modelo A3 (cartão ou token) não pode ser usado por um servidor.'),
@@ -379,8 +382,8 @@ export async function tela(_params, query = {}) {
     !dados.perfil ? h('p', { class: 'suave' }, 'Salve o perfil primeiro.')
       : usaProc ? h('details', {}, h('summary', {}, 'Certificado próprio desta empresa (opcional)'), statusCert, formCert)
         : cert ? h('details', { open: validade.vencido }, h('summary', {}, 'Trocar certificado'), formCert) : formCert,
-    certPendente ? [h('h3', {}, 'Dados fiscais'), formPerfil] : null,
-    h('h3', {}, 'Empresa'),
+    certPendente ? [h('h2', { class: 'secao' }, 'Dados fiscais'), formPerfil] : null,
+    h('h2', { class: 'secao' }, 'Empresa'),
     h('button', {
       class: 'btn btn-texto btn-perigo', type: 'button',
       onclick: async () => {

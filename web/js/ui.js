@@ -77,6 +77,16 @@ export function aviso(texto, ms = 4000) {
   setTimeout(() => m.remove(), ms);
 }
 
+// Falha de operação importante (emitir, cancelar, enviar, excluir, buscar na Receita): fica até a pessoa fechar, para
+// dar tempo de ler. Uma por vez: a mais nova substitui a anterior.
+export function avisoErro(texto) {
+  limparAvisoErro();
+  const m = h('div', { class: 'aviso-fixo' }, h('span', {}, texto),
+    h('button', { type: 'button', class: 'aviso-fechar', onclick: () => m.remove() }, 'Fechar'));
+  document.getElementById('aviso').append(m);
+}
+export const limparAvisoErro = () => document.querySelector('#aviso .aviso-fixo')?.remove();
+
 export const icone = (d) => {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -204,10 +214,13 @@ export function recarregarTela(no) {
 // Busca com sugestões (usada para município e serviço nacional): setas escolhem, Enter confirma, Esc fecha.
 export function buscaComSugestoes({ rotulo, ajuda, placeholder, buscar, formatar, aoEscolher, valorInicial = '' }) {
   const idLista = `sug${++seq}`;
-  const lista = h('ul', { class: 'sugestoes', role: 'listbox', id: idLista, hidden: true });
+  // tabindex -1: o navegador põe lista com rolagem na ordem do Tab, e o foco ficaria preso nela.
+  const lista = h('ul', { class: 'sugestoes', role: 'listbox', id: idLista, tabindex: '-1', hidden: true });
   let itens = [];
   let ativo = -1;
   let pedido = 0;
+  let consulta = ''; // o texto que produziu a lista atual
+  const contagem = h('p', { class: 'visualmente-oculto', role: 'status' });
   const abrir = (sim) => {
     lista.hidden = !sim;
     c.entrada.setAttribute('aria-expanded', String(sim));
@@ -218,7 +231,7 @@ export function buscaComSugestoes({ rotulo, ajuda, placeholder, buscar, formatar
     [...lista.children].forEach((li, n) => li.setAttribute('aria-selected', String(n === i)));
     if (i >= 0) { c.entrada.setAttribute('aria-activedescendant', lista.children[i].id); lista.children[i].scrollIntoView({ block: 'nearest' }); } else c.entrada.removeAttribute('aria-activedescendant');
   };
-  const escolher = (i) => { const it = itens[i]; pedido++; abrir(false); c.erro(''); c.entrada.focus(); aoEscolher(it, c); };
+  const escolher = (i) => { const it = itens[i]; pedido++; itens = []; abrir(false); contagem.textContent = ''; c.erro(''); c.entrada.focus(); aoEscolher(it, c); };
   const c = campo({
     rotulo, ajuda, valor: valorInicial,
     atributos: { placeholder, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-controls': idLista },
@@ -227,16 +240,26 @@ export function buscaComSugestoes({ rotulo, ajuda, placeholder, buscar, formatar
       const achados = await buscar(e.target.value);
       if (meu !== pedido) return;
       itens = achados;
+      consulta = e.target.value;
       lista.replaceChildren(...itens.map((it, i) => h('li', { role: 'option', id: `${idLista}-${i}`, 'aria-selected': 'false' },
         h('button', { type: 'button', tabIndex: -1, onclick: () => escolher(i) }, formatar(it)))));
-      abrir(itens.length > 0);
+      marcar(-1); // o item marcado era da lista anterior
+      contagem.textContent = consulta.trim().length < 2 ? '' : !itens.length ? 'Nenhum resultado.'
+        : `${plural(itens.length, 'resultado', 'resultados')}. Use as setas para escolher.`;
+      // Quem já saiu do campo não vê a lista abrir por cima de outra coisa.
+      abrir(itens.length > 0 && document.activeElement === c.entrada);
     },
   });
+  // Saiu do campo: a lista fecha (senão parece que a opção ficou escolhida). Voltou sem escolher: reabre.
+  c.addEventListener('focusout', (e) => { if (!c.contains(e.relatedTarget)) abrir(false); });
+  c.entrada.addEventListener('focus', () => { if (itens.length && c.entrada.value === consulta) abrir(true); });
+  // O toque ou clique numa opção não tira o foco do campo (no iPhone o botão não recebe foco, e a lista fecharia antes).
+  lista.addEventListener('mousedown', (e) => e.preventDefault());
   c.entrada.addEventListener('keydown', (e) => {
     if (lista.hidden || e.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const passo = e.key === 'ArrowDown' ? 1 : -1; marcar(ativo < 0 && passo < 0 ? itens.length - 1 : (ativo + passo + itens.length) % itens.length); } else if (e.key === 'Enter' && ativo >= 0) { e.preventDefault(); escolher(ativo); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); abrir(false); }
   });
-  c.append(lista);
+  c.append(lista, contagem);
   return c;
 }
 

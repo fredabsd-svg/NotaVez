@@ -1,4 +1,4 @@
-import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento } from '../ui.js';
+import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro } from '../ui.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, dentroDoPeriodo, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
 import { api } from '../api.js';
@@ -91,7 +91,7 @@ export async function tela(_, query) {
     visiveis = notas.filter((n) => (!t || semAcento(n.clienteNome).includes(t) || (n.nNfse || '').includes(t) || semAcento(n.chaveAcesso).includes(t.replace(/\s/g, ''))));
     // A busca vale também para os rascunhos só do aparelho.
     const locais = soAparelho.filter((r) => !t || semAcento(r.meta?.cliente?.nome).includes(t));
-    blocoLocais.replaceChildren(...(locais.length ? [h('section', { class: 'grupo-mes' }, h('div', { class: 'secao-titulo' }, h('h3', {}, 'Só neste aparelho (sem internet)')),
+    blocoLocais.replaceChildren(...(locais.length ? [h('section', { class: 'grupo-mes' }, h('div', { class: 'secao-titulo' }, h('h2', { class: 'secao' }, 'Só neste aparelho (sem internet)')),
       h('ul', { class: 'lista' }, locais.map((r) => h('li', {}, h('a', { class: 'linha-nota', href: `#/nota/${r.id}` },
         partesDaLinha({ cliente: r.meta?.cliente?.nome || 'Rascunho sem cliente', numero: '', competencia: r.rascunho.competencia ? data(r.rascunho.competencia) : '',
           situacao: h('span', { class: 'situacao s-rascunho' }, 'Rascunho · não emitida'), valor: moeda(r.rascunho.valor) }))))))] : []));
@@ -104,7 +104,7 @@ export async function tela(_, query) {
     for (const [m, lista] of grupos) {
       const e = totalEmitido(lista);
       corpo.append(h('section', { class: 'grupo-mes' },
-        h('div', { class: 'secao-titulo' }, h('h3', {}, m ? nomeMes(m) : 'Sem competência'),
+        h('div', { class: 'secao-titulo' }, h('h2', { class: 'secao' }, m ? nomeMes(m) : 'Sem competência'),
           // Com a lista cortada (mais de 200), o total do mês poderia sair incompleto: fica só a contagem.
           h('span', { class: 'secao-extra' }, e.qtd && !limitado ? `${moeda(e.total)} em ${plural(e.qtd, 'emitida', 'emitidas')}` : plural(lista.length, 'nota', 'notas'))),
         h('ul', { class: 'lista' }, lista.map((n) => h('li', {}, linhaNota(n))))));
@@ -150,7 +150,7 @@ export async function tela(_, query) {
       aviso(resumoDaBusca(await api('POST', '/api/notas/sincronizar', {})), 6000);
       recarregarTela(buscarNaReceita);
     } catch (e) {
-      aviso(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message, 7000);
+      avisoErro(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message);
       buscarNaReceita.disabled = false;
       buscarNaReceita.textContent = 'Buscar na Receita agora';
     }
@@ -183,7 +183,7 @@ export async function tela(_, query) {
       h('div', { class: 'barra-lista' }, busca, seletorMes, h('div', { class: 'barra-acoes' }, exportar, lote?.botao)),
       datasPeriodo,
       lote?.painel,
-      comPeriodo && !mes ? h('h3', { class: 'titulo-mes' }, rotuloPeriodo(periodo)) : null,
+      comPeriodo && !mes ? h('h2', { class: 'secao titulo-mes' }, rotuloPeriodo(periodo)) : null,
       resumo,
       linhaReceita,
       blocoLocais,

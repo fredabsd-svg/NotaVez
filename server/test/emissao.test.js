@@ -483,9 +483,11 @@ test('API exige versão no PUT e revisão aprovada no emitir; cliente corrigido 
   assert.equal((await u.api('POST', `/api/notas/${n.id}/emitir`, {})).status, 409);
   const revisao = await u.api('POST', `/api/notas/${n.id}/validar`, { versao: n.versao });
   await u.api('PUT', `/api/clientes/${u.clienteId}`, { documento: '529.982.247-25', nome: 'Nome atualizado depois da revisão' });
-  // O rascunho recebeu o dado corrigido: o que foi revisado não vale mais, e nada sai sem a pessoa ver o novo.
+  // Nem o dado antigo (o cadastro foi corrigido) nem um dado não revisado: nada vai à Receita antes de revisar de novo.
+  const enviadas = sefin.estado.recebidas.length;
   const velha = await u.api('POST', `/api/notas/${n.id}/emitir`, { versao: revisao.body.versao, revisao: revisao.body.revisao });
   assert.equal(velha.status, 409, JSON.stringify(velha.body));
+  assert.equal(sefin.estado.recebidas.length, enviadas);
   const atual = (await u.api('GET', `/api/notas/${n.id}`)).body.nota;
   const nova = await u.api('POST', `/api/notas/${n.id}/validar`, { versao: atual.versao });
   const e = await u.api('POST', `/api/notas/${n.id}/emitir`, { versao: nova.body.versao, revisao: nova.body.revisao });

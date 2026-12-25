@@ -1,4 +1,4 @@
-import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo } from '../ui.js';
+import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo, avisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade, comEmpresa } from '../api.js';
 import { ir, estado } from '../app.js';
 import { destinoDoErro } from '../corrigir.js';
@@ -90,7 +90,7 @@ function blocoCorrigir(n) {
       aviso(`Nota substituta criada com os mesmos dados. Corrija o que precisar e emita.${naoCopiado ? ` ${naoCopiado}` : ''}`, naoCopiado ? 12000 : 7000);
       ir(`/nota/${nota.id}`);
     } catch (err) {
-      if (err instanceof ErroApi && err.dados?.campos) { sMotivo.erro(err.dados.campos.cMotivo); sDesc.erro(err.dados.campos.xMotivo); } else aviso(err.message, 7000);
+      if (err instanceof ErroApi && err.dados?.campos) { sMotivo.erro(err.dados.campos.cMotivo); sDesc.erro(err.dados.campos.xMotivo); } else avisoErro(err.message);
     } finally { btnSubst.disabled = false; }
   } }, sMotivo, sDesc, btnSubst);
 
@@ -226,7 +226,7 @@ function montar(n, { detalhe = false } = {}) {
           // Troca o bloco inteiro: o novo botão precisa apontar para o bloco que está na tela.
           raiz.replaceWith(montar(r.nota, { detalhe }));
         } catch (e) {
-          aviso(e instanceof ErroApi ? e.message : 'Não foi possível consultar agora.');
+          avisoErro(e instanceof ErroApi ? e.message : 'Não foi possível consultar agora.');
           b.disabled = false; b.textContent = 'Verificar situação agora';
         }
       },

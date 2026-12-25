@@ -39,7 +39,7 @@ function empresasPorProcuracaoEmLote(lista) {
     } catch (e) { aviso(e.message, 7000); salvar.disabled = false; }
   } }, 'Salvar empresas por procuração');
   return h('section', { 'aria-labelledby': 'h-lote' },
-    h('h3', { id: 'h-lote' }, 'Empresas atendidas por procuração'),
+    h('h2', { id: 'h-lote', class: 'secao' }, 'Empresas atendidas por procuração'),
     h('p', { class: 'suave' }, 'Marque as empresas que concederam a procuração eletrônica NFS-e ao escritório: elas passam a emitir e a ter as notas buscadas com o certificado acima. A Receita confere a procuração a cada envio.'),
     h('button', { class: 'btn btn-pequeno', type: 'button', onclick: () => { for (const e of lista) if (!e.certificadoProprio) caixas.get(e.id).checked = true; contar(); } }, 'Marcar todas sem certificado próprio'),
     h('ul', { class: 'lista-marcar' }, itens),
@@ -79,8 +79,8 @@ export async function tela() {
           try { await api('DELETE', '/api/procurador/certificado'); await concluir('Certificado do escritório removido.'); } catch (e) { aviso(e.message, 7000); }
         } }, 'Remover certificado do escritório'))
         // Sem certificado ainda: enviar é a primeira coisa da tela.
-        : h('div', {}, h('h3', {}, 'Enviar o certificado do escritório'), form),
-      h('h3', {}, 'Como cada empresa concede a procuração'),
+        : h('div', {}, h('h2', { class: 'secao' }, 'Enviar o certificado do escritório'), form),
+      h('h2', { class: 'secao' }, 'Como cada empresa concede a procuração'),
       h('ol', { class: 'passos' },
         h('li', {}, 'O responsável pela empresa entra no ', h('a', { href: 'https://servicos.receitafederal.gov.br/', target: '_blank', rel: 'noopener' }, 'Portal de Serviços da Receita Federal'), ' e escolhe ', h('strong', {}, '"Nova Autorização"'), '.'),
         h('li', {}, 'Informa como procurador o ', c ? h('strong', {}, `${c.tipoDocumento} ${c.documentoFormatado}`) : 'CPF ou CNPJ do certificado do escritório', ' e o período de vigência.'),
@@ -103,7 +103,7 @@ export async function tela() {
           try { guardarBusca(await api('POST', '/api/empresas/sincronizar', {})); ir('/empresas'); } catch (e) { aviso(e.status === 0 ? 'Sem internet: a consulta à Receita precisa de conexão.' : e.message, 7000); botao.disabled = false; botao.textContent = 'Conferir todas na Receita'; }
         } }, 'Conferir todas na Receita'))
         : h('p', { class: 'suave' }, 'A Receita confere a procuração a cada envio. Se ela não estiver vigente, a nota é recusada e nada é emitido.'),
-      c ? h('h3', {}, 'Trocar o certificado') : null,
+      c ? h('h2', { class: 'secao' }, 'Trocar o certificado') : null,
       // Vencido: a troca já vem aberta.
       c ? h('details', { open: validade.vencido }, h('summary', {}, 'Trocar certificado do escritório'), form) : null),
   };

@@ -8,7 +8,7 @@ import { auditar } from '../security/auditoria.js';
 import { config, ambientesSefin } from '../config.js';
 import { enviarEmail, enderecoValido, ErroSmtp, PORTAS_SMTP } from '../security/smtp.js';
 import { gerarDanfse, lerXmlNfse } from '../fiscal/danfse/index.js';
-import { xmlOficial, marcaDaguaDanfse } from '../routes/notas.js';
+import { xmlOficial, marcaDaguaDanfse, atualizarRascunhosDoCliente } from '../routes/notas.js';
 import { fatosDaNota, emailsDoCliente, MODELO_PADRAO, CAMPOS_MODELO, camposDesconhecidos, valoresDoModelo, preencherModelo,
   SISTEMA_SERVICOS, pedidoServicos, lerServicos, SISTEMA_AJUSTE, pedidoAjuste, lerRedacao, faltasNoTexto } from './nota.js';
 import { PROVEDORES_OAUTH } from './oauth.js';
@@ -340,6 +340,7 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
       if (!cliente || cliente.email || para[0].length > 80) return false;
       const { id, atualizadoEm, usadoEm, ...dados } = cliente;
       await repo.salvarCliente(p.id, id, { ...dados, email: para[0] });
+      await atualizarRascunhosDoCliente(repo, p.id, id);
       await auditar(db, { usuarioId, prestadorId: p.id, acao: 'cliente.editado', entidade: 'cliente', entidadeId: id, detalhes: { campo: 'email', via: 'envio_nota' }, ip });
       return true;
     }));

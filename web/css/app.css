@@ -72,7 +72,7 @@ main:focus, main:focus-visible { outline: none; }
 .sr, .visualmente-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 h2 { font-size: var(--fs-20); line-height: 1.3; font-weight: 650; letter-spacing: -.01em; margin: var(--esp-2) 0 var(--esp-3); }
-h3 { font-size: var(--fs-14); line-height: 1.4; font-weight: 600; color: var(--texto-2); margin: var(--esp-6) 0 var(--esp-2); }
+h3, h2.secao { font-size: var(--fs-14); line-height: 1.4; font-weight: 600; color: var(--texto-2); margin: var(--esp-6) 0 var(--esp-2); }
 p { margin: var(--esp-2) 0; }
 .suave { color: var(--texto-2); font-size: var(--fs-14); }
 .centro { text-align: center; }
@@ -290,7 +290,7 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 .lista-marcar .item-sub.recusada { color: var(--vermelho); font-weight: 600; }
 .lista-marcar .item-sub.aceita { color: var(--verde); }
 .secao-titulo { display: flex; align-items: baseline; justify-content: space-between; gap: var(--esp-3); margin: var(--esp-6) 0 var(--esp-2); }
-.secao-titulo h3 { margin: 0; }
+.secao-titulo :is(h2, h3) { margin: 0; }
 .secao-titulo a, .secao-titulo .secao-extra { font-size: var(--fs-14); font-weight: 600; white-space: nowrap; }
 /* Área de toque de 44 px sem aumentar a linha do título. */
 .secao-titulo a { padding: var(--esp-3) 0 var(--esp-3) var(--esp-3); margin: calc(-1 * var(--esp-3)) 0; }
@@ -343,7 +343,7 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 .grupo-mes { margin-top: var(--esp-5); }
 .grupo-mes:first-child { margin-top: var(--esp-2); }
 .grupo-mes .secao-titulo { margin-top: 0; }
-.grupo-mes h3::first-letter, .titulo-mes::first-letter { text-transform: uppercase; }
+.grupo-mes :is(h2, h3)::first-letter, .titulo-mes::first-letter { text-transform: uppercase; }
 
 .resumo-lista { display: flex; gap: var(--esp-1) var(--esp-4); flex-wrap: wrap; align-items: center; font-size: var(--fs-14); color: var(--texto-2); margin: var(--esp-2) 0; }
 .resumo-lista strong { color: var(--texto); font-variant-numeric: tabular-nums; }
@@ -466,7 +466,7 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 
 /* Telas de tarefa (nova nota, revisão): cada passo é um bloco. */
 .tela-tarefa > section { background: var(--cartao); border: 1px solid var(--borda); border-radius: var(--raio); box-shadow: var(--sombra); padding: var(--esp-1) var(--esp-4) var(--esp-4); margin: var(--esp-3) 0; }
-.tela-tarefa > section > h3 { font-size: var(--fs-16); color: var(--texto); font-weight: 650; margin: var(--esp-3) 0 var(--esp-2); }
+.tela-tarefa > section > :is(h2.secao, h3) { font-size: var(--fs-16); color: var(--texto); font-weight: 650; margin: var(--esp-3) 0 var(--esp-2); }
 .tela-tarefa > section .cartao { box-shadow: none; background: var(--fundo); }
 .tela-tarefa > section .cartao-alerta { background: var(--ambar-claro); }
 .tela-tarefa > section .cartao-erro { background: var(--vermelho-claro); }
@@ -479,6 +479,9 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 
 /* ---------- 11. Retorno ao usuário: avisos, carregamento, vazio ---------- */
 .aviso { position: fixed; left: var(--esp-4); right: var(--esp-4); top: calc(var(--topo) + 8px + env(safe-area-inset-top)); z-index: 30; max-width: 560px; margin: 0 auto; pointer-events: none; }
+.aviso > .aviso-fixo { display: flex; align-items: center; gap: var(--esp-3); }
+.aviso-fixo span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.aviso-fechar { flex: none; min-height: 44px; padding: 0 var(--esp-3); background: transparent; color: inherit; border: 1px solid currentColor; border-radius: var(--raio-controle); font: inherit; font-weight: 600; cursor: pointer; }
 .aviso > div { background: var(--texto); color: var(--fundo); padding: var(--esp-3) var(--esp-4); border-radius: var(--raio); margin-top: var(--esp-2); box-shadow: var(--sombra-2); font-size: var(--fs-15); line-height: 1.4; pointer-events: auto; animation: entra .18s ease-out; }
 @keyframes entra { from { opacity: 0; transform: translateY(-6px); } }
 .carregando { text-align: center; padding: 40px 0; color: var(--texto-2); }

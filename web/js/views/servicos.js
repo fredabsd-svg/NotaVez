@@ -1,4 +1,4 @@
-import { h, campo, mostrarErros, aviso, moeda, icone, ICONES, buscaComSugestoes, codigoServico, vazio } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, moeda, icone, ICONES, buscaComSugestoes, codigoServico, vazio } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarServicoNacional, servicoNacionalPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
@@ -15,9 +15,30 @@ export function camposDoServico(s, r, servicos = []) {
     ...(s.valorPadrao && semValorDigitado ? { valor: Number(s.valorPadrao).toFixed(2) } : {}),
   };
 }
+
+export const PERGUNTA_DESCRICAO = 'Você já escreveu a descrição desta nota.\n\nOK: trocar pela descrição do serviço.\nCancelar: manter a sua.';
+// A descrição da nota foi escrita pela pessoa? Vazia, igual à nova ou igual à que um serviço preencheu não conta.
+export function descricaoEditada(s, r, servicos = [], nacional = null) {
+  const limpa = (t) => String(t || '').replace(/\r\n/g, '\n').trim();
+  const atual = limpa(r.descricao);
+  if (!atual || atual === limpa(s.descricao)) return false;
+  return ![servicos.find((x) => x.id === r.servicoId)?.descricao, nacional?.descricao].some((t) => limpa(t) === atual);
+}
+// Trocar o valor do serviço leva junto a retenção que era o percentual do valor anterior (botões de 11% e 4,65%).
+function retencoesNoNovoValor(rf, antes, depois) {
+  const sobre = (v, taxa) => (Number(v) * taxa / 100).toFixed(2);
+  const novas = { ...rf };
+  for (const [k, taxa] of [['cp', 11], ['valorContribuicoes', 4.65]]) if (antes && rf[k] === sobre(antes, taxa)) novas[k] = sobre(depois, taxa);
+  return novas;
+}
 export async function usarNaNota(notaId, s, servicos = []) {
   const nac = await servicoNacionalPorCodigo(s.cTribNac);
-  await aplicar(notaId, (r) => camposDoServico(s, r, servicos), { servicoNacional: nac, servicoApelido: s.apelido || null });
+  await aplicar(notaId, (r) => {
+    const patch = camposDoServico(s, r, servicos);
+    if (descricaoEditada(s, r, servicos) && !confirm(PERGUNTA_DESCRICAO)) delete patch.descricao;
+    if (patch.valor && r.retencoesFederais) patch.retencoesFederais = retencoesNoNovoValor(r.retencoesFederais, r.valor, patch.valor);
+    return patch;
+  }, { servicoNacional: nac, servicoApelido: s.apelido || null });
 }
 
 export async function lista(_, query) {
@@ -74,9 +95,9 @@ export async function formulario({ id }, query) {
   const descricao = campo({ rotulo: 'Descrição que vai na nota', valor: s.descricao, area: true, atributos: { maxlength: 1000, required: true } });
   const valor = campo({ rotulo: 'Valor de costume', ajuda: 'Opcional. Você pode mudar em cada nota.', valor: s.valorPadrao ? Number(s.valorPadrao).toFixed(2).replace('.', ',') : '', atributos: { inputmode: 'decimal', placeholder: '0,00' } });
   const cTribMun = campo({ rotulo: 'Código de tributação municipal', ajuda: 'Só se a sua prefeitura exigir (3 dígitos).', valor: s.cTribMun || '', atributos: { inputmode: 'numeric', maxlength: 3 } });
-  const cNBS = campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: s.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 9 } });
+  const cNBS = campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: s.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 12 } });
 
-  const erroGeral = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
+  const erroGeral = h('p', { class: 'erro-campo', role: 'alert', tabindex: '-1', hidden: true });
   const salvar = h('button', { class: 'btn btn-primario', type: 'submit' }, para ? 'Salvar e usar na nota' : 'Salvar serviço');
   const form = h('form', {
     novalidate: true,
@@ -92,9 +113,13 @@ export async function formulario({ id }, query) {
         aviso('Serviço salvo.');
         if (para) { await usarNaNota(para, r.servico); ir(`/nota/${para}`, { substituir: true }); } else history.back();
       } catch (err) {
-        if (err instanceof ErroApi && err.dados?.campos) mostrarErros({ apelido, cTribNac: codigo, descricao, cNBS, cTribMun, valorPadrao: valor }, err.dados.campos);
-        else { erroGeral.textContent = err.status === 0 ? 'Sem internet: salvar serviços precisa de conexão.' : err.message; erroGeral.hidden = false; }
-      } finally { salvar.disabled = false; }
+        if (err instanceof ErroApi && err.dados?.campos) mostrarErros({ apelido, cTribNac: codigo, descricao, valorPadrao: valor, cNBS, cTribMun }, err.dados.campos);
+        else { erroGeral.textContent = err.status === 0 ? 'Sem internet: salvar serviços precisa de conexão.' : err.message; erroGeral.hidden = false; erroGeral.focus(); }
+      } finally {
+        salvar.disabled = false;
+        // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+        if (document.activeElement === document.body && salvar.isConnected) salvar.focus();
+      }
     },
   }, apelido, codigo, descricao, valor, h('details', {}, h('summary', {}, 'Mais opções'), cTribMun, cNBS), erroGeral, h('div', { class: 'rodape-fixo' }, salvar));
 
@@ -102,7 +127,7 @@ export async function formulario({ id }, query) {
     class: 'btn btn-texto btn-perigo', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o serviço "${s.apelido}"?`)) return;
-      try { await api('DELETE', `/api/servicos/${id}`); aviso('Serviço excluído.'); history.back(); } catch (e) { aviso(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message, 7000); }
+      try { await api('DELETE', `/api/servicos/${id}`); aviso('Serviço excluído.'); history.back(); } catch (e) { avisoErro(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message); }
     },
   }, 'Excluir serviço') : null;
   return { titulo: id ? 'Editar serviço' : 'Novo serviço', tarefa: true, aba: 'servicos', voltar: true, node: h('div', {}, form, excluir) };

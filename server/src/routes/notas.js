@@ -157,14 +157,17 @@ export async function comTomadorAtual(repo, prestadorId, r) {
   return { ...r, tomador: { tipo: c.tipo, documento: c.documento, nome: c.nome, email: c.email, fone: c.fone, endereco: c.endereco, inscricaoMunicipal: c.inscricaoMunicipal } };
 }
 
-// Cadastro do cliente corrigido: os rascunhos (e rejeitadas) dele passam a ter os dados novos. A versão sobe só quando
-// algo muda, e isso invalida uma revisão feita com os dados antigos.
+// Cadastro do cliente corrigido: os rascunhos (e as recusadas) dele passam a mostrar e enviar os dados novos, e não a
+// cópia de quando o cliente foi escolhido. A versão sobe só quando algo muda, e isso invalida uma revisão feita com os
+// dados antigos.
 export async function atualizarRascunhosDoCliente(repo, prestadorId, clienteId) {
+  const campos = (t) => JSON.stringify(['tipo', 'documento', 'nome', 'email', 'fone', 'endereco', 'inscricaoMunicipal'].map((k) => t?.[k] || null));
   for (const situacao of ['rascunho', 'rejeitada']) {
     for (const n of await repo.listarNotas(prestadorId, { situacao, limite: 5000 })) {
       if (n.rascunho?.clienteId !== clienteId) continue;
       const r = await comTomadorAtual(repo, prestadorId, n.rascunho);
-      if (JSON.stringify(r.tomador) !== JSON.stringify(n.rascunho.tomador)) await repo.atualizarRascunho(prestadorId, n.id, r, n.versao);
+      // Perdeu a corrida com uma edição em outro aparelho: aquela gravação já lê o cadastro novo.
+      if (campos(r.tomador) !== campos(n.rascunho.tomador)) await repo.atualizarRascunho(prestadorId, n.id, r, n.versao);
     }
   }
 }

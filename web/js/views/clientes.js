@@ -1,4 +1,4 @@
-import { h, campo, mostrarErros, aviso, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
@@ -167,7 +167,7 @@ export async function formulario({ id }, query) {
     },
   });
 
-  const erroGeral = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
+  const erroGeral = h('p', { class: 'erro-campo', role: 'alert', tabindex: '-1', hidden: true });
   const salvar = h('button', { class: 'btn btn-primario', type: 'submit' }, para ? 'Salvar e usar na nota' : 'Salvar cliente');
   const form = h('form', {
     novalidate: true,
@@ -180,6 +180,8 @@ export async function formulario({ id }, query) {
       const corpo = {
         documento: doc.entrada.value, nome: nome.entrada.value, email: email.entrada.value, fone: fone.entrada.value,
         endereco: temEndereco ? { cep: cep.entrada.value, municipioIbge, logradouro: logradouro.entrada.value, numero: numero.entrada.value, complemento: complemento.entrada.value, bairro: bairro.entrada.value } : null,
+        // A tela não mostra a inscrição municipal: volta como veio, e só para o mesmo CPF/CNPJ.
+        inscricaoMunicipal: doc.entrada.value.toUpperCase().replace(/[^0-9A-Z]/g, '') === c.documento ? c.inscricaoMunicipal : null,
       };
       try {
         const r = await api(id ? 'PUT' : 'POST', id ? `/api/clientes/${id}` : '/api/clientes', corpo);
@@ -199,16 +201,22 @@ export async function formulario({ id }, query) {
               [numero, !numero.entrada.value.trim(), 'Informe o número.'], [municipio, !municipioIbge, 'Escolha a cidade na lista.'],
               [logradouro, !logradouro.entrada.value.trim(), 'Informe a rua.'], [bairro, !bairro.entrada.value.trim(), 'Informe o bairro.']].filter(([, vazio]) => vazio);
             for (const [x, , texto] of falta) x.erro?.(texto);
-            falta[0]?.[0].entrada.focus();
+            if (!['documento', 'nome', 'email', 'fone'].some((k) => cmp[k])) falta[0]?.[0].entrada.focus();
           }
         } else if (err instanceof ErroApi && err.status === 409 && err.dados?.clienteId) {
           erroGeral.replaceChildren(err.message, ' ', h('a', { href: `#/clientes/${err.dados.clienteId}` }, 'Abrir cadastro'));
           erroGeral.hidden = false;
+          erroGeral.focus();
         } else {
           erroGeral.textContent = err.status === 0 ? 'Sem internet: o cadastro de clientes precisa de conexão.' : err.message;
           erroGeral.hidden = false;
+          erroGeral.focus();
         }
-      } finally { salvar.disabled = false; }
+      } finally {
+        salvar.disabled = false;
+        // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+        if (document.activeElement === document.body && salvar.isConnected) salvar.focus();
+      }
     },
   }, doc, consulta, nome, email, fone, blocoEndereco, erroGeral, h('div', { class: 'rodape-fixo' }, salvar));
 
@@ -216,7 +224,7 @@ export async function formulario({ id }, query) {
     class: 'btn btn-texto btn-perigo', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o cliente "${c.nome}"? As notas já emitidas não são afetadas.`)) return;
-      try { await api('DELETE', `/api/clientes/${id}`); aviso('Cliente excluído.'); history.back(); } catch (e) { aviso(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message, 7000); }
+      try { await api('DELETE', `/api/clientes/${id}`); aviso('Cliente excluído.'); history.back(); } catch (e) { avisoErro(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message); }
     },
   }, 'Excluir cliente') : null;
 

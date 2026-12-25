@@ -246,7 +246,12 @@ export async function tela({ id } = {}) {
   function desenharChips() {
     chips.hidden = !anexos.length;
     chips.replaceChildren(...anexos.map((a, i) => h('li', {}, icone(ICONE_CLIPE), h('span', {}, a.name), h('span', { class: 'ia-anexo-detalhe' }, tamanho(a.size)),
-      h('button', { type: 'button', class: 'ia-anexo-remover', 'aria-label': `Remover ${a.name}`, onclick: () => { anexos.splice(i, 1); desenharChips(); } }, '×'))));
+      h('button', { type: 'button', class: 'ia-anexo-remover', 'aria-label': `Remover ${a.name}`, onclick: () => {
+        anexos.splice(i, 1); desenharChips();
+        // O botão tocado saiu da tela: o foco vai para o próximo "Remover" (ou o anterior), ou para "Anexar".
+        const restantes = chips.querySelectorAll('.ia-anexo-remover');
+        (restantes[Math.min(i, restantes.length - 1)] || clipe).focus();
+      } }, '×'))));
     atualizarBotao();
   }
   function adicionar(arquivos) {

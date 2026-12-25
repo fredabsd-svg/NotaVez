@@ -237,12 +237,12 @@ export async function tela() {
         h('div', {},
           dados.recentes?.length
             ? h('section', { 'aria-labelledby': 'h-recentes' },
-              h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-recentes' }, 'Notas recentes'), h('a', { href: '#/notas' }, 'Ver todas')),
+              h('div', { class: 'secao-titulo' }, h('h2', { id: 'h-recentes', class: 'secao' }, 'Notas recentes'), h('a', { href: '#/notas' }, 'Ver todas')),
               h('ul', { class: 'lista' }, dados.recentes.map((n) => h('li', {}, linhaNota(n, { compacta: true })))))
             : null,
           painel(dados)),
         h('section', { 'aria-labelledby': 'h-atalhos' },
-          h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-atalhos' }, 'Atalhos')),
+          h('div', { class: 'secao-titulo' }, h('h2', { id: 'h-atalhos', class: 'secao' }, 'Atalhos')),
           h('ul', { class: 'atalhos' },
             rascunhos ? atalho('#/notas?situacao=rascunho', ICONES.rascunho, 'Rascunhos', [dados.rascunhos ? `${plural(dados.rascunhos, 'salvo', 'salvos')} na conta` : null, locais ? `${locais} só neste aparelho` : null].filter(Boolean).join(' · ')) : null,
             atalho('#/assistente', 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z', 'Assistente com IA', 'Emite notas e tira dúvidas fiscais conversando'),

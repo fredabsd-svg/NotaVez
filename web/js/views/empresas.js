@@ -191,7 +191,7 @@ export async function lista(_, query) {
     comCertificado > 1 || guardada ? h('div', { class: 'cabecalho-acoes' }, andamento, comCertificado > 1 ? botaoLote : null) : null,
     falhas,
     ul,
-    h('h3', {}, 'Conta'),
+    h('h2', { class: 'secao' }, 'Conta'),
     h('a', { class: 'item item-seta', href: '#/conta' }, h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, 'Minha conta'),
       h('div', { class: 'item-sub' }, estado.conta?.documentoFormatado || estado.conta?.email || ''))),
     h('button', { class: 'btn btn-texto', type: 'button', onclick: sair }, 'Sair da conta'));

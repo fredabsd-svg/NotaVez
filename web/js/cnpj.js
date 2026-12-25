@@ -46,15 +46,18 @@ export function consultaAutomatica(entrada, { aoEncontrar, aoFalhar = () => {}, 
     if (!forcar && cnpj === ultimo) return;
     ultimo = cnpj;
     status.replaceChildren(h('p', { class: 'suave' }, 'Buscando os dados deste CNPJ na Receita…'));
+    // Campo mudou durante a busca: a resposta não vale. Limpa o "Buscando…" para o mesmo CNPJ ser buscado de novo,
+    // sem mexer no estado de uma busca mais nova.
+    const abandonar = () => { if (ultimo === cnpj) { ultimo = null; status.replaceChildren(); } };
     botao.disabled = true;
     try {
       const d = await consultarCnpj(cnpj);
-      if (cnpjCompleto(entrada.value) !== cnpj) return;
+      if (cnpjCompleto(entrada.value) !== cnpj) { abandonar(); return; }
       aoEncontrar(d, cnpj);
       status.replaceChildren(cartaoCnpj(d));
     } catch (e) {
+      if (cnpjCompleto(entrada.value) !== cnpj) { abandonar(); return; }
       ultimo = null; // permite tentar de novo o mesmo CNPJ
-      if (cnpjCompleto(entrada.value) !== cnpj) return;
       aoFalhar(e, cnpj); // tira o que a consulta anterior (de outro CNPJ) tinha preenchido
       status.replaceChildren(h('p', { class: 'cartao cartao-alerta', role: 'alert' },
         e instanceof ErroApi && e.status === 0 ? 'Sem internet: preencha os dados manualmente ou toque em "Buscar dados do CNPJ" quando a conexão voltar.' : e.message));

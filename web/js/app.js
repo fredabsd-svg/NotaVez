@@ -1,6 +1,6 @@
 // Roteador e inicialização do PWA.
 import { api, ErroApi, urlConta } from './api.js';
-import { h, aviso, esqueleto } from './ui.js';
+import { h, aviso, limparAvisoErro, esqueleto } from './ui.js';
 import { definirConta, recuperarContaOffline, sessaoEncerrada, temLegadoEmQuarentena, excluirDadosDaConta, sincronizarTodos, contaGuardada, esquecerContaNestaAba } from './store.js';
 import * as entrar from './views/entrar.js';
 import * as conta from './views/conta.js';
@@ -306,6 +306,7 @@ export async function entrarNaEmpresa(id, destino = '/', { substituir = false } 
   // Cancelada, ou trocada por outra mais nova. Se a conta já mudou (cancelamento tarde demais), a tela acompanha.
   if (meu !== trocas && (empresaPedida || estado.conta?.prestadorId !== id)) return false;
   renderizando++; // a tela da empresa anterior, se ainda estava carregando, não aparece mais
+  limparAvisoErro(); // erro de uma empresa não fica por cima da outra
   window.dispatchEvent(new CustomEvent('notavez:empresa-trocada')); // encerra o que era só da empresa anterior (ex.: download em lote)
   lembrarEmpresa(id);
   sincronizarTodos().catch(() => {});
@@ -324,6 +325,7 @@ export async function sair() {
   estado.conta = null;
   estado.inicio = null;
   estado.ultimoResultado = null;
+  limparAvisoErro(); // um erro fixo da conta que saiu não fica para a próxima
   aviso('Você saiu. Seus rascunhos ficam neste aparelho e só aparecem ao entrar na mesma conta.');
   ir('/entrar');
 }
@@ -356,6 +358,7 @@ window.addEventListener('notavez:sessao-expirada', async () => {
   estado.inicio = null;
   estado.ultimoResultado = null;
   renderizando++;
+  limparAvisoErro();
   // O IndexedDB é de todas as abas: uma aba antiga não pode encerrar a conta que outra abriu.
   try {
     const guardada = await contaGuardada();
@@ -396,6 +399,7 @@ window.addEventListener('notavez:conta-excluida', async (e) => {
 let pedidoInstalacao = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedidoInstalacao = e; });
 export const pedirInstalacao = () => pedidoInstalacao;
+export const consumirPedidoInstalacao = (usado) => { if (pedidoInstalacao === usado) pedidoInstalacao = null; }; // não apaga um mais novo
 
 // ----- versão nova do app -----
 // O app abre da cópia guardada (rápido, e com todos os arquivos da mesma versão). Quando uma versão nova termina de

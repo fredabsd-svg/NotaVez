@@ -1,6 +1,6 @@
 // Notas tomadas: NFS-e que fornecedores emitiram para a empresa ativa,
 // baixadas do Ambiente de Dados Nacional com o certificado da empresa.
-import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento } from '../ui.js';
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { comCache } from '../store.js';
 import { ir, estado } from '../app.js';
@@ -94,7 +94,7 @@ export async function lista(_, query) {
       aviso(resumoDaBusca(r), 6000);
       recarregarTela(buscar);
     } catch (e) {
-      aviso(e instanceof ErroApi && e.status === 0 ? 'Sem internet: a busca de notas tomadas precisa de conexão.' : e.message, 7000);
+      avisoErro(e instanceof ErroApi && e.status === 0 ? 'Sem internet: a busca de notas tomadas precisa de conexão.' : e.message);
     } finally { buscar.disabled = false; }
   });
 
@@ -140,7 +140,7 @@ export async function lista(_, query) {
         dados.limitado ? h('p', { class: 'cartao cartao-alerta' }, 'Mostrando as 2.000 notas mais recentes. Escolha um período menor para ver as demais e os totais.') : null,
         // Lista cortada: a soma seria só de parte do período e poderia ir errada para o fechamento.
         dados.limitado ? null : h('section', { 'aria-label': 'Totais' },
-          h('div', { class: 'secao-titulo' }, h('h3', { class: 'titulo-mes' }, rotuloPeriodo(periodo)),
+          h('div', { class: 'secao-titulo' }, h('h2', { class: 'secao titulo-mes' }, rotuloPeriodo(periodo)),
             h('span', { class: 'secao-extra' }, plural(dados.totais.quantidade, 'nota válida', 'notas válidas'))),
           h('div', { class: `painel${moeda(dados.totais.valor).length > 13 ? ' uma-coluna' : ''}` },
             h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, 'Valor dos serviços'), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valor))),
