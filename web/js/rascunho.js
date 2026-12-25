@@ -16,6 +16,10 @@ export const rascunhoEmBranco = (registro) => registro?.emBranco === true;
 // Carrega a versão mais recente: local (não sincronizada) ou do servidor.
 export async function carregar(id) {
   const ctx = contextoConta();
+  // A tela vai ser refeita com o que está guardado: a gravação recusada da tela anterior (outra aba, sem espaço)
+  // não pode continuar barrando o "Revisar nota" desta.
+  const chave = `${ctx.chave}:${id}`;
+  await gravacoes.get(chave)?.catch(() => gravacoes.delete(chave));
   const local = await rascunhoLocal(id, ctx);
   if (local) marcarBase(id, local.revisaoLocal, ctx);
   if (local && !local.sincronizado) return { rascunho: local.rascunho, meta: local.meta || {}, situacao: 'rascunho', local: true, conflito: local.conflito };

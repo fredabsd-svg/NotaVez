@@ -229,7 +229,7 @@ function mostrarEmpresa() {
   el.title = `${c.empresaNome || 'Empresa'}\nTrocar de empresa (${ATALHO})`;
   // O rótulo substitui o conteúdo para o leitor de tela: sem o documento, matriz e filial soam iguais.
   const documento = c.empresaDocumentoFormatado || '';
-  el.setAttribute('aria-label', `Empresa aberta: ${c.empresaNome || ''}${documento ? `, ${documento.replace(/\D/g, '').length > 11 ? 'CNPJ' : 'documento'} ${documento}` : ''}${porProcuracao ? ', por procuração' : ''}${c.empresaAmbiente === 'producao_restrita' ? ' (ambiente de testes)' : ''}. Trocar de empresa`);
+  el.setAttribute('aria-label', `Empresa aberta: ${c.empresaNome || ''}${documento ? `, ${documento.replace(/[^0-9A-Z]/gi, '').length > 11 ? 'CNPJ' : 'documento'} ${documento}` : ''}${porProcuracao ? ', por procuração' : ''}${c.empresaAmbiente === 'producao_restrita' ? ' (ambiente de testes)' : ''}. Trocar de empresa`);
 }
 
 // Produção é o normal e não leva selo; o que foge do normal (ambiente de testes, notas sem validade) aparece.
@@ -440,7 +440,8 @@ window.addEventListener('notavez:conta-excluida', async (e) => {
     estado.conta = null;
     estado.inicio = null;
     estado.ultimoResultado = null;
-    try { await definirConta(null); } catch { falhouLimpeza = true; }
+    await definirConta(null);
+    if (contaNaoFoiGuardada()) falhouLimpeza = true;
     ir('/entrar');
   }
   if (falhouLimpeza) aviso('Conta excluída. Não foi possível limpar os dados locais: apague o armazenamento deste site nas configurações do navegador.');

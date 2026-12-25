@@ -9,7 +9,7 @@ globalThis.indexedDB = indexedDB;
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true });
 globalThis.CustomEvent = class extends Event { constructor(nome, opts) { super(nome); this.detail = opts?.detail; } };
 globalThis.window = new EventTarget();
-const elemento = { classList: { add() {}, remove() {} }, textContent: '', replaceChildren() {}, append() {} };
+const elemento = { classList: { add() {}, remove() {} }, textContent: '', replaceChildren() {}, append() {}, remove() {} };
 globalThis.document = { getElementById: () => elemento, createElement: () => ({ ...elemento, setAttribute() {}, addEventListener() {} }), createTextNode: (t) => t };
 globalThis.requestAnimationFrame = () => {};
 globalThis.Node = class {};
@@ -63,8 +63,9 @@ test('A070: a aba com a tela antiga não regrava por cima do que a outra mudou',
   await assert.rejects(rascunho.salvarAgora('duas-abas'), { status: 409 }); // "Revisar nota" também para
   assert.equal(remotas.get('duas-abas').rascunho.valor, '5000.00');
   assert.equal((await store.rascunhoLocal('duas-abas')).rascunho.valor, '5000.00');
-  // Reaberta a tela, volta a salvar.
+  // Reaberta a tela, "Revisar nota" sem digitar nada volta a passar, e volta a salvar.
   const nova = await rascunho.carregar('duas-abas');
+  await rascunho.salvarAgora('duas-abas');
   await rascunho.salvar('duas-abas', { ...nova.rascunho, descricao: 'Agora sim' }, {});
   await rascunho.salvarAgora('duas-abas');
   assert.equal(remotas.get('duas-abas').rascunho.descricao, 'Agora sim');
@@ -93,6 +94,24 @@ test('A196: PUT gravado com a resposta perdida não vira "alterado em outro apar
   assert.equal(reg.conflito, undefined);
   assert.equal(reg.sincronizado, true);
   assert.equal(remotas.get('perdido').rascunho.valor, '300.00');
+});
+
+test('A196: o que foi digitado durante a conferência da sessão também é reconhecido como envio nosso', async () => {
+  naConta('durante', base);
+  await store.salvarLocal('durante', { ...base, valor: '200.00' }, { noServidor: true, versao: 1 });
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (url.startsWith('/api/conta')) { globalThis.fetch = original; await store.salvarLocal('durante', { ...base, valor: '250.00' }); }
+    return original(url, opts);
+  };
+  perderResposta = true;
+  assert.equal(await store.sincronizar('durante'), null);
+  assert.equal(remotas.get('durante').rascunho.valor, '250.00');
+  await store.salvarLocal('durante', { ...base, valor: '260.00' });
+  await store.sincronizar('durante');
+  const reg = await store.rascunhoLocal('durante');
+  assert.equal(reg.conflito, undefined);
+  assert.equal(reg.sincronizado, true);
 });
 
 test('A196: alteração de verdade em outro aparelho continua sendo conflito', async () => {

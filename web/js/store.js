@@ -145,7 +145,8 @@ async function apagarDoTitular(loja, usuarioId, apagar = () => true) {
 // cópias de rascunhos que já estão na conta. O que ainda não subiu fica, para o mesmo titular.
 export async function apagarCopiasDaConta(usuarioId) {
   if (!usuarioId) return;
-  naMemoria.clear();
+  // Na memória (aparelho que não grava) vale a mesma regra: o que não subiu não se apaga.
+  for (const [k, r] of naMemoria) if (r.usuarioId === usuarioId && r.sincronizado) naMemoria.delete(k);
   await apagarDoTitular('cachePorConta', usuarioId);
   await apagarDoTitular('rascunhosPorConta', usuarioId, (r) => r.sincronizado === true || (r.emBranco === true && !r.noServidor));
 }
@@ -301,9 +302,10 @@ async function sincronizarRegistro(id, ctx) {
       await alterarRegistro(ctx, id, (ultimo) => ultimo && ({ ...ultimo, conflito: res.nota }));
       throw new ErroApi(409, { erro: 'Confirme qual versão do rascunho manter.', codigo: 'CONFLITO_RASCUNHO' });
     }
-    // Guardado antes de enviar: se a resposta se perder, o 409 seguinte é reconhecido como nosso.
-    reg = await alterarRegistro(ctx, id, (atual) => atual && ({ ...atual, envios: [...(atual.envios || []).filter((e) => e.versao === reg.versao),
-      { versao: reg.versao, rascunho: reg.rascunho, revisaoLocal: reg.revisaoLocal }].slice(-5) })) || reg;
+    // Guardado antes de enviar: se a resposta se perder, o 409 seguinte é reconhecido como nosso. A anotação sai do
+    // registro de agora, que é o que vai no PUT: a pessoa pode ter digitado enquanto a sessão era conferida.
+    reg = await alterarRegistro(ctx, id, (atual) => atual && ({ ...atual, envios: [...(atual.envios || []).filter((e) => e.versao === atual.versao),
+      { versao: atual.versao, rascunho: atual.rascunho, revisaoLocal: atual.revisaoLocal }].slice(-5) })) || reg;
     const res = await api('PUT', `/api/notas/${id}`, { rascunho: reg.rascunho, versao: reg.versao });
     nota = res.nota; conferirContexto(ctx);
     await alterarRegistro(ctx, id, (atual) => {
