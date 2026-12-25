@@ -8,22 +8,27 @@ import { destinoDoErro, levarAoCampo } from '../corrigir.js';
 
 const UM_DIA = 86_400_000;
 export async function nova() {
+  const endereco = location.hash;
   const id = crypto.randomUUID();
   // Só fica no aparelho até a primeira escolha: abrir "Emitir" e voltar não deixa rascunho vazio na conta.
   // Rascunhos em branco abandonados saem depois de um dia (antes disso, podem estar abertos noutra aba).
   for (const r of await rascunhosLocais()) if (r.emBranco === true && !r.noServidor && Date.now() - Date.parse(r.atualizadoEm) > UM_DIA) await removerLocal(r.id).catch(() => {});
   await salvarLocal(id, rascunhoVazio(), { meta: {}, emBranco: true });
+  if (location.hash !== endereco) return null; // a pessoa já foi para outra tela
   ir(`/nota/${id}`, { substituir: true });
   return null;
 }
 
 export async function clonarUltima() {
+  const endereco = location.hash;
   try {
     const { nota } = await api('POST', '/api/notas/clonar-ultima', {});
     await salvarLocal(nota.id, nota.rascunho, {
       noServidor: true, versao: nota.versao, sincronizado: true,
       meta: { cliente: nota.tomadorExibicao && { nome: nota.tomadorExibicao.nome, documentoExibicao: nota.tomadorExibicao.documentoExibicao, tipo: nota.tomadorExibicao.tipo }, servicoNacional: nota.servicoNacional, clonadaDe: nota.origemId, naoCopiado: nota.naoCopiado },
     });
+    // Em rede lenta a pessoa pode já estar preenchendo outra coisa: não a tira de lá.
+    if (location.hash !== endereco) { aviso('O rascunho clonado foi criado. Ele está em Notas.', 6000); return null; }
     aviso('Nova nota criada a partir da última. Confira os campos destacados.');
     ir(`/nota/${nota.id}`, { substituir: true });
     return null;
@@ -35,12 +40,38 @@ export async function clonarUltima() {
   }
 }
 
+// Rascunho deste aparelho cuja nota já saiu do rascunho na conta: não há o que editar.
+function telaJaEnviada(id, situacao, ctx) {
+  const incerta = ['enviando', 'pendente'].includes(situacao);
+  return {
+    titulo: incerta ? 'Envio em andamento' : 'Nota já emitida', voltar: true, aba: 'emitir',
+    node: h('div', { class: 'cartao cartao-alerta', role: 'alert' },
+      h('p', {}, incerta ? 'Esta nota foi enviada em outro aparelho e o resultado ainda não foi confirmado. Não crie outra: consulte a situação.'
+        : 'Esta nota já foi emitida. A edição que ficou neste aparelho não entrou nela.'),
+      h('a', { class: 'btn btn-primario', href: `#/notas/${id}` }, incerta ? 'Consultar a situação na conta' : 'Ver a nota emitida'),
+      incerta ? null : h('button', { class: 'btn btn-texto', type: 'button', onclick: async () => {
+        if (!confirm('Apagar a cópia deste aparelho? A edição feita aqui se perde. A nota emitida não muda.')) return;
+        try { conferirContexto(ctx); await resolverConflito(id, false); aviso('Cópia apagada.'); ir(`/notas/${id}`, { substituir: true }); }
+        catch (e) { aviso(e.message); }
+      } }, 'Apagar a cópia deste aparelho')),
+  };
+}
+
 const REVISAO = { competencia: 'a data da competência', valor: 'o valor', descricao: 'a descrição', tributacao: 'a tributação' };
 
 export async function tela({ id }, query = {}) {
   const ctx = contextoConta();
   const dados = await carregar(id);
   if (!['rascunho', 'rejeitada'].includes(dados.situacao)) { ir(`/notas/${id}`, { substituir: true }); return null; }
+  // Edição que ficou só neste aparelho: a conta pode já ter emitido esta nota em outro. Vale a situação de agora
+  // (sem internet, a que foi anotada no conflito).
+  if (dados.local) {
+    let naConta = dados.conflito;
+    if (navigator.onLine && (dados.conflito || (await rascunhoLocal(id))?.noServidor)) {
+      try { naConta = (await api('GET', `/api/notas/${id}`)).nota; } catch { /* segue com o que há */ }
+    }
+    if (naConta?.situacao && !['rascunho', 'rejeitada'].includes(naConta.situacao)) return telaJaEnviada(id, naConta.situacao, ctx);
+  }
   const r = { ...rascunhoVazio(), ...dados.rascunho };
   const meta = { ...dados.meta };
   // Perfil atual da empresa (o regime pode ter mudado); sem internet, a última cópia.
@@ -61,6 +92,7 @@ export async function tela({ id }, query = {}) {
     salvar(id, r, meta, (onde, _n, erro) => {
       if (onde === 'conta') status.textContent = 'Salvo na sua conta';
       else if (onde === 'aparelho') status.textContent = 'Salvo neste aparelho (sem internet) — ainda não emitida';
+      else if (erro?.status === 507) status.textContent = erro.message;
       else if (erro?.status === 409) { status.textContent = 'Conflito: sua cópia foi preservada. Abra novamente este rascunho para escolher qual versão manter.'; } else status.textContent = 'Salvo neste aparelho';
     }, ctx).catch((e) => { status.textContent = e.message || 'Não foi possível salvar. Sua conta mudou.'; });
   };
