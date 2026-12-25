@@ -5,6 +5,16 @@ import { ErroApp } from '../util/erros.js';
 import { lerDocumento, formatarDocumento } from '../util/documentos.js';
 
 export const COOKIE = 'nv_sessao';
+// Em https o cookie leva o prefixo __Host-: o navegador só o aceita do próprio endereço, e um subdomínio irmão não
+// consegue plantar a sessão dele por cima.
+export const nomeCookie = (seguro) => (seguro ? `__Host-${COOKIE}` : COOKIE);
+// O nome antigo só vale para as sessões criadas antes da troca (ninguém precisa entrar de novo).
+export function lerSessao(cookies, seguro) {
+  const token = cookies?.[nomeCookie(seguro)];
+  return token ? { token, antigo: false } : { token: cookies?.[COOKIE], antigo: seguro && !!cookies?.[COOKIE] };
+}
+// Última atividade da sessão (lista em Conta): gravada no máximo a cada 10 minutos.
+const REGISTRAR_USO_MS = 10 * 60_000;
 // "Manter conectado": 90 dias desde o último uso (renovada no máximo 1 vez por dia).
 // Sem marcar: 12 horas e cookie que some ao fechar o navegador.
 const DURACAO_MS = 90 * 86400_000;
@@ -23,9 +33,16 @@ const indiceGovbr = (cpf) => indiceCego(`govbr:${cpf}`);
 const SEM_EMAIL = '@sem-email.nota-sem-stress.invalid';
 const semEmail = (email) => String(email).endsWith(SEM_EMAIL);
 // Chave dos limites de tentativa: a mesma para qualquer grafia do e-mail ou do CPF/CNPJ.
-const chaveIdentificador = (x) => (String(x || '').includes('@') ? normalizarEmail(x) : String(x || '').toUpperCase().replace(/[^0-9A-Z]/g, ''));
+export const chaveIdentificador = (x) => (String(x || '').includes('@') ? normalizarEmail(x)
+  : lerDocumento(String(x || ''))?.numero ?? String(x || '').toUpperCase().replace(/[^0-9A-Z]/g, ''));
+// Só texto: uma lista ou um objeto escaparia da contagem de tentativas e ainda acharia a conta.
+const exigirTexto = (x) => {
+  if (x != null && typeof x !== 'string') throw new ErroApp(422, 'Informe o CPF, CNPJ ou e-mail.');
+};
+// Identificadores das sessões mostrados na tela: não revelam o token nem o hash guardado.
+const idSessao = (tokenHash) => hashToken(`sessao-id:${tokenHash}`).slice(0, 22);
 const validarSenha = (senha) => {
-  if (typeof senha !== 'string' || senha.length < 8 || senha.length > 256) throw new ErroApp(422, 'A senha precisa ter entre 8 e 256 caracteres.');
+  if (typeof senha !== 'string' || senha.length < 8 || senha.length > 256) throw new ErroApp(422, 'A senha precisa ter entre 8 e 256 caracteres.', { campos: { senha: 'Use de 8 a 256 caracteres.' } });
 };
 
 export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 30 * 60_000, relatarFalhaEntrega = () => {} } = {}) {
@@ -50,6 +67,27 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
   async function limitar(acao, identidade, ip, max = 5) {
     await db.transacao(async () => { await conferirLimite(acao, identidade, ip, max); await contarLimite(acao, identidade, ip); });
   }
+  // Reserva a tentativa ANTES de conferir a senha: cada contagem é um comando só, atômico, e uma rajada de pedidos
+  // simultâneos não passa do teto. Quem acerta (ou é barrado) devolve a reserva: só erro fica contado.
+  async function devolverTentativas(chaves) {
+    for (const chave of chaves) await db.run('UPDATE limites_conta SET quantidade = quantidade - 1 WHERE chave_hash = ? AND quantidade > 0', chave);
+  }
+  async function reservarTentativas(limites) {
+    await db.run('DELETE FROM limites_conta WHERE ate_ms <= ?', Date.now());
+    const feitas = [];
+    for (const [acao, identidade, ip, max] of limites) {
+      for (const chave of chavesLimite(acao, identidade, ip)) {
+        const { quantidade } = await db.get(`INSERT INTO limites_conta (chave_hash, quantidade, ate_ms) VALUES (?,1,?)
+          ON CONFLICT(chave_hash) DO UPDATE SET quantidade = limites_conta.quantidade + 1 RETURNING quantidade`, chave, Date.now() + JANELA_MS);
+        feitas.push(chave);
+        if (quantidade > max) {
+          await devolverTentativas(feitas);
+          throw new ErroApp(429, 'Muitas tentativas. Aguarde 15 minutos e tente de novo.');
+        }
+      }
+    }
+    return feitas;
+  }
   // Nova senha (por link ou código): derruba sessões e aparelhos conhecidos e desfaz vínculos de terceiros.
   async function trocarSenha(usuarioId, senhaHash) {
     await db.run('UPDATE usuarios SET senha_hash = ? WHERE id = ?', senhaHash, usuarioId);
@@ -66,7 +104,19 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
     }
     await db.run('UPDATE usuarios SET govbr_indice = NULL WHERE id = ?', usuarioId);
     await db.run('DELETE FROM govbr_fluxos WHERE usuario_id = ?', usuarioId);
+    // Conta nascida no gov.br passa a ter senha.
+    await db.run("UPDATE usuarios SET documento_origem = 'govbr_senha' WHERE id = ? AND documento_origem = 'govbr_conta'", usuarioId);
+    // O código antigo pode ter sido gerado por quem invadiu a conta: deixa de valer junto com a senha.
+    await db.run('UPDATE usuarios SET codigo_recuperacao_hash = NULL WHERE id = ?', usuarioId);
+    // O que um invasor com sessão poderia ter deixado para agir depois: assistente emitindo sozinho, ou falando com um
+    // servidor dele; e uma conexão de e-mail ou OneDrive começada e ainda não concluída. E-mail e OneDrive já
+    // conectados ficam (a tela Conta mostra quais são).
+    await db.run("DELETE FROM ia_config WHERE usuario_id = ? AND (provedor = 'personalizado' OR COALESCE(base_url, '') <> '')", usuarioId);
+    await db.run('UPDATE ia_config SET emissao_autonoma = 0 WHERE usuario_id = ?', usuarioId);
+    await db.run('DELETE FROM email_oauth_fluxos WHERE usuario_id = ?', usuarioId);
   }
+  // Havendo senha conferida, a conta nascida no gov.br deixa de ser tratada como "sem senha".
+  const registrarQueTemSenha = async (usuarioId) => await db.run("UPDATE usuarios SET documento_origem = 'govbr_senha' WHERE id = ? AND documento_origem = 'govbr_conta'", usuarioId);
   const ALFABETO_CODIGO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const normalizarCodigo = (c) => { const x = String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return x.length === 20 ? x : null; };
   async function gravarCodigo(usuarioId) {
@@ -91,10 +141,11 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
   }
   async function criarSessao(usuarioId, lembrar = true) {
     const token = tokenAleatorio();
-    await db.run('INSERT INTO sessoes (token_hash, usuario_id, criado_em, expira_em, lembrar) VALUES (?,?,?,?,?)', hashToken(token), usuarioId, agora(),
-      new Date(Date.now() + (lembrar ? DURACAO_MS : DURACAO_CURTA_MS)).toISOString(), lembrar ? 1 : 0);
+    await db.run('INSERT INTO sessoes (token_hash, usuario_id, criado_em, expira_em, lembrar, ultimo_uso_em, cookie_novo) VALUES (?,?,?,?,?,?,1)', hashToken(token), usuarioId, agora(),
+      new Date(Date.now() + (lembrar ? DURACAO_MS : DURACAO_CURTA_MS)).toISOString(), lembrar ? 1 : 0, agora());
     return token;
   }
+  let hashFalso = null;
   async function usuarioPorIdentificador(identificador) {
     const texto = String(identificador || '').trim();
     if (texto.includes('@')) return await db.get('SELECT id, email, senha_hash, codigo_recuperacao_hash FROM usuarios WHERE email = ?', normalizarEmail(texto));
@@ -106,13 +157,15 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
     DURACAO_MS,
     // Dados do titular para a tela de conta (sem expor índices).
     async titular(usuarioId) {
-      const u = await db.get('SELECT email, tipo_documento, documento_cifrado, documento_verificado, nome, govbr_indice, codigo_recuperacao_hash FROM usuarios WHERE id = ?', usuarioId);
+      const u = await db.get('SELECT email, tipo_documento, documento_cifrado, documento_verificado, nome, govbr_indice, codigo_recuperacao_hash, documento_origem FROM usuarios WHERE id = ?', usuarioId);
       if (!u) return null;
       const documento = decifrar(u.documento_cifrado);
       return {
         email: semEmail(u.email) ? null : u.email, nome: u.nome, tipoDocumento: u.tipo_documento,
         documentoFormatado: documento ? formatarDocumento(u.tipo_documento, documento) : null,
         documentoVerificado: !!u.documento_verificado, govbr: !!u.govbr_indice, temCodigoRecuperacao: !!u.codigo_recuperacao_hash,
+        // Criada pelo gov.br e sem senha pedida depois: as confirmações por senha não se aplicam a ela.
+        semSenha: !!u.govbr_indice && u.documento_origem === 'govbr_conta',
       };
     },
 
@@ -140,8 +193,10 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
       return await db.transacao(async () => {
         const outro = await db.get('SELECT id FROM usuarios WHERE govbr_indice = ?', indiceGovbr(cpf));
         if (outro && outro.id !== usuarioId) throw new ErroApp(409, 'Esta conta gov.br já está vinculada a outro acesso do Nota Sem Stress.', { codigo: 'GOVBR_EM_USO' });
-        const u = await db.get('SELECT documento_indice FROM usuarios WHERE id = ?', usuarioId);
+        const u = await db.get('SELECT documento_indice, govbr_indice FROM usuarios WHERE id = ?', usuarioId);
         if (!u) throw new ErroApp(404, 'Conta não encontrada.');
+        // Trocar o gov.br vinculado é desvincular (com a senha) e vincular de novo.
+        if (u.govbr_indice && u.govbr_indice !== indiceGovbr(cpf)) throw new ErroApp(409, 'Esta conta já tem outro gov.br vinculado. Desvincule antes.', { codigo: 'GOVBR_JA_VINCULADA' });
         const donoDoCpf = await db.get('SELECT id FROM usuarios WHERE documento_indice = ? AND id <> ?', indiceDocumento(cpf), usuarioId);
         await db.run('UPDATE usuarios SET govbr_indice = ? WHERE id = ?', indiceGovbr(cpf), usuarioId);
         // Sem usuário CPF/CNPJ ainda: o CPF confirmado pelo gov.br passa a ser o usuário.
@@ -160,13 +215,13 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
     async cadastrar(email, senha, ip, { documento, nome, lembrar = true } = {}) {
       await limitar('cadastro', null, ip, 10);
       email = normalizarEmail(email);
-      if (email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErroApp(422, 'Informe um e-mail válido.');
+      if (email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErroApp(422, 'Informe um e-mail válido.', { campos: { email: 'Informe um e-mail válido.' } });
       const doc = documento ? lerDocumento(documento) : null;
-      if (documento && !doc) throw new ErroApp(422, 'CPF ou CNPJ inválido. Confira os números.');
+      if (documento && !doc) throw new ErroApp(422, 'CPF ou CNPJ inválido. Confira os números.', { campos: { documento: 'CPF ou CNPJ inválido. Confira os números.' } });
       validarSenha(senha);
-      if (await db.get('SELECT 1 FROM usuarios WHERE email = ?', email)) throw new ErroApp(409, 'Já existe uma conta com este e-mail. Entre com sua senha.');
+      if (await db.get('SELECT 1 FROM usuarios WHERE email = ?', email)) throw new ErroApp(409, 'Já existe uma conta com este e-mail. Entre com sua senha.', { campos: { email: 'Este e-mail já tem conta.' } });
       if (doc && await db.get('SELECT 1 FROM usuarios WHERE documento_indice = ?', indiceDocumento(doc.numero))) {
-        throw new ErroApp(409, `Já existe um acesso com este ${doc.tipo}. Entre com sua senha ou use "Esqueci a minha senha".`);
+        throw new ErroApp(409, `Já existe um acesso com este ${doc.tipo}. Entre com sua senha ou use "Esqueci a minha senha".`, { campos: { documento: `Este ${doc.tipo} já tem acesso.` } });
       }
       const id = novoId();
       return await db.transacao(async () => {
@@ -181,6 +236,7 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
     // entrou (cookie próprio por conta) fica isento: tentativas de terceiros não o trancam.
     // Identificador inexistente tem os mesmos limites (sem revelar se a conta existe).
     async entrar(identificador, senha, ip, { lembrar = true, cookieAparelho = () => null } = {}) {
+      exigirTexto(identificador);
       // Limite por CONTA quando ela existe: e-mail e CPF da mesma conta somam tentativas.
       const u = await usuarioPorIdentificador(identificador);
       const quem = u ? `conta:${u.id}` : `id:${chaveIdentificador(identificador)}`;
@@ -190,22 +246,54 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
       // Aparelho conhecido tem um contador só dele (quem não tem o cookie não consegue gastá-lo).
       const limites = confiavel ? [['entrada', `${quem}:aparelho:${hashToken(aparelho)}`, false, 15]]
         : [['entrada', `${quem}:ip:${ip}`, false, 15], ['entrada-ip', null, ip, 50], ['entrada-conta', quem, false, 100]];
-      for (const [acao, id, ipL, max] of limites) await conferirLimite(acao, id, ipL, max);
-      if (!u || typeof senha !== 'string' || senha.length > 256 || !conferirSenha(senha, u.senha_hash)) {
-        await db.transacao(async () => { for (const [acao, id, ipL] of limites) await contarLimite(acao, id, ipL); });
-        throw new ErroApp(401, 'Usuário ou senha incorretos.');
-      }
+      const reservas = await reservarTentativas(limites);
+      // Conta inexistente também passa pelo scrypt (contra um hash qualquer): o tempo da resposta não a denuncia.
+      const confere = typeof senha === 'string' && senha.length <= 256 && conferirSenha(senha, u ? u.senha_hash : (hashFalso ??= hashSenha(tokenAleatorio())));
+      if (!u || !confere) throw new ErroApp(401, 'Usuário ou senha incorretos.');
+      await devolverTentativas(reservas);
+      await registrarQueTemSenha(u.id);
       await db.run('DELETE FROM sessoes WHERE expira_em <= ?', agora()); // vencidas, de qualquer conta: não servem para mais nada
       return { usuarioId: u.id, token: await criarSessao(u.id, lembrar), lembrar, aparelho: confiavel ? null : await marcarAparelho(u.id), nomeAparelho: nomeCookieAparelho(u.id) };
     },
     nomeCookieAparelho: (usuarioId) => nomeCookieAparelho(usuarioId),
     marcarAparelho: async (usuarioId) => await marcarAparelho(usuarioId),
-    async reautenticar(usuarioId, senha, ip, mensagem = 'Senha incorreta. A conta não foi excluída.') {
-      await limitar('exclusao', usuarioId, ip);
+    async reautenticar(usuarioId, senha, ip, mensagem = 'Senha incorreta. A conta não foi excluída.', acao = 'exclusao') {
+      await limitar(acao, usuarioId, ip);
       const u = await db.get('SELECT senha_hash FROM usuarios WHERE id = ?', usuarioId);
       if (!u || typeof senha !== 'string' || senha.length > 256 || !conferirSenha(senha, u.senha_hash)) throw new ErroApp(401, mensagem);
+      await registrarQueTemSenha(usuarioId);
+    },
+    // Trocar a senha estando logado (a atual é conferida pela rota): as outras sessões caem, e o código de recuperação
+    // antigo dá lugar a um novo, para quem o tenha copiado não voltar por ele.
+    async alterarSenha(usuarioId, senhaNova, tokenAtual) {
+      validarSenha(senhaNova);
+      const senhaHash = hashSenha(senhaNova);
+      return await db.transacao(async () => {
+        await db.run('UPDATE usuarios SET senha_hash = ? WHERE id = ?', senhaHash, usuarioId);
+        await db.run('DELETE FROM sessoes WHERE usuario_id = ? AND token_hash <> ?', usuarioId, hashToken(tokenAtual));
+        for (const tabela of ['recuperacoes_senha', 'aparelhos_confiaveis', 'govbr_fluxos', 'email_oauth_fluxos']) await db.run(`DELETE FROM ${tabela} WHERE usuario_id = ?`, usuarioId);
+        return await gravarCodigo(usuarioId);
+      });
+    },
+    // Sessões abertas da conta (sem IP): quando começou, último uso e qual é a deste aparelho.
+    async sessoes(usuarioId, tokenAtual) {
+      const atual = hashToken(tokenAtual);
+      return (await db.all('SELECT token_hash, criado_em, ultimo_uso_em, lembrar FROM sessoes WHERE usuario_id = ? AND expira_em > ? ORDER BY criado_em DESC', usuarioId, agora()))
+        .map((s) => ({ id: idSessao(s.token_hash), criadaEm: s.criado_em, ultimoUsoEm: s.ultimo_uso_em, manterConectado: !!s.lembrar, atual: s.token_hash === atual }));
+    },
+    // `id` null: todas as outras. A sessão atual sai pelo botão "Sair".
+    async encerrarSessoes(usuarioId, tokenAtual, id = null) {
+      const atual = hashToken(tokenAtual);
+      let encerradas = 0;
+      for (const s of await db.all('SELECT token_hash FROM sessoes WHERE usuario_id = ? AND token_hash <> ?', usuarioId, atual)) {
+        if (id !== null && idSessao(s.token_hash) !== id) continue;
+        await db.run('DELETE FROM sessoes WHERE token_hash = ?', s.token_hash);
+        encerradas++;
+      }
+      return encerradas;
     },
     async recuperar(identificador, ip) {
+      exigirTexto(identificador);
       const alvo = await usuarioPorIdentificador(identificador);
       await limitar('recuperacao', alvo ? `conta:${alvo.id}` : chaveIdentificador(identificador), ip);
       if (typeof entregarRecuperacao !== 'function') throw new ErroApp(503, 'O envio do link por e-mail não está configurado neste servidor. Use o código de recuperação, mais abaixo.');
@@ -220,12 +308,19 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
         await db.run('DELETE FROM recuperacoes_senha WHERE usuario_id = ?', u.id);
         await db.run('INSERT INTO recuperacoes_senha (token_hash, usuario_id, expira_em) VALUES (?,?,?)', tokenHash, u.id, expiraEm);
       });
-      try { await entregarRecuperacao({ email: u.email, token, expiraEm }); }
-      catch {
-        await db.run('DELETE FROM recuperacoes_senha WHERE token_hash = ?', tokenHash);
-        // Mesmo resultado público, para não revelar a existência da conta.
-        relatarFalhaEntrega();
-      }
+      // A resposta não espera o envio: a demora do e-mail denunciaria que a conta existe.
+      const entrega = (async () => {
+        try { await entregarRecuperacao({ email: u.email, token, expiraEm }); }
+        catch {
+          await db.run('DELETE FROM recuperacoes_senha WHERE token_hash = ?', tokenHash).catch(() => {});
+          // Mesmo resultado público, para não revelar a existência da conta.
+          relatarFalhaEntrega();
+        }
+      })();
+      // Na Vercel a função congela ao responder: pede para continuar (sem esse recurso, espera o envio).
+      const contexto = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+      if (contexto?.waitUntil) contexto.waitUntil(entrega);
+      else if (process.env.VERCEL) await entrega;
     },
     async redefinir(token, senha, ip) {
       await limitar('redefinicao', null, ip, 10);
@@ -243,6 +338,7 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
     // Recuperação sem e-mail: o código entregue no primeiro acesso (ou gerado em Conta).
     // Uso único: depois de trocar a senha, um código novo é devolvido para guardar.
     async redefinirComCodigo(identificador, codigo, senha, ip) {
+      exigirTexto(identificador);
       const u = await usuarioPorIdentificador(identificador);
       await limitar('redefinicao-codigo', u ? `conta:${u.id}` : chaveIdentificador(identificador), ip, 5);
       validarSenha(senha);
@@ -259,18 +355,19 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
     temCodigoRecuperacao: async (usuarioId) => !!(await db.get('SELECT codigo_recuperacao_hash AS c FROM usuarios WHERE id = ?', usuarioId))?.c,
     modoRecuperacao,
     sair: async (token) => token && await db.run('DELETE FROM sessoes WHERE token_hash = ?', hashToken(token)),
-    async usuarioDaSessao(token) {
+    async usuarioDaSessao(token, { antigo = false } = {}) {
       if (!token) return null;
       const h = hashToken(token);
-      const s = await db.get('SELECT s.usuario_id, s.expira_em, s.lembrar, u.email FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id WHERE s.token_hash = ?', h);
-      if (!s || s.expira_em <= agora()) return null;
+      const s = await db.get('SELECT s.usuario_id, s.expira_em, s.lembrar, s.ultimo_uso_em, s.cookie_novo, u.email FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id WHERE s.token_hash = ?', h);
+      if (!s || s.expira_em <= agora() || (antigo && s.cookie_novo)) return null;
+      if (!s.ultimo_uso_em || Date.now() - Date.parse(s.ultimo_uso_em) > REGISTRAR_USO_MS) await db.run('UPDATE sessoes SET ultimo_uso_em = ? WHERE token_hash = ?', agora(), h);
       // Uso diário mantém a sessão viva: quem entrou com "manter conectado" não precisa entrar de novo.
       let renovada = false;
       if (s.lembrar && new Date(s.expira_em).getTime() - Date.now() < DURACAO_MS - RENOVAR_APOS_MS) {
         await db.run('UPDATE sessoes SET expira_em = ? WHERE token_hash = ?', new Date(Date.now() + DURACAO_MS).toISOString(), h);
         renovada = true;
       }
-      return { id: s.usuario_id, email: s.email, renovada };
+      return { id: s.usuario_id, email: s.email, renovada, lembrar: !!s.lembrar };
     },
   };
 }

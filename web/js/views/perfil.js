@@ -343,7 +343,7 @@ export async function tela(_params, query = {}) {
       h('button', {
         class: 'btn btn-texto btn-perigo', type: 'button',
         onclick: async () => {
-          if (!confirm('Remover o certificado? Você não poderá emitir até enviar outro.')) return;
+          if (!confirm('Remover o certificado? Você não poderá emitir até enviar outro. Se a busca de NF-e foi ativada, a cópia enviada à ACBr continua lá: para pedir a remoção, veja a página de privacidade.')) return;
           try { await api('DELETE', '/api/certificado'); await concluir('Certificado removido.', node); } catch (e) { aviso(e.message, 7000); }
         },
       }, 'Remover certificado'))
@@ -384,7 +384,7 @@ export async function tela(_params, query = {}) {
     h('button', {
       class: 'btn btn-texto btn-perigo', type: 'button',
       onclick: async () => {
-        if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado notas à Receita. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados.`)) return;
+        if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado notas à Receita. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados. Se a busca de NF-e foi ativada, o certificado enviado à ACBr continua lá: para pedir a remoção, veja a página de privacidade.`)) return;
         try {
           if (estado.conta?.prestadorId !== idEmpresa) return;
           await api('DELETE', `/api/empresas/${idEmpresa}`);

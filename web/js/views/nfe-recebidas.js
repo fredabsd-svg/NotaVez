@@ -104,6 +104,8 @@ function telaAtivacao(estado, { reabrir }) {
     h('section', { class: 'cartao' },
       h('h2', { style: 'font-size:19px;margin-top:0' }, 'NF-e recebidas (mercadorias)'),
       h('p', {}, 'O app traz da SEFAZ, pela ACBr, as NF-e emitidas contra o CNPJ desta empresa: mostra o prazo de manifestação de cada uma e permite manifestar uma a uma ou em lote.'),
+      h('p', {}, 'Ao ativar, o certificado A1 da empresa e a senha dele são enviados à ACBr, junto com o cadastro. Eles continuam lá mesmo que você desative a busca ou exclua a empresa ou a conta. ',
+        h('a', { href: '/privacidade.html' }, 'Saiba como pedir a remoção.')),
       h('p', { class: 'suave' }, `Prazos (${NORMA}): a manifestação conclusiva vai até 90 dias da autorização da NF-e e a Ciência, até 10 dias. Sem manifestação conclusiva no prazo, a operação passa a valer como confirmada, inclusive uma nota fria contra o CNPJ.`)),
     pend.length ? h('section', { class: 'cartao cartao-alerta', role: 'status' }, h('strong', {}, 'Antes de ativar:'),
       h('ul', {}, pend.map((p) => h('li', {}, p.texto))),

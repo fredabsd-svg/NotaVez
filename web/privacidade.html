@@ -1,20 +1,33 @@
 <!doctype html>
 <html lang="pt-BR">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Privacidade — Nota Sem Stress</title><link rel="stylesheet" href="/css/app.css"></head>
-<body><main id="conteudo">
+<body class="pagina-publica"><main id="conteudo">
 <h1>Privacidade do Nota Sem Stress</h1>
 <p id="configuracao" role="status">Carregando identificação do responsável. Esta página requer configuração e revisão antes de publicação comercial.</p>
 <dl><dt>Responsável pelo tratamento</dt><dd id="responsavel">Não configurado</dd><dt>Contato de privacidade</dt><dd id="contato">Não configurado</dd></dl>
 <h2>Dados e finalidades</h2>
+<p>Os dados dos clientes, fornecedores e empresas atendidas que você cadastra ou que vêm das notas são tratados pelo aplicativo em nome de quem emite, para prestar o serviço pedido. É quem emite que decide quais dados informar e que responde aos titulares sobre eles.</p>
 <p>O serviço guarda e-mail de conta, hash da senha, sessões, perfil fiscal do prestador, CPF/CNPJ e contatos, clientes e seus dados, serviços, rascunhos e documentos fiscais. O certificado A1 e sua senha são utilizados para assinar, transmitir e consultar as notas solicitadas por você.</p>
-<p>Registros técnicos incluem identificadores internos, estado e ambiente da emissão, datas, códigos e duração de chamadas, ações de auditoria e IP. Esses registros apoiam autenticação, prevenção de abuso, operação e investigação de falhas. Limites de acesso guardam índices protegidos e expiram em 15 minutos.</p>
+<p>Registros técnicos incluem identificadores internos, estado e ambiente da emissão, datas, códigos e duração de chamadas, ações de auditoria e IP. Esses registros apoiam autenticação, prevenção de abuso, operação e investigação de falhas. Limites de acesso guardam índices protegidos, que valem de 1 minuto a 24 horas e depois são apagados.</p>
 <h2>Armazenamento e proteção</h2>
 <p>No servidor, campos sensíveis selecionados (incluindo documentos pessoais, dados dos clientes, XML e certificado) são cifrados com AES-256-GCM. Senhas de conta são armazenadas com scrypt. E-mail, nomes do perfil, metadados e registros técnicos não são todos cifrados. A proteção depende também da configuração segura do servidor e da chave mestra.</p>
 <p>Este navegador pode guardar rascunhos e cópias auxiliares no IndexedDB para uso offline. Esses dados locais não são cifrados pelo aplicativo. Eles são separados por conta; qualquer pessoa com acesso ao seu aparelho ou perfil do navegador pode ter acesso às cópias. Não use aparelhos compartilhados para informações sensíveis.</p>
 <h2>Destinatários e terceiros</h2>
-<p>Para emitir e consultar notas, o servidor transmite os dados fiscais necessários ao Sistema Nacional da NFS-e e serviços fiscais oficiais. A hospedagem é escolhida pelo operador e precisa ser identificada na configuração operacional. A recuperação de senha envia e-mail, token temporário e validade a um serviço de entrega configurado pelo operador. Não há remetente ou fornecedor padrão presumido.</p>
-<p>Na busca de NF-e recebidas (mercadorias), que só funciona se for ativada em cada empresa, o certificado digital A1 da empresa e a senha dele são enviados à ACBr API (acbr.api.br), junto com o CNPJ, o nome, o nome fantasia, a inscrição municipal, o endereço, o e-mail e o telefone da empresa. A ACBr consulta a SEFAZ e registra as manifestações com esses dados, e guarda o certificado. Um certificado trocado é enviado de novo enquanto a busca estiver ligada.</p>
-<p>Quando o assistente de IA está configurado, o que você pede a ele e os dados necessários à resposta são enviados ao provedor de IA escolhido por você ou pelo operador. No e-mail da nota ao cliente, com a chave de IA da sua conta, a descrição do serviço é enviada ao abrir a tela, para escrever o tipo do serviço. Com a chave do operador, a IA só é usada quando você pede um ajuste no texto.</p>
+<p>Além do responsável acima, estes serviços recebem dados. Alguns ficam fora do Brasil.</p>
+<ul>
+<li><strong>Sistema Nacional da NFS-e e Receita Federal:</strong> os dados fiscais das notas, assinados e transmitidos com o certificado A1, ao emitir, consultar, cancelar ou baixar notas.</li>
+<li><strong>ACBr API (só se você ativar a busca de NF-e):</strong> o certificado A1 da empresa com a senha, o CNPJ, a razão social, o nome fantasia, a inscrição municipal, o endereço, o telefone e o e-mail. A ACBr consulta a SEFAZ e registra as manifestações com eles. O certificado, a senha e o cadastro continuam na ACBr mesmo depois de desativar a busca ou excluir a empresa ou a conta.</li>
+<li><strong>Provedor de inteligência artificial (quando você usa o assistente, a revisão de cadastro em lote ou o texto do e-mail da nota):</strong> o que você escreve, o texto dos arquivos anexados e os dados consultados, como empresas, clientes, documentos, notas e valores. O provedor é o que você escolher ou o padrão desta instalação: Anthropic, OpenAI, xAI, OpenRouter, DeepSeek, Alibaba, Moonshot, Zhipu, MiniMax, ByteDance, Baidu, StepFun ou o endereço que você informar. Vários ficam nos Estados Unidos ou na China. No e-mail da nota, com a chave de IA da sua conta, a descrição do serviço é enviada ao abrir a tela; com a chave do operador, só quando você pede um ajuste no texto.</li>
+<li><strong>Ditado por voz (só se você usar o microfone no assistente):</strong> o áudio é tratado pelo reconhecimento de voz do seu navegador, que pode enviá-lo ao fabricante dele.</li>
+<li><strong>Consultas de CNPJ (BrasilAPI, CNPJ.ws, ReceitaWS e Minha Receita):</strong> o CNPJ consultado.</li>
+<li><strong>Consultas de CEP (ViaCEP e BrasilAPI):</strong> o CEP consultado.</li>
+<li><strong>Google, Microsoft ou o seu servidor de e-mail (só se você configurar o envio):</strong> o e-mail ao cliente, com o PDF e o XML da nota. A autorização da conta fica guardada cifrada.</li>
+<li><strong>Microsoft OneDrive (só se você conectar):</strong> o XML e o PDF das notas de todas as empresas, de hora em hora.</li>
+<li><strong>gov.br (só se você usar):</strong> confirma quem você é e informa CPF, nome e e-mail.</li>
+<li><strong>Hospedagem e banco de dados:</strong> guardam e processam os dados do serviço. São escolhidos por quem opera esta instalação.</li>
+<li><strong>Envio da recuperação de senha:</strong> o e-mail, o link temporário e a validade, pelo serviço de entrega que o operador configurar.</li>
+</ul>
+<p>Para pedir a remoção do que ficou na ACBr, fale com o contato de privacidade acima e informe o CNPJ da empresa.</p>
 <h2>Retenção e exclusão</h2>
 <p>Você pode <a href="/excluir-conta.html">excluir sua conta pelo navegador</a> ou pela área Conta no aplicativo, confirmando a senha. A exclusão apaga conta, sessões, tokens de recuperação, perfil, certificado A1, clientes, serviços, rascunhos, notas e chamadas/auditorias associados do banco ativo. Antes, baixe seus documentos. Remover o certificado, a empresa ou a conta desliga a busca de NF-e, mas não apaga o cadastro e o certificado já enviados à ACBr API: para isso, fale com o contato de privacidade.</p>
 <p>Quando há emissão em andamento ou resultado incerto, a exclusão fica bloqueada até a verificação para evitar perda da identidade fiscal. Ela não cancela notas nem remove documentos mantidos pelos sistemas fiscais oficiais. Reservas técnicas de numeração DPS, compartilhadas por emitente, ambiente e série, são preservadas para impedir reutilização; não contêm XML, certificado ou e-mail.</p>

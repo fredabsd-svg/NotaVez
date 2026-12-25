@@ -7,7 +7,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { config } from './config.js';
 import { abrirBanco, agora } from './db/banco.js';
 import { criarRepositorio } from './db/repositorio.js';
-import { criarAutenticacao, COOKIE, opcoesCookie } from './security/autenticacao.js';
+import { criarAutenticacao, COOKIE, nomeCookie, lerSessao, opcoesCookie } from './security/autenticacao.js';
 import { criarServicoEmissao } from './fiscal/emissao.js';
 import { criarClienteSefin } from './fiscal/sefin/cliente.js';
 import { ErroApp } from './util/erros.js';
@@ -121,8 +121,13 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
       || (config.demo && rota.startsWith('/api/demo/'))
       // Tarefas agendadas: sem sessão, mas só com o segredo do Cron (conferido na própria rota).
       || (req.method === 'GET' && rota.startsWith('/api/cron/'));
-    req.usuario = await auth.usuarioDaSessao(req.cookies[COOKIE]);
-    if (req.usuario?.renovada) reply.setCookie(COOKIE, req.cookies[COOKIE], opcoesCookie(true, config.cookieSeguro));
+    const sessao = lerSessao(req.cookies, config.cookieSeguro);
+    req.usuario = await auth.usuarioDaSessao(sessao.token, { antigo: sessao.antigo });
+    // Renovação, ou sessão ainda com o nome antigo do cookie: (re)envia no nome atual.
+    if (req.usuario && (req.usuario.renovada || sessao.antigo)) {
+      reply.setCookie(nomeCookie(config.cookieSeguro), sessao.token, opcoesCookie(req.usuario.lembrar, config.cookieSeguro));
+      if (sessao.antigo) reply.clearCookie(COOKIE, { path: '/' });
+    }
     if (!req.usuario && !livre) throw new ErroApp(401, 'Entre na sua conta para continuar.');
     // A sessão pode ter sido trocada em outra aba depois que a tela foi aberta.
     // A identidade esperada é uma precondição, nunca uma fonte de autorização.

@@ -257,6 +257,9 @@ ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS govbr_indice TEXT;
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS documento_origem TEXT;   -- 'vinculo_govbr' = CPF veio de um gov.br vinculado depois
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS codigo_recuperacao_hash TEXT;
 ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS lembrar INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS ultimo_uso_em TEXT;       -- lista de sessões abertas em Conta
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS cookie_novo INTEGER NOT NULL DEFAULT 0; -- 0 = criada antes do cookie __Host-
+CREATE INDEX IF NOT EXISTS ix_auditoria_entidade ON auditoria(entidade_id);
 CREATE INDEX IF NOT EXISTS ix_notas_verificacao ON notas(situacao, proxima_verificacao_em);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_documento ON usuarios(documento_indice) WHERE documento_indice IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_govbr ON usuarios(govbr_indice) WHERE govbr_indice IS NOT NULL;

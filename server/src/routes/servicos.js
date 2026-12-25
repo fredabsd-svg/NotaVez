@@ -3,6 +3,7 @@ import { valorDecimal } from '../util/entrada.js';
 import { somenteDigitos } from '../util/documentos.js';
 import { invalido, naoEncontrado } from '../util/erros.js';
 import { exigirPrestador } from './perfil.js';
+import { auditar } from '../security/auditoria.js';
 
 export function lerServico(b = {}) {
   const erros = {};
@@ -27,7 +28,8 @@ export function lerServico(b = {}) {
 const publico = (s) => ({ ...s, nacional: servicoNacional(s.cTribNac) });
 
 export async function rotasServicos(app) {
-  const { repo } = app.ctx;
+  const { repo, db } = app.ctx;
+  const trilha = (req, p, acao, id) => auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao, entidade: 'servico', entidadeId: id, ip: req.ip });
   app.get('/', async (req) => ({ servicos: (await repo.listarServicos(exigirPrestador(req).id)).map(publico) }));
   app.get('/:id', async (req) => {
     const s = await repo.servico(exigirPrestador(req).id, req.params.id);
@@ -37,16 +39,22 @@ export async function rotasServicos(app) {
   app.post('/', async (req) => {
     const p = exigirPrestador(req);
     const id = await repo.salvarServico(p.id, null, lerServico(req.body));
+    await trilha(req, p, 'servico.criado', id);
     return { servico: publico(await repo.servico(p.id, id)) };
   });
   app.put('/:id', async (req) => {
     const p = exigirPrestador(req);
     if (!await repo.servico(p.id, req.params.id)) throw naoEncontrado('Serviço');
     await repo.salvarServico(p.id, req.params.id, lerServico(req.body));
+    await trilha(req, p, 'servico.editado', req.params.id);
     return { servico: publico(await repo.servico(p.id, req.params.id)) };
   });
   app.delete('/:id', async (req) => {
-    await repo.removerServico(exigirPrestador(req).id, req.params.id);
+    const p = exigirPrestador(req);
+    if (await repo.servico(p.id, req.params.id)) {
+      await repo.removerServico(p.id, req.params.id);
+      await trilha(req, p, 'servico.removido', req.params.id);
+    }
     return { ok: true };
   });
 }

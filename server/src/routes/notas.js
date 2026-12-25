@@ -267,6 +267,19 @@ export async function rotasNotas(app) {
     return { nota: await resumoNota(repo, p, await repo.nota(p.id, novo), true) };
   });
 
+  // Trilha da edição do rascunho, só com os nomes dos campos (nada pessoal). O rascunho salva sozinho a cada toque:
+  // uma linha por sessão de edição (30 min), e outra só quando um campo novo muda.
+  async function auditarEdicao(req, p, notaId, antes, depois) {
+    const texto = (v) => JSON.stringify(v ?? null, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x === '' ? null : x));
+    const mudou = [...new Set([...Object.keys(antes || {}), ...Object.keys(depois || {})])].filter((k) => texto(antes?.[k]) !== texto(depois?.[k]));
+    if (!mudou.length) return;
+    const ultima = await db.get("SELECT acao, detalhes, criado_em FROM auditoria WHERE entidade_id = ? AND entidade = 'nota' ORDER BY id DESC LIMIT 1", notaId);
+    const mesmaSessao = ultima?.acao === 'rascunho.editado' && Date.now() - Date.parse(ultima.criado_em) < 30 * 60_000;
+    const jaDitos = mesmaSessao ? JSON.parse(ultima.detalhes || '{}').campos || [] : [];
+    if (mesmaSessao && mudou.every((k) => jaDitos.includes(k))) return;
+    await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'rascunho.editado', entidade: 'nota', entidadeId: notaId, detalhes: { campos: [...new Set([...jaDitos, ...mudou])] }, ip: req.ip });
+  }
+
   app.put('/notas/:id', async (req) => {
     const p = exigirPrestador(req);
     const atual = await repo.nota(p.id, req.params.id);
@@ -283,6 +296,7 @@ export async function rotasNotas(app) {
     if (!await repo.atualizarRascunho(p.id, atual.id, r, req.body?.versao)) {
       throw new ErroApp(409, 'Este rascunho foi alterado em outro aparelho. Recarregue para ver a versão mais recente.');
     }
+    await auditarEdicao(req, p, atual.id, anterior, r);
     return { nota: await resumoNota(repo, p, await repo.nota(p.id, atual.id), true) };
   });
 

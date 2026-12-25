@@ -175,6 +175,7 @@ export async function formulario({ id }, query) {
       e.preventDefault();
       salvar.disabled = true;
       erroGeral.hidden = true;
+      for (const x of camposEndereco()) x.erro?.('');
       const temEndereco = [cep, logradouro, numero, bairro].some((x) => x.entrada.value.trim()) || municipioIbge;
       const corpo = {
         documento: doc.entrada.value, nome: nome.entrada.value, email: email.entrada.value, fone: fone.entrada.value,
@@ -191,7 +192,15 @@ export async function formulario({ id }, query) {
         if (err instanceof ErroApi && err.dados?.campos) {
           const cmp = err.dados.campos;
           mostrarErros({ documento: doc, nome, email, fone }, cmp);
-          if (cmp.endereco) { blocoEndereco.open = true; erroGeral.textContent = cmp.endereco; erroGeral.hidden = false; }
+          if (cmp.endereco) {
+            blocoEndereco.open = true; erroGeral.textContent = cmp.endereco; erroGeral.hidden = false;
+            // Marca o que falta (ou está incompleto) e leva até o primeiro.
+            const falta = [[cep, cep.entrada.value.replace(/\D/g, '').length !== 8, 'Informe o CEP com 8 números.'],
+              [numero, !numero.entrada.value.trim(), 'Informe o número.'], [municipio, !municipioIbge, 'Escolha a cidade na lista.'],
+              [logradouro, !logradouro.entrada.value.trim(), 'Informe a rua.'], [bairro, !bairro.entrada.value.trim(), 'Informe o bairro.']].filter(([, vazio]) => vazio);
+            for (const [x, , texto] of falta) x.erro?.(texto);
+            falta[0]?.[0].entrada.focus();
+          }
         } else if (err instanceof ErroApi && err.status === 409 && err.dados?.clienteId) {
           erroGeral.replaceChildren(err.message, ' ', h('a', { href: `#/clientes/${err.dados.clienteId}` }, 'Abrir cadastro'));
           erroGeral.hidden = false;

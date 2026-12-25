@@ -142,7 +142,7 @@ test('gov.br nunca junta contas sozinho: CPF ou e-mail já usados pedem login co
   assert.equal(tentativa.headers['set-cookie']?.toString().includes('nv_sessao='), false);
 
   // Logada com senha, a titular vincula; depois entra direto pelo gov.br.
-  const v = await dono.pedir('POST', '/api/conta/govbr/vincular', {});
+  const v = await dono.pedir('POST', '/api/conta/govbr/vincular', { senha: 'senha-segura' });
   assert.equal(v.status, 200);
   const retorno = await dono.viaGovbr(v.body.url);
   assert.equal(retorno.headers.location, '/#/conta?govbr=vinculado');
@@ -156,7 +156,7 @@ test('gov.br nunca junta contas sozinho: CPF ou e-mail já usados pedem login co
   // O mesmo gov.br não pode ser vinculado a uma segunda conta.
   const segunda = navegador();
   await segunda.pedir('POST', '/api/conta/cadastrar', { email: 'segunda@exemplo.test', senha: 'senha-segura' });
-  const v2 = await segunda.pedir('POST', '/api/conta/govbr/vincular', {});
+  const v2 = await segunda.pedir('POST', '/api/conta/govbr/vincular', { senha: 'senha-segura' });
   assert.equal((await segunda.viaGovbr(v2.body.url)).headers.location, '/#/entrar?govbr=em-uso');
   // E-mail verificado igual ao de uma conta com senha também não cria nem entra.
   govbr.titular = { sub: '86288366757', email: 'segunda@exemplo.test', email_verified: true };
@@ -245,7 +245,7 @@ test('redefinir a senha desfaz o gov.br vinculado por outra pessoa (tomada de co
   const atacante = navegador();
   await atacante.pedir('POST', '/api/conta/cadastrar', { email: 'vitima-gov@exemplo.test', senha: 'senha-do-atacante' });
   govbr.titular = { sub: cpfAtacante, name: 'Atacante' };
-  const v = await atacante.pedir('POST', '/api/conta/govbr/vincular', {});
+  const v = await atacante.pedir('POST', '/api/conta/govbr/vincular', { senha: 'senha-do-atacante' });
   assert.equal((await atacante.viaGovbr(v.body.url)).headers.location, '/#/conta?govbr=vinculado');
   // A dona do e-mail recupera a conta pela senha.
   assert.equal((await navegador().pedir('POST', '/api/conta/recuperar', { usuario: 'vitima-gov@exemplo.test' })).status, 200);

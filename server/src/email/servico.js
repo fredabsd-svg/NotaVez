@@ -145,6 +145,18 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     return { configurado: false };
   }
 
+  // Exclusão da conta: lê a autorização do Google antes de ela sumir e devolve o que desfazer depois. Se a mesma conta
+  // Google envia e-mails de outro acesso deste app, fica: revogar derrubaria a autorização inteira, a do outro também.
+  async function prepararRevogacao(usuarioId) {
+    const atual = await configBruta(usuarioId);
+    if (atual?.tipo !== 'google' || !oauth) return null;
+    for (const l of await db.all('SELECT usuario_id FROM email_config WHERE usuario_id <> ?', usuarioId)) {
+      const outra = await configBruta(l.usuario_id).catch(() => null);
+      if (outra?.tipo === 'google' && outra.conta === atual.conta) return null;
+    }
+    return async () => await oauth.revogar(atual);
+  }
+
   async function exigirConfig(usuarioId) {
     const c = await configBruta(usuarioId);
     if (!c) throw new ErroApp(409, 'Configure o e-mail de envio antes: Conta › E-mail para enviar notas.', { codigo: 'EMAIL_NAO_CONFIGURADO' });
@@ -336,7 +348,7 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     return { ok: true, enviadoEm: envio?.enviadoEm || agora(), para, copia, clienteAtualizado, envios: (await depois(() => repo.enviosEmail(p.id, n.id))) || [] };
   }
 
-  return { configPublica, salvarConfig, conectarOAuth, salvarPreferencias, salvarModelo, removerConfig, testar, preparar, texto, enviarNota, camposModelo: CAMPOS_MODELO, modeloPadrao: MODELO_PADRAO };
+  return { configPublica, salvarConfig, conectarOAuth, salvarPreferencias, salvarModelo, removerConfig, prepararRevogacao, testar, preparar, texto, enviarNota, camposModelo: CAMPOS_MODELO, modeloPadrao: MODELO_PADRAO };
 }
 
 // E-mail do tomador que veio na própria NFS-e (quando a nota foi emitida fora do app ou sem cliente salvo).
