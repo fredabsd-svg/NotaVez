@@ -109,7 +109,7 @@ test('configuração: chave cifrada, nunca devolvida; sem configurar, o chat avi
   assert.equal(ok.body.config.chaveFinal, '••••abcd');
   assert.ok(!JSON.stringify(ok.body).includes('segredo'));
   // Mesmo provedor sem chave nova: mantém a guardada. Outro provedor: exige outra.
-  assert.equal((await api('PUT', '/api/ia/config', { provedor: 'anthropic', modelo: 'claude-sonnet-5-5', emissaoAutonoma: true })).status, 200);
+  assert.equal((await api('PUT', '/api/ia/config', { provedor: 'anthropic', modelo: 'claude-sonnet-5-5', emissaoAutonoma: true, senhaConta: 'senha-segura-1' })).status, 200);
   assert.equal((await api('PUT', '/api/ia/config', { provedor: 'deepseek', modelo: 'deepseek-chat' })).status, 422);
   const lida = await api('GET', '/api/ia/config');
   assert.equal(lida.body.config.modelo, 'claude-sonnet-5-5');
@@ -267,7 +267,7 @@ test('alterar_rascunho muda só o que foi pedido, inclusive dentro dos grupos, e
 
 test('modo autônomo: a IA emite sozinha e relata número e chave', async () => {
   const api = await contaPronta('ia-autonomo@exemplo.com');
-  await api('PUT', '/api/ia/config', { provedor: 'deepseek', modelo: 'deepseek-chat', chave: 'sk-teste-deepseek', emissaoAutonoma: true });
+  await api('PUT', '/api/ia/config', { provedor: 'deepseek', modelo: 'deepseek-chat', chave: 'sk-teste-deepseek', emissaoAutonoma: true, senhaConta: 'senha-segura-1' });
   const conv = (await api('POST', '/api/ia/conversas', {})).body.conversa;
   let emitida = null;
   const base = roteiroEmissao();

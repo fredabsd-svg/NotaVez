@@ -76,7 +76,7 @@ async function conta(email, { cnpj = CNPJ, nome = 'Empresa Teste' } = {}) {
   const servico = certo(await api('POST', '/api/servicos', { apelido: 'Site', cTribNac: '010101', descricao: 'Criação de site', valorPadrao: '350,00' })).servico;
   return { api, usuarioId, empresaId, cliente, servico };
 }
-const comAssistente = async (c, extra = {}) => certo(await c.api('PUT', '/api/ia/config', { provedor: 'anthropic', modelo: 'modelo-teste', chave: 'chave-de-teste-123', ...extra }));
+const comAssistente = async (c, extra = {}) => certo(await c.api('PUT', '/api/ia/config', { provedor: 'anthropic', modelo: 'modelo-teste', chave: 'chave-de-teste-123', senhaConta: 'senha-segura-1', ...extra }));
 const novaConversa = async (c) => certo(await c.api('POST', '/api/ia/conversas', {})).conversa;
 const rascunhoPronto = (c, valor = '350.00') => ({ clienteId: c.cliente.id, servicoId: c.servico.id, valor });
 const contar = async (sql, ...p) => Number((await app.ctx.db.get(sql, ...p)).n);

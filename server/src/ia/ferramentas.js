@@ -1,7 +1,7 @@
 // Ferramentas que o assistente de IA usa para operar o emissor. Cada uma reaproveita as mesmas
 // regras das telas (validação, máquina de estados da emissão, auditoria): a IA nunca fala direto
 // com a Receita nem grava nada que a tela não gravaria. Toda empresa é conferida contra o dono.
-import { rascunho as lerRascunho, cliente as lerCliente } from '../util/entrada.js';
+import { rascunho as lerRascunho, cliente as lerCliente, valorDecimal } from '../util/entrada.js';
 import { formatarDocumento, somenteDigitos, normalizarCnpj } from '../util/documentos.js';
 import { ErroApp, naoEncontrado, invalido } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
@@ -19,6 +19,9 @@ import { lerServico } from '../routes/servicos.js';
 
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const LIMITE_LISTA = 40;
+const EMPRESAS_POR_PAGINA = 50;  // cabe no resultado que o modelo recebe (24.000 caracteres)
+const MAX_VARREDURA = 5000;      // notas lidas numa busca ou soma
+const MAX_AGUARDANDO = 30;       // notas com o botão "Emitir agora" na mesma conversa (mesmo teto por minuto da emissão)
 
 // ------------------------------------------------------------------ esquemas
 const empresaId = { type: 'string', description: 'Id da empresa (veja listar_empresas). Omita para usar a empresa aberta no app.' };
@@ -75,7 +78,7 @@ const camposNota = {
 const obj = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 export const DEFINICOES = [
-  { nome: 'listar_empresas', descricao: 'Lista as empresas (emitentes) cadastradas na conta, com regime, ambiente, certificado e pendências. Use para escritórios com várias empresas.', parametros: obj() },
+  { nome: 'listar_empresas', descricao: `Lista as empresas (emitentes) cadastradas na conta, em ordem alfabética, ${EMPRESAS_POR_PAGINA} por página, com regime, ambiente, certificado, rascunhos, pendentes e rejeitadas. Use "busca" para achar uma empresa pelo nome ou CNPJ e "filtro" para panoramas. Se "paginas" for maior que 1, peça as outras antes de responder sobre a conta toda.`, parametros: obj({ busca: { type: 'string', description: 'Parte do nome ou do CNPJ.' }, pagina: { type: 'integer', minimum: 1 }, filtro: { type: 'string', enum: ['pendencias', 'certificado'], description: 'pendencias: notas pendentes ou rejeitadas, certificado a resolver ou consulta recusada. certificado: ausente, vencido ou vencendo em 30 dias.' } }) },
   { nome: 'contexto_empresa', descricao: 'Perfil fiscal completo de uma empresa: CNPJ, município, regime, parâmetros (alíquotas, % de tributos, PIS/COFINS), certificado, procuração, ambiente, o que falta para emitir e o resumo de faturamento.', parametros: obj({ empresaId }) },
   { nome: 'buscar_clientes', descricao: 'Procura clientes (tomadores) salvos da empresa por nome, CPF ou CNPJ. Sem busca, lista os mais recentes.', parametros: obj({ empresaId, busca: { type: 'string' } }) },
   { nome: 'ver_cliente', descricao: 'Dados completos de um cliente salvo (documento, endereço, e-mail).', parametros: obj({ empresaId, clienteId: { type: 'string' } }, ['clienteId']) },
@@ -105,7 +108,7 @@ export const DEFINICOES = [
   { nome: 'criar_rascunho', descricao: 'Cria um rascunho de nota (NÃO emite) e já devolve a validação com as regras oficiais. Prefira clienteId e servicoId de cadastros salvos.', parametros: obj({ empresaId, ...camposNota }) },
   { nome: 'alterar_rascunho', descricao: 'Altera campos de um rascunho ou de uma nota rejeitada (só os campos enviados mudam) e devolve a nova validação. Em nota clonada, use confirmarRevisao para marcar como conferidos os campos que o usuário confirmou sem mudar.', parametros: obj({ empresaId, notaId, ...camposNota, confirmarRevisao: { type: 'array', items: { type: 'string', enum: ['competencia', 'valor', 'descricao', 'tributacao'] } } }, ['notaId']) },
   { nome: 'validar_nota', descricao: 'Confere um rascunho com as regras oficiais (Anexo I da NFS-e e convênio do município) sem enviar nada.', parametros: obj({ empresaId, notaId }, ['notaId']) },
-  { nome: 'emitir_nota', descricao: 'Emite a NFS-e de um rascunho válido na Receita (Sefin Nacional). Em produção é nota fiscal real. Se o modo de confirmação estiver ligado, o app mostra ao usuário um botão para confirmar e a nota só sai quando ele tocar.', parametros: obj({ empresaId, notaId }, ['notaId']) },
+  { nome: 'emitir_nota', descricao: 'Emite a NFS-e de um rascunho válido na Receita (Sefin Nacional). Em produção é nota fiscal real. Se o modo de confirmação estiver ligado, o app mostra ao usuário um botão para confirmar e a nota só sai quando ele tocar. Cabem até ' + MAX_AGUARDANDO + ' notas esperando o toque na mesma conversa; além disso, a resposta é "nao_enviada".', parametros: obj({ empresaId, notaId }, ['notaId']) },
   { nome: 'verificar_nota', descricao: 'Consulta na Receita a situação de uma nota pendente de confirmação. Só consulta, nunca envia.', parametros: obj({ empresaId, notaId }, ['notaId']) },
   { nome: 'clonar_nota', descricao: 'Cria um rascunho a partir de uma nota (padrão: a última emitida), com novos identificadores. Competência, valor, descrição e tributação precisam ser conferidos.', parametros: obj({ empresaId, notaId: { type: 'string', description: 'Nota de origem. Omita para clonar a última emitida.' } }) },
   { nome: 'descartar_rascunho', descricao: 'Apaga um rascunho ou nota rejeitada (nunca uma nota emitida).', parametros: obj({ empresaId, notaId }, ['notaId']) },
@@ -206,17 +209,26 @@ export function criarFerramentas(ctx) {
   }
 
   const exec = {
-    async listar_empresas() {
-      const lista = await repo.listarPrestadores(usuario.id);
+    async listar_empresas(a) {
+      const todas = await repo.listarPrestadores(usuario.id);
+      const em30dias = Date.now() + 30 * 86_400_000;
+      const certificadoAResolver = (e) => !e.certificadoValidoAte || new Date(e.certificadoValidoAte).getTime() <= em30dias;
+      const q = semAcento(a.busca).trim();
+      const doc = normalizarCnpj(q);
+      let lista = q ? todas.filter((e) => semAcento(e.nome).includes(q) || (doc.length >= 3 && String(e.documento || '').includes(doc))) : todas;
+      if (a.filtro === 'certificado') lista = lista.filter(certificadoAResolver);
+      if (a.filtro === 'pendencias') lista = lista.filter((e) => e.pendentes || e.rejeitadas || e.consultaRecusadaMotivo || certificadoAResolver(e));
+      const paginas = Math.max(1, Math.ceil(lista.length / EMPRESAS_POR_PAGINA));
+      const pagina = Math.min(paginas, Math.max(1, Math.trunc(Number(a.pagina)) || 1));
       return {
-        total: lista.length,
-        empresas: lista.slice(0, 200).map((e) => ({
+        total: lista.length, totalNaConta: todas.length, pagina, paginas,
+        empresas: lista.slice((pagina - 1) * EMPRESAS_POR_PAGINA, pagina * EMPRESAS_POR_PAGINA).map((e) => ({
           id: e.id, nome: e.nome, cnpj: formatarDocumento(e.tipoDocumento, e.documento), regime: regimeDescricao(e),
           municipio: municipio(e.municipioIbge) ? `${municipio(e.municipioIbge).nome}/${municipio(e.municipioIbge).uf}` : null,
           ambiente: e.ambiente, porProcuracao: !!e.usaProcuracao, certificadoValidoAte: e.certificadoValidoAte,
           rascunhos: e.rascunhos, pendentes: e.pendentes, rejeitadas: e.rejeitadas, emitidasNoMes: e.emitidasNoMes,
           certificadoNfeValidoAte: e.certificadoNfeValidoAte || undefined, aberta: e.id === empresaPadrao?.id,
-          receitaRecusou: e.consultaRecusadaMotivo || undefined,
+          receitaRecusou: e.consultaRecusadaMotivo ? String(e.consultaRecusadaMotivo).slice(0, 120) : undefined,
         })),
       };
     },
@@ -365,11 +377,23 @@ export function criarFerramentas(ctx) {
       const p = await empresa(a);
       const competencia = /^\d{4}-\d{2}$/.test(String(a.competencia || '')) ? a.competencia : undefined;
       const limite = Math.min(50, Math.max(1, Number(a.limite) || 20));
-      let notas = await repo.listarNotas(p.id, { situacao: a.situacao || undefined, competencia, limite: 200 });
       const q = semAcento(a.busca).trim();
-      if (q) notas = notas.filter((n) => semAcento(n.rascunho?.tomador?.nome).includes(q) || (n.nNfse || '').includes(q) || (n.chaveAcesso || '').includes(q));
+      // Com busca, varre o histórico (o nome do cliente está cifrado); sem ela, o banco conta e só as exibidas são lidas.
+      let notas = await repo.listarNotas(p.id, { situacao: a.situacao || undefined, competencia, limite: q ? MAX_VARREDURA + 1 : limite });
+      const incompleto = !!q && notas.length > MAX_VARREDURA;
+      let total;
+      if (q) {
+        notas = notas.slice(0, MAX_VARREDURA).filter((n) => semAcento(n.rascunho?.tomador?.nome).includes(q) || (n.nNfse || '').includes(q) || (n.chaveAcesso || '').includes(q));
+        total = notas.length;
+      } else {
+        const onde = ['prestador_id = ?']; const valores = [p.id];
+        if (a.situacao) { onde.push('situacao = ?'); valores.push(a.situacao); }
+        if (competencia) { onde.push('substr(competencia, 1, 7) = ?'); valores.push(competencia); }
+        total = Number((await db.get(`SELECT COUNT(*) AS n FROM notas WHERE ${onde.join(' AND ')}`, ...valores)).n);
+      }
       return {
-        total: notas.length,
+        total,
+        ...(incompleto ? { incompleto: true, aviso: `A busca olhou só as ${MAX_VARREDURA} notas mais recentes: não afirme que não existe nota mais antiga. Informe o mês (competencia) para procurar nele.` } : {}),
         notas: await Promise.all(notas.slice(0, limite).map(async (n) => {
           const r = await resumoNota(repo, p, n);
           return { id: r.id, situacao: r.situacao, rotulo: r.rotulo, cliente: r.clienteNome, valor: r.valor, competencia: r.competencia, descricao: r.descricao, numeroNfse: r.nNfse || undefined, emitidaEm: r.emitidaEm || undefined };
@@ -409,10 +433,11 @@ export function criarFerramentas(ctx) {
       base.revisar = (atual.rascunho.revisar || []).filter((c) => !conferidos.has(c));
       let r = lerRascunho(base);
       if (r.servicoId && r.servicoId !== atual.rascunho.servicoId) r = await comServico(repo, p.id, { ...r, descricao: mudancas.descricao ?? '', valor: mudancas.valor ?? '' });
+      // Sem isto, o serviço que não existe gravaria o rascunho sem descrição e sem valor.
+      if (mudancas.servicoId && !r.servicoId) throw new ErroApp(404, 'Serviço salvo não encontrado. Use listar_servicos. O rascunho não foi alterado.');
       r = await comTomadorAtual(repo, p.id, r);
       // Cadastro inexistente: recusa, em vez de gravar a nota sem cliente.
       if (mudancas.clienteId && !r.clienteId) throw new ErroApp(404, 'Cliente não encontrado. Use buscar_clientes. Nada foi alterado.');
-      if (mudancas.servicoId && !r.servicoId) throw new ErroApp(404, 'Serviço salvo não encontrado. Use listar_servicos. Nada foi alterado.');
       if (!r.competencia) r.competencia = atual.rascunho.competencia || hojeBrasilia();
       if (!await repo.atualizarRascunho(p.id, atual.id, r, atual.versao)) throw new ErroApp(409, 'O rascunho foi alterado em outro aparelho agora mesmo. Tente de novo.');
       // Valor e tributação mudados pelo assistente também ficam na trilha (só os nomes dos campos).
@@ -440,7 +465,11 @@ export function criarFerramentas(ctx) {
         const i = pendentes.findIndex((x) => x.notaId === n.id);
         const pedido = { notaId: n.id, empresaId: p.id, versao: v.versao, revisao: v.revisao, pedidoEm: new Date().toISOString(), avisos: (v.avisos || []).slice(0, 5) };
         if (i >= 0) pendentes[i] = pedido; else pendentes.push(pedido);
-        while (pendentes.length > 5) pendentes.shift();
+        // Nada de tirar as mais antigas: a pessoa foi avisada de que elas têm o botão.
+        if (i < 0 && pendentes.length > MAX_AGUARDANDO) {
+          pendentes.pop();
+          return { situacao: 'nao_enviada', mensagem: `Já há ${MAX_AGUARDANDO} notas esperando a confirmação nesta conversa. Esta continua como rascunho, sem o botão "Emitir agora". Diga isso ao usuário: depois de confirmar as outras, ele pode pedir esta de novo.`, nota: await notaCurta(repo, p, n) };
+        }
         return {
           situacao: 'aguardando_confirmacao',
           mensagem: 'O app mostrou ao usuário o resumo desta nota com o botão "Emitir agora". A NFS-e só será enviada quando ele tocar. Não chame emitir_nota de novo para ela; diga ao usuário que confira o resumo e toque no botão.',
@@ -530,22 +559,30 @@ export function criarFerramentas(ctx) {
       const p = await empresa(a);
       const comp = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(a.competencia || '')) ? a.competencia : hojeBrasilia().slice(0, 7);
       const [ano, mesN] = comp.split('-').map(Number);
-      let { rbt12 } = a; let origem = 'informada pelo usuário'; let issParaRetencao;
+      // "500.000" é quinhentos mil, como nas outras telas: Number() leria 500.
+      const emReais = (v, nome) => {
+        if (v === undefined || v === null || String(v).trim() === '') return null;
+        const lido = valorDecimal(v);
+        if (lido === '') throw invalido(`Não entendi o valor de ${nome}. Use reais com ponto decimal, ex.: "500000.00".`);
+        return lido;
+      };
+      let rbt12 = emReais(a.rbt12, 'rbt12'); const folha12 = emReais(a.folha12, 'folha12');
+      let origem = 'informada pelo usuário'; let issParaRetencao;
       const receitaAntesDe = async (y, m) => { // 12 meses anteriores ao mês m do ano y, pelas notas do app
         const [de, ate] = [new Date(Date.UTC(y - 1, m - 1, 1)), new Date(Date.UTC(y, m - 1, 1))].map((d) => d.toISOString().slice(0, 10));
         const meses = await repo.emitidasPorMes(p.id, p.ambiente, de, ate);
         return { meses: meses.length, total: (meses.reduce((s, x) => s + Number(x.centavos), 0) / 100).toFixed(2) };
       };
-      if (rbt12 === undefined || rbt12 === null || String(rbt12).trim() === '') {
+      if (rbt12 === null) {
         const atual = await receitaAntesDe(ano, mesN);
         rbt12 = atual.total;
         origem = `notas emitidas no app em ${atual.meses} dos 12 meses anteriores a ${comp.slice(5)}/${comp.slice(0, 4)}: confirme se houve receita fora do app ou meses faltando`;
         // Na retenção, a alíquota é a efetiva do mês ANTERIOR ao da prestação (LC 123/2006, art. 21, § 4º, I).
         const [anoAnt, mesAnt] = mesN === 1 ? [ano - 1, 12] : [ano, mesN - 1];
-        const antes = aliquotaSimples({ anexo: a.anexo, rbt12: (await receitaAntesDe(anoAnt, mesAnt)).total, folha12: a.folha12 ?? null });
+        const antes = aliquotaSimples({ anexo: a.anexo, rbt12: (await receitaAntesDe(anoAnt, mesAnt)).total, folha12 });
         if (!antes.erro) issParaRetencao = { mes: `${anoAnt}-${String(mesAnt).padStart(2, '0')}`, aliquota: antes.issNaAliquota };
       }
-      const r = aliquotaSimples({ anexo: a.anexo, rbt12, folha12: a.folha12 ?? null });
+      const r = aliquotaSimples({ anexo: a.anexo, rbt12, folha12 });
       if (r.erro) throw invalido(r.erro);
       return { ...r, issParaRetencao, origemDaReceita: origem, observacao: 'aliquotaEfetiva é o % aproximado de tributos (pTotTribSN); Quando o cliente retém o ISS, a nota informa a alíquota efetiva de ISS do mês anterior ao da prestação (issParaRetencao; com rbt12 informado, calcule de novo com a receita dos 12 meses anteriores àquele mês), e 2% no mês de início de atividades (LC 123/2006, art. 21, § 4º). Empresa com menos de 13 meses de atividade usa a receita média multiplicada por 12 (LC 123/2006, art. 18, § 2º).' };
     },
@@ -561,7 +598,12 @@ export function criarFerramentas(ctx) {
     async listar_notas_tomadas(a) {
       const p = await empresa(a);
       const competencia = /^\d{4}-\d{2}$/.test(String(a.competencia || '')) ? a.competencia : undefined;
-      const lista = await repo.listarTomadas(p.id, p.ambiente, { competencia });
+      const lista = await repo.listarTomadas(p.id, p.ambiente, { competencia, limite: MAX_VARREDURA + 1 });
+      // Soma de só uma parte não pode parecer total: o número vai para o fechamento.
+      if (lista.length > MAX_VARREDURA) {
+        if (!competencia) throw invalido(`São mais de ${MAX_VARREDURA} notas tomadas. Peça um mês (competencia) para somar.`);
+        throw invalido(`São mais de ${MAX_VARREDURA} notas tomadas neste mês: não dá para somar por aqui. Oriente o usuário a conferir na tela Tomadas.`);
+      }
       const validas = lista.filter((t) => t.situacao !== 'cancelada');
       const soma = (k) => validas.reduce((s, t) => s + Number(t[k] || 0), 0).toFixed(2);
       return {
@@ -605,11 +647,10 @@ export async function emitirConfirmada({ app, usuario, ip }, p, notaId, { versao
   } catch (e) {
     if (e instanceof ErroApp) {
       await auditar(db, { usuarioId: usuario.id, prestadorId: p.id, acao: 'emissao.nao_concluida', entidade: 'nota', entidadeId: notaId, detalhes: { via: 'ia', status: e.status }, ip });
-      // A nota pode já ter saído por outro caminho (a tela da nota, outra aba): vale a situação dela, e não "não enviada".
-      const atual = await repo.nota(p.id, notaId);
-      const jaSaiu = ['emitida', 'cancelada', 'pendente', 'enviando'].includes(atual?.situacao);
-      return { mensagem: e.message, ...e.extra, situacao: e.extra?.resultadoIncerto || ['pendente', 'enviando'].includes(atual?.situacao) ? 'pendente' : jaSaiu ? atual.situacao : 'nao_enviada',
-        ...(jaSaiu && !e.extra?.resultadoIncerto ? { jaEstava: true } : {}), nota: atual ? await notaCurta(repo, p, atual) : undefined };
+      // "Já está sendo enviada", "já foi emitida": a recusa é deste pedido, e não da nota. Quem manda é a situação dela agora.
+      const agoraNota = await repo.nota(p.id, notaId);
+      const jaSaiu = !e.extra?.resultadoIncerto && ['emitida', 'pendente', 'enviando'].includes(agoraNota?.situacao);
+      return { situacao: e.extra?.resultadoIncerto ? 'pendente' : jaSaiu ? agoraNota.situacao : 'nao_enviada', ...(jaSaiu ? { jaEstava: true } : {}), mensagem: e.message, ...e.extra, nota: agoraNota ? await notaCurta(repo, p, agoraNota) : undefined };
     }
     throw e;
   }

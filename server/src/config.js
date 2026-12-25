@@ -88,6 +88,9 @@ export const config = {
     modelo: process.env.NOTAVEZ_IA_MODELO || '',
     chave: process.env.NOTAVEZ_IA_CHAVE || '',
     baseUrl: process.env.NOTAVEZ_IA_BASE_URL || '',
+    // Pedidos ao assistente por conta e por dia quando a chave é a do servidor (0 = a chave do servidor não é usada).
+    // Valor que não é número inteiro cai no padrão: um erro de digitação não pode deixar o gasto sem teto.
+    cotaDiaria: /^\d+$/.test(process.env.NOTAVEZ_IA_COTA_DIARIA || '') ? Number(process.env.NOTAVEZ_IA_COTA_DIARIA) : 100,
   },
   cookieSeguro: !dev,
   versaoAplicativo: 'NotaSemStress-0.1.0',

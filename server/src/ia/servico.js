@@ -16,6 +16,7 @@ import { passoAgora, passoFeito } from './passos.js';
 import { sugestoesDaEmpresa } from './sugestoes.js';
 import { resumoNota } from '../routes/notas.js';
 import { fiscalPadrao } from '../cadastro/lote-empresas.js';
+import { hojeBrasilia } from '../fiscal/dps.js';
 
 const MAX_ETAPAS = 16;               // chamadas ao modelo por mensagem do usuário
 const PRAZO_MS = 240_000;            // uma resposta inteira, com todas as etapas: a Vercel encerra a função aos 300 s
@@ -24,6 +25,10 @@ const RESERVA_MS = PRAZO_MS + 60_000; // conversa reservada para quem está resp
 const MAX_RESULTADO = 24_000;        // caracteres de cada resultado de ferramenta
 const MAX_HISTORICO_ENVIADO = 160;   // entradas do histórico mandadas ao modelo
 const MAX_HISTORICO_GUARDADO = 400;
+// Além do número de entradas, o tamanho: anexos grandes estouravam o contexto do modelo e a conversa parava de responder.
+const MAX_ANEXOS_ENVIADOS = 160_000;   // caracteres de arquivos reenviados (os da última mensagem vão sempre)
+const MAX_CARACTERES_ENVIADOS = 480_000; // o histórico inteiro mandado ao modelo
+const ANEXO_OMITIDO = '[arquivo omitido para a conversa não passar do tamanho; peça para anexar de novo se precisar dele]';
 const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // Sem escolha da pessoa, raciocínio profundo: uma nota errada custa mais que alguns segundos. Só na Anthropic: nos outros
 // provedores, pedir um nível que a pessoa não escolheu pode ser recusado conforme o modelo.
@@ -53,7 +58,8 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     // para a rede interna. Endereço que não vale = assistente a configurar de novo.
     const baseUrl = r?.base_url ? await enderecoDaConta(r.base_url) : '';
     if (r) return { origem: 'conta', provedor: r.provedor, modelo: r.modelo, chave: baseUrl === null ? null : decifrar(r.chave_cifrada), baseUrl: baseUrl || '', esforco: r.esforco || '', emissaoAutonoma: !!r.emissao_autonoma };
-    if (config.ia.chave && PROVEDORES[config.ia.provedor]) {
+    // Cota 0: a chave do servidor não é oferecida a ninguém.
+    if (config.ia.chave && config.ia.cotaDiaria > 0 && PROVEDORES[config.ia.provedor]) {
       return { origem: 'servidor', provedor: config.ia.provedor, modelo: config.ia.modelo || PROVEDORES[config.ia.provedor].modeloPadrao, chave: config.ia.chave, baseUrl: config.ia.baseUrl, esforco: '', emissaoAutonoma: false };
     }
     return null;
@@ -89,6 +95,11 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const manterChave = !chaveNova && atual?.chave_cifrada && atual.provedor === provedor && (atual.base_url || '') === baseUrl;
     if (!chaveNova && !manterChave) erros.chave = 'Informe a chave de API do provedor.';
     if (Object.keys(erros).length) throw invalido('Confira a configuração do assistente.', erros);
+    // Ligar a emissão autônoma ou apontar o assistente para outro endereço muda quem pode emitir notas e para onde vão os
+    // dados: só com a senha da conta. Uma sessão esquecida aberta não basta.
+    const ligaAutonoma = b.emissaoAutonoma === true && !atual?.emissao_autonoma;
+    const enderecoNovo = !!baseUrl && baseUrl !== (atual?.base_url || '');
+    if (ligaAutonoma || enderecoNovo) await exigirSenhaDaConta(usuarioId, b.senhaConta, ip);
     const chaveCifrada = manterChave ? atual.chave_cifrada : cifrar(chaveNova);
     await db.run(`INSERT INTO ia_config (usuario_id, provedor, modelo, chave_cifrada, base_url, esforco, emissao_autonoma, atualizado_em) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(usuario_id) DO UPDATE SET provedor = excluded.provedor, modelo = excluded.modelo, chave_cifrada = excluded.chave_cifrada, base_url = excluded.base_url,
@@ -96,6 +107,30 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     usuarioId, provedor, modelo, chaveCifrada, baseUrl || null, esforco || null, b.emissaoAutonoma === true ? 1 : 0, agora());
     await auditar(db, { usuarioId, acao: 'ia.configurada', detalhes: { provedor, modelo, emissaoAutonoma: b.emissaoAutonoma === true, chaveNova: !!chaveNova }, ip });
     return await configPublica(usuarioId);
+  }
+
+  async function exigirSenhaDaConta(usuarioId, senha, ip) {
+    const t = await appCtx.auth.titular(usuarioId);
+    if (t?.govbr && !t.email) return; // criada pelo gov.br: não há senha (mesmo critério da exclusão da conta)
+    if (!senha) throw invalido('Para ligar a emissão autônoma ou trocar o endereço da API, digite a senha da sua conta.', { senhaConta: 'Digite a senha da sua conta.' });
+    try {
+      await appCtx.auth.reautenticar(usuarioId, senha, ip);
+    } catch (e) {
+      // 422, e não 401: para a tela, 401 é sessão encerrada.
+      if (e.status !== 401) throw e;
+      throw invalido('Senha incorreta. Nada foi alterado.', { senhaConta: 'Senha incorreta.' });
+    }
+  }
+
+  // Com a chave do servidor, quem paga é o operador: cada conta tem um teto de pedidos por dia (cadastro é aberto).
+  async function consumirCota(usuarioId, cfg) {
+    if (cfg.origem !== 'servidor') return;
+    try {
+      await appCtx.limites.consumir(`ia-cota:${usuarioId}:${hojeBrasilia()}`, config.ia.cotaDiaria, 86_400_000);
+    } catch (e) {
+      if (e.status !== 429) throw e;
+      throw new ErroApp(429, `Você chegou ao limite de hoje do assistente padrão deste servidor (${config.ia.cotaDiaria} pedidos). Para continuar agora, informe a sua própria chave de IA em Assistente › Configurar. Ou volte amanhã.`, { codigo: 'IA_COTA' });
+    }
   }
 
   async function removerConfig(usuarioId, ip = null) {
@@ -111,6 +146,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
 
   async function testarConfig(usuarioId) {
     const c = await exigirConfig(usuarioId);
+    await consumirCota(usuarioId, c);
     const r = await chamar({ ...c, sistemaFixo: 'Você testa a conexão de um aplicativo.', sistemaVariavel: 'Responda apenas: ok', historico: [{ papel: 'usuario', texto: 'Teste de conexão. Responda apenas "ok".' }], ferramentas: [], esforco: '' });
     return { ok: true, resposta: r.texto.slice(0, 200), modelo: r.modeloUsado };
   }
@@ -192,7 +228,11 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   function vigiar(usuarioId, id) {
     const controle = new AbortController();
     let emCurso = null;
-    const ler = async () => { if ((await db.get('SELECT ocupada_ate FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, id))?.ocupada_ate?.endsWith(PARAR)) controle.abort(); };
+    // Conversa apagada (ou restaurada de um backup) no meio da resposta vale como "Parar": nada mais é executado.
+    const ler = async () => {
+      const r = await db.get('SELECT ocupada_ate FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, id);
+      if (!r || r.ocupada_ate?.endsWith(PARAR)) controle.abort();
+    };
     const conferir = () => { if (!controle.signal.aborted) emCurso ||= ler().catch(() => {}).finally(() => { emCurso = null; }); return emCurso; }; // falhou: o relógio confere de novo já já
     // Antes de cada ferramenta: leitura nova, feita agora. Sem conseguir ler, não segue (a ferramenta pode ser uma emissão).
     const confirmar = async () => { await emCurso; if (!controle.signal.aborted) await ler(); return !controle.signal.aborted; };
@@ -339,6 +379,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const empresaAtual = c.prestadorId ? await repo.prestadorDoUsuarioPorId(usuario.id, c.prestadorId) : null;
     if (c.prestadorId && !empresaAtual) throw new ErroApp(409, 'A empresa desta conversa não está mais na sua conta. Comece uma nova conversa.', { codigo: 'CONVERSA_SEM_EMPRESA' });
     if (c.prestadorId && c.prestadorId !== (empresa?.id || null)) throw new ErroApp(409, `Esta conversa é da empresa ${empresaAtual.nome}. Abra essa empresa para continuar, ou comece uma nova conversa.`, { codigo: 'CONVERSA_DE_OUTRA_EMPRESA', empresaId: empresaAtual.id });
+    await consumirCota(usuario.id, cfg);
     const liberar = await reservar(usuario.id, c);
     const vigia = vigiar(usuario.id, c.id);
     // Cada passo fica gravado assim que acontece: se a função cair ou o tempo acabar, a conversa mostra o que já foi feito
@@ -379,7 +420,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
             avisar(ev.tipo === 'preparando' ? { tipo: 'preparando', texto: passoAgora(ev.nome) } : ev);
           };
           const r = await chamar({ ...cfg, esforco: cfg.esforco || esforcoPadrao(cfg.provedor), sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log,
-            prazoMs: Math.max(1, fim - Date.now()), historico: recortar(c.historico, MAX_HISTORICO_ENVIADO), ferramentas: DEFINICOES, sinal: vigia.sinal, ...(aoEvento ? { aoEvento: acompanhar } : {}) });
+            prazoMs: Math.max(1, fim - Date.now()), historico: paraEnviar(c.historico), ferramentas: DEFINICOES, sinal: vigia.sinal, ...(aoEvento ? { aoEvento: acompanhar } : {}) });
           const entrada = { papel: 'assistente', texto: r.texto, chamadas: r.chamadas.map(({ argsInvalidos, ...x }) => x), nativo: r.nativo || undefined, modelo: r.modeloUsado, em: agora() }; // eslint-disable-line no-unused-vars
           if (r.fim === 'recusa' && !r.texto) entrada.texto = 'O provedor de IA recusou responder a este pedido. Reformule ou tente outro modelo.';
           if (r.fim === 'limite' && !r.chamadas.length) entrada.texto = `${r.texto}\n\n(A resposta foi cortada antes de terminar. Peça para continuar.)`.trim();
@@ -390,10 +431,13 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
           for (const ch of r.chamadas) {
             // "Parar" no meio de uma rodada: a ferramenta em curso termina (pode ser um envio à Receita); as seguintes não começam.
             const parada = !(await vigia.confirmar());
+            // Perto do prazo, nenhuma ferramenta começa: a plataforma poderia encerrar a função no meio de um envio.
+            const semTempo = !parada && fim - Date.now() < Math.min(MINIMO_ETAPA_MS, prazoMs / 10);
             const empresaNome = await nomeDaOutra(ch.args?.empresaId);
             const identificacao = { id: `${etapa}:${ch.id}`, ...(empresaNome ? { empresa: empresaNome } : {}) };
-            if (!parada) avisar({ tipo: 'passo', estado: 'fazendo', ...identificacao, texto: passoAgora(ch.nome, ch.args) });
+            if (!parada && !semTempo) avisar({ tipo: 'passo', estado: 'fazendo', ...identificacao, texto: passoAgora(ch.nome, ch.args) });
             const res = parada ? { erro: true, conteudo: JSON.stringify({ erro: 'Não foi feita: o usuário interrompeu antes de ela começar.' }) }
+              : semTempo ? { erro: true, conteudo: JSON.stringify({ erro: 'Não foi feita: o tempo desta resposta acabou antes de ela começar. Faça na próxima mensagem, se o usuário pedir para continuar.' }) }
               : ch.argsInvalidos ? { erro: true, conteudo: JSON.stringify({ erro: 'Argumentos em JSON inválido. Envie de novo.' }) }
                 : await executar(ch.nome, ch.args);
             const passo = res.passo || passoFeito(ch.nome, ch.args, res.conteudo, res.erro);
@@ -451,9 +495,10 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
         const descricao = resultado.situacao === 'cancelada' ? 'CANCELADA: esta nota já tinha sido emitida e cancelada. Nada foi enviado.' : resultado.situacao === 'emitida'
           ? `EMITIDA: NFS-e nº ${n?.numeroNfse || '?'}, chave de acesso ${n?.chaveAcesso || '?'}${n?.consultaPublica ? `, consulta pública ${n.consultaPublica}` : ''}.`
           : resultado.situacao === 'rejeitada' ? `REJEITADA pela Receita: ${JSON.stringify(n?.errosDaReceita || [])}. Nenhuma nota foi emitida.`
-            : resultado.situacao === 'pendente' ? 'PENDENTE: a Receita não confirmou ainda. Não reenvie; use verificar_nota.'
+            : ['pendente', 'enviando'].includes(resultado.situacao) ? 'PENDENTE: a Receita não confirmou ainda. Não reenvie; use verificar_nota.'
               : `NÃO ENVIADA: ${resultado.mensagem || ''}`;
-        const tela = resultado.situacao === 'cancelada' ? 'Esta nota já tinha sido emitida e cancelada. Nada foi enviado.' : resultado.situacao === 'emitida' ? (jaSaiu ? `A NFS-e nº ${n?.numeroNfse || '?'} já estava emitida.${jaSaiu}` : `Você confirmou e a NFS-e nº ${n?.numeroNfse || '?'} foi emitida.`)
+        const tela = resultado.jaEstava ? telaJaEstava(resultado.situacao, n)
+          : resultado.situacao === 'emitida' ? `Você confirmou e a NFS-e nº ${n?.numeroNfse || '?'} foi emitida.`
           : resultado.situacao === 'rejeitada' ? 'Você confirmou, mas a Receita rejeitou a nota. Nenhuma nota foi emitida; peça ao assistente para corrigir.'
             : resultado.situacao === 'pendente' ? 'Você confirmou; a Receita ainda não respondeu. Não emita de novo: peça ao assistente para verificar a situação.'
               : `Você confirmou, mas a nota não foi enviada: ${resultado.mensagem || ''}`;
@@ -473,6 +518,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (lista.length > MAX_REVISAO) throw invalido(`Revise no máximo ${MAX_REVISAO} empresas por vez.`);
     const empresas = lista.map(paraRevisao);
     const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    await consumirCota(usuarioId, cfg);
     const r = await chamar({ ...cfg, sistemaFixo: SISTEMA_REVISAO, sistemaVariavel: `Hoje (Brasília): ${hoje}. Empresas a revisar: ${empresas.length}.`,
       historico: [{ papel: 'usuario', texto: `Revise os cadastros abaixo e responda só com o JSON pedido.\n\n<cadastros>\n${JSON.stringify(empresas)}\n</cadastros>` }],
       ferramentas: [], esforco: cfg.esforco || '' });
@@ -486,6 +532,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   // Uma chamada sem ferramentas, com a IA configurada na conta. Sem IA configurada: erro IA_NAO_CONFIGURADA.
   async function gerarTexto(usuarioId, { sistema, contexto = '', texto }) {
     const cfg = await exigirConfig(usuarioId);
+    await consumirCota(usuarioId, cfg);
     const r = await chamar({ ...cfg, sistemaFixo: sistema, sistemaVariavel: contexto, historico: [{ papel: 'usuario', texto }], ferramentas: [], esforco: cfg.esforco || '', log });
     return { texto: r.texto || '', modelo: r.modeloUsado || cfg.modelo, provedorNome: PROVEDORES[cfg.provedor]?.nome || cfg.provedor };
   }
@@ -494,6 +541,13 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     configPublica, salvarConfig, removerConfig, testarConfig, modelosDisponiveis, trocarModelo, criarConversa, parar, abertura, listarConversas, removerConversa, enviarMensagem, decidirEmissao, revisarEmpresas, gerarTexto,
     conversa: async (usuarioId, id) => { const c = await conversaBruta(usuarioId, id); if (!c) throw naoEncontrado('Conversa'); return await visao(usuarioId, { ...c, aberta: true }); },
   };
+}
+
+// O pedido de emissão encontrou a nota já enviada por outro caminho (a tela de Revisão, outro aparelho).
+function telaJaEstava(situacao, n) {
+  if (situacao === 'emitida') return `Esta nota já tinha sido emitida (NFS-e nº ${n?.numeroNfse || '?'}). Nada foi enviado de novo.`;
+  if (situacao === 'enviando') return 'Esta nota já está sendo enviada à Receita. Não emita de novo: confira em Notas.';
+  return 'Esta nota já está com a Receita, que ainda não respondeu. Não emita de novo: peça ao assistente para verificar.';
 }
 
 // Raciocínio guardado com a resposta (resumido pela Anthropic; inteiro em alguns dos outros provedores), só para a tela.
@@ -613,4 +667,46 @@ export function recortar(historico, maximo) {
   let inicio = historico.length - maximo;
   while (inicio < historico.length && historico[inicio].papel !== 'usuario') inicio++;
   return inicio < historico.length ? historico.slice(inicio) : historico.slice(-1);
+}
+
+// Quanto a entrada pesa no pedido ao modelo, em caracteres (aproximado). Arquivos contam à parte.
+function tamanho(m) {
+  if (m.papel === 'ferramentas') return m.resultados.reduce((s, r) => s + String(r.conteudo || '').length, 0);
+  if (m.nativo) return JSON.stringify(m.nativo).length;
+  return String(m.texto || '').length + String(m.contexto || '').length + (m.chamadas?.length ? JSON.stringify(m.chamadas).length : 0);
+}
+
+// O histórico como vai ao modelo: os arquivos antigos viram um marcador e, se ainda for grande demais, o começo sai.
+// Os cortes andam em blocos, para o começo da conversa não mudar a cada mensagem (cache de prompt). O guardado não muda.
+export function paraEnviar(historico, { entradas = MAX_HISTORICO_ENVIADO, anexos = MAX_ANEXOS_ENVIADOS, caracteres = MAX_CARACTERES_ENVIADOS } = {}) {
+  let lista = recortar(historico, entradas);
+  const ultima = lista.findLastIndex((m) => m.papel === 'usuario');
+  let usado = 0;
+  const enxuta = [...lista];
+  for (let i = lista.length - 1; i >= 0; i--) {
+    if (!lista[i].anexos?.length) continue;
+    enxuta[i] = { ...lista[i], anexos: [...lista[i].anexos] };
+    for (let j = enxuta[i].anexos.length - 1; j >= 0; j--) {
+      const a = enxuta[i].anexos[j];
+      usado += String(a.texto || '').length;
+      if (i !== ultima && usado > anexos) enxuta[i].anexos[j] = { ...a, texto: ANEXO_OMITIDO };
+    }
+  }
+  lista = enxuta;
+  const pesos = lista.map((m) => tamanho(m) + (m.anexos || []).reduce((s, a) => s + String(a.texto || '').length, 0));
+  const total = pesos.reduce((s, p) => s + p, 0);
+  if (total <= caracteres || ultima < 0) return lista;
+  const bloco = Math.ceil(caracteres / 2);
+  const sair = Math.ceil((total - caracteres) / bloco) * bloco;
+  let inicio = 0;
+  for (let fora = 0; inicio < ultima && (fora < sair || lista[inicio].papel !== 'usuario'); inicio++) fora += pesos[inicio];
+  if (!inicio) return lista;
+  const corte = lista.slice(inicio);
+  // Se o contexto completo do emissor saiu junto, ele volta na primeira mensagem que ficou.
+  const i = corte.findIndex((m) => m.papel === 'usuario' && m.contexto);
+  if (i >= 0 && corte[i].contextoResumido) {
+    const completo = lista.slice(0, inicio).findLast((m) => m.papel === 'usuario' && m.contexto && !m.contextoResumido);
+    if (completo) corte[i] = { ...corte[i], contexto: `${completo.contexto}\n\n${corte[i].contexto}` };
+  }
+  return corte;
 }

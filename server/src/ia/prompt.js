@@ -58,7 +58,7 @@ export async function montarContexto({ ctx, usuario, empresa, emissaoAutonoma, p
   l.push(`- Regras vigentes no app: ${pacotes.map((x) => x.id).join(', ')}; leiaute DPS v1.01; lista nacional de serviços: ${versoesTabelas?.anexoB || '?'}`);
 
   const empresas = await repo.cadastrosDoUsuario(usuario.id);
-  l.push(`- Empresas na conta: ${empresas.length}${empresas.length > 1 ? ' (escritório: use listar_empresas para ver todas)' : ''}`);
+  l.push(`- Empresas na conta: ${empresas.length}${empresas.length > 1 ? ' (escritório: use listar_empresas; com "busca" para achar uma pelo nome ou CNPJ)' : ''}`);
   if (empresas.length > 1 && empresas.length <= 30) {
     for (const e of empresas) l.push(`  • ${e.nome || '(sem nome)'} — ${formatarDocumento(e.tipoDocumento, e.documento)} — ${regimeDescricao(e)} — id ${e.id}${e.id === empresa?.id ? ' (ABERTA)' : ''}`);
   }

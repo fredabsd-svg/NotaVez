@@ -78,7 +78,7 @@ Em **Assistente › Configurar**, cada conta escolhe o provedor, o modelo e info
 - **Ao vivo:** a resposta é transmitida (Server-Sent Events) enquanto é escrita: o resumo do raciocínio, cada consulta com o que foi procurado e encontrado, e o texto. **Parar** interrompe entre um passo e outro (um envio à Receita em curso termina). Fechou o app no meio? A resposta termina no servidor e aparece ao voltar.
 - **Conversas por empresa:** cada conversa pertence à empresa em que começou, e o histórico mostra só as da empresa aberta. Com outra empresa aberta, o servidor recusa a mensagem, para nada sair pela empresa errada.
 - **Provedores:** Anthropic pela SDK oficial (`@anthropic-ai/sdk`, com cache do prompt fixo, raciocínio devolvido intacto e fallback do servidor nos modelos que aceitam); os demais pelo formato Chat Completions da OpenAI. "Outro compatível com OpenAI" aceita um endereço próprio, só `https` e servidor público.
-- **Padrão da instalação (opcional):** `NOTAVEZ_IA_PROVEDOR`, `NOTAVEZ_IA_MODELO`, `NOTAVEZ_IA_CHAVE` e `NOTAVEZ_IA_BASE_URL` servem às contas que não configuraram a própria chave.
+- **Padrão da instalação (opcional):** `NOTAVEZ_IA_PROVEDOR`, `NOTAVEZ_IA_MODELO`, `NOTAVEZ_IA_CHAVE` e `NOTAVEZ_IA_BASE_URL` servem às contas que não configuraram a própria chave. Como o cadastro é aberto, cada uma dessas contas tem um teto de pedidos por dia: `NOTAVEZ_IA_COTA_DIARIA` (padrão 100; 0 = a chave do servidor não é usada).
 
 > [!NOTE]
 > As mensagens e os dados que o assistente consulta (nomes, CPF/CNPJ, valores) são enviados ao provedor escolhido. As conversas ficam cifradas no banco (AES-256-GCM); ficam guardadas as 50 mais recentes de cada empresa.
