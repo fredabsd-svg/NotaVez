@@ -46,10 +46,16 @@ export function enquadramento({ simples, mei, regimes = [] }) {
   const ultimo = [...regimes].sort((a, b) => b.ano - a.ano)[0];
   const forma = semAcento(ultimo?.forma);
   const apuracao = forma.includes('real') ? 'real' : forma.includes('presumido') ? 'presumido' : null;
+  const lucro = apuracao ? `Lucro ${apuracao === 'real' ? 'Real' : 'Presumido'} (ECF ${ultimo.ano})` : null;
+  // Quem nunca optou pelo Simples pode vir sem a informação (nula) e só com a ECF: sugere não optante,
+  // mas marcado para a pessoa confirmar (quem entrou no Simples há pouco ainda tem ECF antiga).
+  if (apuracao && simples?.optante !== false) {
+    return { opSimpNac: '1', apuracao, descricao: `${lucro}, sem informação sobre o Simples (confirme)`, simplesNaoInformado: true };
+  }
   return {
     opSimpNac: simples?.optante === false ? '1' : null,
     apuracao,
-    descricao: apuracao ? `Lucro ${apuracao === 'real' ? 'Real' : 'Presumido'} (ECF ${ultimo.ano})` : simples?.optante === false ? 'Não optante do Simples (confirme Presumido ou Real)' : 'Não informado pela base pública',
+    descricao: lucro || (simples?.optante === false ? 'Não optante do Simples (confirme Presumido ou Real)' : 'Não informado pela base pública'),
   };
 }
 
@@ -166,20 +172,25 @@ export function criarConsultaCnpj({ buscar = globalThis.fetch, provedores = PROV
     const cnpj = normalizarCnpj(valor);
     if (!cnpjValido(cnpj)) throw new ErroApp(422, 'CNPJ inválido. Confira os números.');
     const guardado = cache.get(cnpj);
-    if (guardado && Date.now() - guardado.em < validadeMs) return guardado.resultado;
+    if (guardado && Date.now() - guardado.em < guardado.validade) return guardado.resultado;
     let naoEncontrado = false;
+    let houveFalha = false;
     for (const [i, p] of provedores.entries()) {
       const r = await consultarProvedor(p, cnpj);
       if (r.tipo === 'nao_encontrado') { naoEncontrado = true; continue; }
-      if (r.tipo !== 'ok') continue;
+      if (r.tipo !== 'ok') { houveFalha = true; continue; }
       const d = r.dados;
       // Sem Simples/MEI informado, completa o enquadramento com os próximos serviços (o resto fica deste).
-      const semEnquadramento = (x) => { const q = enquadramento(x); return q.opSimpNac == null && q.apuracao == null; };
+      // Só a ECF, sem o Simples/MEI, ainda é incompleto.
+      const semEnquadramento = (x) => { const q = enquadramento(x); return q.opSimpNac == null || !!q.simplesNaoInformado; };
       for (const extra of provedores.slice(i + 1)) {
         if (!semEnquadramento(d)) break;
         const e = await consultarProvedor(extra, cnpj);
-        if (e.tipo !== 'ok' || semEnquadramento(e.dados)) continue;
-        Object.assign(d, { simples: e.dados.simples, mei: e.dados.mei, regimes: e.dados.regimes?.length ? e.dados.regimes : d.regimes });
+        if (e.tipo === 'falha') houveFalha = true;
+        if (e.tipo !== 'ok') continue;
+        const regimes = e.dados.regimes?.length ? e.dados.regimes : d.regimes;
+        if (!semEnquadramento(e.dados)) Object.assign(d, { simples: e.dados.simples, mei: e.dados.mei, regimes });
+        else d.regimes = d.regimes?.length ? d.regimes : regimes; // não troca uma ECF já obtida por nada
       }
       const resultado = {
         cnpj, ...d,
@@ -190,9 +201,12 @@ export function criarConsultaCnpj({ buscar = globalThis.fetch, provedores = PROV
         consultadoEm: new Date().toISOString(),
       };
       if (cache.size >= maxCache) cache.delete(cache.keys().next().value);
-      cache.set(cnpj, { em: Date.now(), resultado });
+      // Incompleto porque algum serviço falhou: guarda por pouco tempo, para a próxima consulta tentar de novo.
+      cache.set(cnpj, { em: Date.now(), resultado, validade: houveFalha && semEnquadramento(d) ? Math.min(validadeMs, 120_000) : validadeMs });
       return resultado;
     }
+    // "Não encontrei" de um serviço com outro fora do ar não prova nada: empresa nova demora a aparecer.
+    if (naoEncontrado && houveFalha) throw new ErroApp(503, 'Não deu para confirmar este CNPJ em todas as fontes agora. Ele pode ser recente. Confira o número e tente de novo em alguns minutos, ou preencha os dados manualmente.');
     if (naoEncontrado) throw new ErroApp(404, 'CNPJ não encontrado na base pública da Receita. Confira o número ou preencha os dados manualmente.');
     throw new ErroApp(503, 'Não conseguimos falar com a base pública do CNPJ agora (o servidor do app precisa de acesso à internet). Toque em "Buscar dados" para tentar de novo, ou preencha manualmente.');
   };

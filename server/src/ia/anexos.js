@@ -46,7 +46,7 @@ function dataExcel(serial) {
   return iso.endsWith('T00:00:00.000Z') ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)} ${iso.slice(11, 16)}`;
 }
 
-function planilhaXlsx(buf) {
+function planilhaXlsx(buf, maxLinhas) {
   const a = zip(buf);
   const compartilhadas = [...lerXml(a, 'xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)]
     .map((m) => desfazer([...m[1].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join('')));
@@ -63,12 +63,13 @@ function planilhaXlsx(buf) {
   const abas = tags(lerXml(a, 'xl/workbook.xml'), 'sheet')
     .map((f) => ({ nome: desfazer(f.name || ''), caminho: `xl/${String(rels.get(f['r:id']) || '').replace(/^\/?xl\//, '').replace(/^\//, '')}` }));
   const saida = [];
+  let cortado = false;
   for (const aba of abas) {
     const xml = lerXml(a, aba.caminho);
     if (!xml) continue;
     const linhas = [];
     for (const r of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-      if (linhas.length >= MAX_LINHAS_ABA) { linhas.push(`… (aba com mais de ${MAX_LINHAS_ABA} linhas: o restante foi omitido)`); break; }
+      if (linhas.length >= maxLinhas) { cortado = true; linhas.push(`… (aba com mais de ${maxLinhas} linhas: o restante foi omitido)`); break; }
       const celulas = [];
       for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const attrs = c[1];
@@ -90,7 +91,7 @@ function planilhaXlsx(buf) {
     saida.push(`### Aba "${aba.nome}" (${linhas.length} linhas; colunas separadas por tabulação)\n${linhas.join('\n')}`);
   }
   if (!saida.length) throw invalido('A planilha não tem abas com dados legíveis.');
-  return { texto: saida.join('\n\n'), detalhe: `${abas.length} aba(s)` };
+  return { texto: saida.join('\n\n'), detalhe: `${abas.length} aba(s)`, cortado };
 }
 
 // ---------------------------------------------------------------- Word (.docx)
@@ -123,7 +124,9 @@ async function documentoPdf(buf) {
 }
 
 // ---------------------------------------------------------------- entrada
-export async function extrairAnexo({ nome, base64 }) {
+// Os limites de texto e de linhas existem para o chat (o que cabe na conversa com a IA). Quem lê o
+// arquivo para outra coisa (cadastro em lote) passa limites maiores e confere `cortado`.
+export async function extrairAnexo({ nome, base64 }, { maxCaracteres = MAX_CARACTERES, maxLinhas = MAX_LINHAS_ABA } = {}) {
   const nomeLimpo = String(nome || 'arquivo').replace(/[\\/\0-\x1f]/g, '_').slice(0, 120);
   const ext = extensao(nomeLimpo);
   const tipo = TIPOS[ext];
@@ -136,14 +139,14 @@ export async function extrairAnexo({ nome, base64 }) {
   if (!buf.length) throw invalido(`O arquivo ${nomeLimpo} está vazio.`);
   if (buf.length > LIMITE_BYTES) throw invalido(`O arquivo ${nomeLimpo} passa de 3 MB.`);
   let r;
-  if (ext === 'xlsx' || ext === 'xlsm') r = planilhaXlsx(buf);
+  if (ext === 'xlsx' || ext === 'xlsm') r = planilhaXlsx(buf, maxLinhas);
   else if (ext === 'docx') r = documentoDocx(buf);
   else if (ext === 'pdf') r = await documentoPdf(buf);
   else { const t = texto(buf); r = { texto: t, detalhe: `${t.split('\n').length} linha(s)` }; }
   let conteudo = r.texto || '';
-  const cortado = conteudo.length > MAX_CARACTERES;
-  if (cortado) conteudo = `${conteudo.slice(0, MAX_CARACTERES)}\n… [arquivo cortado: só os primeiros ${MAX_CARACTERES.toLocaleString('pt-BR')} caracteres foram lidos]`;
-  return { nome: nomeLimpo, tipo, bytes: buf.length, caracteres: conteudo.length, detalhe: r.detalhe + (cortado ? ', cortado' : ''), texto: conteudo };
+  const longo = conteudo.length > maxCaracteres;
+  if (longo) conteudo = `${conteudo.slice(0, maxCaracteres)}\n… [arquivo cortado: só os primeiros ${maxCaracteres.toLocaleString('pt-BR')} caracteres foram lidos]`;
+  return { nome: nomeLimpo, tipo, bytes: buf.length, caracteres: conteudo.length, detalhe: r.detalhe + (longo ? ', cortado' : ''), texto: conteudo, cortado: longo || !!r.cortado };
 }
 
 export async function lerAnexos(lista) {

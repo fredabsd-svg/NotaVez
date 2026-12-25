@@ -9,6 +9,9 @@ import { ErroApp, invalido } from '../util/erros.js';
 import { lerPerfil } from '../routes/perfil.js';
 
 export const MAX_LOTE = 300;
+// Bem acima do que 300 empresas ocupam, mas com teto: o .xlsx é compactado e pode inflar muito.
+const LIMITES_DA_PLANILHA = { maxCaracteres: 2_000_000, maxLinhas: 20_000 };
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const pctBr = (v) => String(v).replace('.', ',');
 
@@ -22,13 +25,25 @@ export const REGIMES = {
 // "Simples", "SN", "ME/EPP optante", "MEI", "SIMEI", "Lucro Presumido", "LP", "Real"... → chave do regime.
 export function regimeDoTexto(t) {
   const s = semAcento(t).replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!s) return null;
+  // "Não optante do Simples", "Não é MEI": a negação não diz qual é o regime; quem escolhe é a pessoa.
+  if (!s || /\bnao\b/.test(s)) return null;
   if (/\b(mei|simei)\b|microempreendedor/.test(s)) return 'mei';
   if (/simples|\bsn\b/.test(s)) return 'simples';
   if (/presumido|\blp\b/.test(s)) return 'presumido';
   if (/\breal\b|\blr\b/.test(s)) return 'real';
   return null;
 }
+
+// No texto colado, sem coluna de regime, o que vem depois do CNPJ só vale se for inteiro um rótulo de
+// regime. Procurar a palavra solta faria "Supermercado Real" virar Lucro Real.
+const ROTULOS_DE_REGIME = {
+  mei: 'mei', simei: 'mei', simples: 'simples', 'simples nacional': 'simples', sn: 'simples', 'me epp': 'simples',
+  presumido: 'presumido', 'lucro presumido': 'presumido', lp: 'presumido', real: 'real', 'lucro real': 'real', lr: 'real',
+};
+const regimeDoRotulo = (t) => {
+  const s = semAcento(t).replace(/[^a-z]/g, ' ').replace(/\s+/g, ' ').trim();
+  return Object.hasOwn(ROTULOS_DE_REGIME, s) ? ROTULOS_DE_REGIME[s] : null;
+};
 
 export const regimeDoPerfil = (opSimpNac, apuracao) => (opSimpNac === '2' ? 'mei' : opSimpNac === '3' ? 'simples'
   : opSimpNac === '1' ? (apuracao === 'real' ? 'real' : 'presumido') : null);
@@ -58,8 +73,36 @@ const COLUNAS = {
   regime: /regime|tributa|enquadra|op[cç][aã]o/,
   inscricaoMunicipal: /inscri[cç][aã]o\s*municipal|insc\.?\s*mun|^im$|ccm/,
   email: /e-?mail/,
-  nome: /raz[aã]o|^nome|empresa|cliente/,
 };
+// Coluna do nome, por prioridade: "Razão social" ganha de "Nome", que ganha de "Empresa" ou "Cliente".
+// "Código da empresa", "E-mail do cliente" ou "Nome do responsável" não são o nome da empresa.
+const COLUNAS_DO_NOME = [/raz[aã]o/, /^nome/, /empresa|cliente/];
+const NAO_E_NOME = /cnpj|fantasia|cod|e-?mail|respons|contat|socio|contador|regime|inscri/;
+function colunaDoNome(titulos) {
+  for (const re of COLUNAS_DO_NOME) {
+    const i = titulos.findIndex((t) => re.test(t) && !NAO_E_NOME.test(t));
+    if (i >= 0) return i;
+  }
+  return -1;
+}
+
+// Separa uma linha de CSV respeitando aspas no começo do campo ("ACME, COMERCIO LTDA"; "" é uma aspa).
+// Aspas no meio do texto são texto. Na planilha Excel (tabulação) não há o que tratar.
+function dividir(linha, sep) {
+  if (sep === '\t') return linha.split(sep).map((c) => c.trim());
+  const campo = new RegExp(`\\s*(?:"((?:[^"]|"")*)"\\s*(?=${sep}|$)|([^${sep}]*))(${sep}|$)`, 'y');
+  const campos = [];
+  for (let m = campo.exec(linha); m; m = campo.exec(linha)) {
+    campos.push((m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2]).trim());
+    if (!m[3]) break;
+  }
+  return campos;
+}
+
+// Texto copiado de Word ou PDF troca o hífen por travessão e põe espaços em volta da barra e do hífen.
+// Só o trecho com cara de CNPJ é arrumado; o resto da linha (e a tabulação) fica como veio.
+const CNPJ_ESPACADO = /(?<![0-9A-Z])[0-9A-Z]{2}\.?[0-9A-Z]{3}\.?[0-9A-Z]{3}(?:[ \u00a0]*\/[ \u00a0]*)?[0-9A-Z]{4}(?:[ \u00a0]*[-\u2010-\u2015\u2212][ \u00a0]*)?\d{2}(?![0-9A-Z])/gi;
+const arrumarCnpjs = (linha) => linha.replace(CNPJ_ESPACADO, (c) => c.replace(/[ \u00a0]/g, '').replace(/[\u2010-\u2015\u2212]/g, '-'));
 
 function separador(linha) {
   if (linha.includes('\t')) return '\t';
@@ -78,11 +121,15 @@ function cnpjsDaLinha(linha) {
 }
 
 // Devolve as empresas a consultar (sem repetição), os trechos que pareciam CNPJ mas não são e quantas linhas repetiam.
-export async function lerLista({ texto, arquivo } = {}) {
+// `cadastradas`: CNPJs que a conta já tem. Quando a lista passa do limite, as novas entram primeiro, para
+// reenviar a mesma planilha alcançar o restante.
+export async function lerLista({ texto, arquivo, cadastradas = new Set() } = {}) {
   let conteudo = String(texto || '');
   let origem = 'texto';
   if (arquivo?.base64) {
-    const a = await extrairAnexo({ nome: arquivo.nome, base64: arquivo.base64 });
+    const a = await extrairAnexo({ nome: arquivo.nome, base64: arquivo.base64 }, LIMITES_DA_PLANILHA);
+    // Ler só um pedaço faria empresas sumirem sem ninguém saber: melhor recusar.
+    if (a.cortado) throw invalido('A planilha é grande demais e não coube inteira. Nenhuma empresa foi lida. Divida em arquivos menores e envie um de cada vez.');
     conteudo = `${conteudo}\n${a.texto}`;
     origem = a.nome;
   }
@@ -92,39 +139,44 @@ export async function lerLista({ texto, arquivo } = {}) {
   const invalidos = [];
   let repetidos = 0;
   for (const bruta of conteudo.split(/\r?\n/)) {
-    const linha = bruta.trim();
+    const linha = arrumarCnpjs(bruta.trim());
     if (!linha || linha.startsWith('### Aba')) { if (linha.startsWith('### Aba')) cabecalho = null; continue; }
     const achados = cnpjsDaLinha(linha);
     if (!achados.length) {
       // Linha de títulos: guarda onde estão regime, inscrição municipal, e-mail e nome.
       if (/cnpj/i.test(linha)) {
         const sep = separador(linha);
-        const titulos = linha.split(sep).map((t) => semAcento(t));
-        cabecalho = { sep, cnpj: titulos.findIndex((t) => t.includes('cnpj')),
-          ...Object.fromEntries(Object.entries(COLUNAS).map(([k, re]) => [k, titulos.findIndex((t) => re.test(t) && !t.includes('cnpj') && !(k === 'nome' && /fantasia/.test(t)))])) };
+        const titulos = dividir(linha, sep).map((t) => semAcento(t));
+        cabecalho = { sep, cnpj: titulos.findIndex((t) => t.includes('cnpj')), nome: colunaDoNome(titulos),
+          ...Object.fromEntries(Object.entries(COLUNAS).map(([k, re]) => [k, titulos.findIndex((t) => re.test(t) && !t.includes('cnpj'))])) };
       }
       continue;
     }
-    const celulas = cabecalho ? linha.split(cabecalho.sep).map((c) => c.trim()) : null;
+    const celulas = cabecalho ? dividir(linha, cabecalho.sep) : null;
     const coluna = (k) => (celulas && cabecalho[k] >= 0 ? celulas[cabecalho[k]] || '' : '');
     for (const a of achados) {
       if (!a.valido) { if (invalidos.length < 50) invalidos.push(a.original); continue; }
       if (vistos.has(a.cnpj)) { repetidos += 1; continue; }
-      // Sem cabeçalho e um CNPJ só na linha ("11.222.333/0001-81 Simples"): o resto da linha pode dizer o regime.
-      const resto = achados.length === 1 ? linha.toUpperCase().replace(a.original, ' ') : '';
-      const regimeDeclarado = regimeDoTexto(coluna('regime')) || (!cabecalho ? regimeDoTexto(resto) : null);
+      // Um CNPJ só na linha ("11.222.333/0001-81 Simples"): o que vem depois dele pode dizer o regime. Vale sem
+      // cabeçalho, com cabeçalho sem coluna de regime e nas linhas que não seguem as colunas (título solto
+      // que só menciona "CNPJ").
+      const semColunaDeRegime = !cabecalho || cabecalho.regime < 0 || celulas.length < 2;
+      const depois = achados.length === 1 ? linha.toUpperCase().split(a.original)[1] : '';
+      const regimeDeclarado = regimeDoTexto(coluna('regime')) || (semColunaDeRegime ? regimeDoRotulo(depois) : null);
       const email = coluna('email').toLowerCase();
       vistos.set(a.cnpj, {
         cnpj: a.cnpj, cnpjFormatado: formatarDocumento('CNPJ', a.cnpj), regimeDeclarado,
         inscricaoMunicipal: somenteDigitos(coluna('inscricaoMunicipal')).slice(0, 15) || null,
-        email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email.slice(0, 80) : null,
+        email: EMAIL.test(email) ? email.slice(0, 80) : null,
         nome: coluna('nome').slice(0, 300) || null,
       });
     }
   }
   const linhas = [...vistos.values()];
   if (!linhas.length) throw new ErroApp(422, invalidos.length ? 'Nenhum CNPJ válido encontrado: confira os dígitos.' : 'Nenhum CNPJ encontrado. Cole um por linha ou envie a planilha com a coluna CNPJ.', { invalidos });
-  return { origem, linhas: linhas.slice(0, MAX_LOTE), excedente: Math.max(0, linhas.length - MAX_LOTE), invalidos, repetidos };
+  if (linhas.length <= MAX_LOTE) return { origem, linhas, excedente: 0, invalidos, repetidos };
+  const novas = linhas.filter((l) => !cadastradas.has(l.cnpj));
+  return { origem, linhas: [...novas, ...linhas.filter((l) => cadastradas.has(l.cnpj))].slice(0, MAX_LOTE), excedente: Math.max(0, novas.length - MAX_LOTE), invalidos, repetidos };
 }
 
 // ---------------------------------------------------------------- preparação de cada empresa
@@ -161,11 +213,18 @@ export async function prepararEmpresa({ consultarCnpj }, entrada, { existentes =
     conflito = true;
     avisos.push(`A planilha diz ${REGIMES[declarado].rotulo}, mas a base pública indica ${enq.descricao || REGIMES[publico].rotulo}. Confira qual vale antes de salvar (a base aberta pode estar defasada).`);
   }
+  // Presumido marcado sem nada que o confirme (a base só diz que não é do Simples; imune, isenta e
+  // arbitrado também caem aqui) não é "Dados conferidos": a pessoa precisa olhar.
+  const presumidoPorChute = !declarado && enq.opSimpNac === '1' && !enq.apuracao;
+  const semInformacaoDoSimples = !declarado && !!enq.simplesNaoInformado;
   if (!regime) {
     problemas.push('A base pública não informa o regime: escolha MEI, Simples, Presumido ou Real.');
-  } else if (!declarado && enq.opSimpNac === '1' && !enq.apuracao) {
+  } else if (presumidoPorChute) {
     avisos.push('A base pública só diz que a empresa não é do Simples: marcada como Lucro Presumido. Mude para Real se for o caso.');
+    const ecf = [...(d.regimes || [])].sort((x, y) => y.ano - x.ano)[0];
+    if (/imune|isent|arbitrad/.test(semAcento(ecf?.forma))) avisos.push(`A última ECF (${ecf.ano}) informa "${ecf.forma}". Confira o regime e o PIS/COFINS antes de salvar.`);
   }
+  if (semInformacaoDoSimples) avisos.push(`A base pública não informa se a empresa é do Simples. O regime veio de ${enq.descricao}: confirme antes de salvar.`);
   if (d.simples?.excluidoEm) avisos.push(`Excluída do Simples Nacional em ${dataBr(d.simples.excluidoEm)}.`);
   if (d.mei?.excluidoEm && regime !== 'mei') avisos.push(`Desenquadrada do MEI em ${dataBr(d.mei.excluidoEm)}.`);
   if (regime === 'mei' && d.naturezaJuridica && !/empres.*individual/.test(semAcento(d.naturezaJuridica))) {
@@ -177,11 +236,16 @@ export async function prepararEmpresa({ consultarCnpj }, entrada, { existentes =
   if (setor) avisos.push(`Atividade principal de ${setor[2]} (CNAE ${d.cnae.codigo} — ${d.cnae.descricao}): confira se a empresa presta serviços sujeitos à NFS-e.`);
   // O lembrete dos parâmetros padrão (AVISO_PADRAO) a tela mostra conforme o regime escolhido nela.
 
+  // O e-mail da base pública às vezes vem quebrado ou com dois endereços: assim ele impediria salvar, e
+  // a tela do lote não tem onde corrigir.
+  const email = [entrada?.email, d.email].find((e) => typeof e === 'string' && e.length <= 80 && EMAIL.test(e)) || null;
+  if (!email && (entrada?.email || d.email)) avisos.push('O e-mail da base pública está incompleto e ficou em branco. Preencha depois em Dados da empresa.');
+  // A razão social da Receita vale mais que a coluna da planilha, que é só a reserva.
   const perfil = {
-    documento: cnpj, nome: (entrada?.nome || d.razaoSocial || '').slice(0, 300), municipioIbge: ibge,
-    inscricaoMunicipal: entrada?.inscricaoMunicipal || null, email: entrada?.email || d.email || null, fone: d.fone || null,
+    documento: cnpj, nome: (d.razaoSocial || entrada?.nome || '').slice(0, 300), municipioIbge: ibge,
+    inscricaoMunicipal: entrada?.inscricaoMunicipal || null, email, fone: d.fone || null,
   };
-  const situacao = problemas.length ? (d.ativa === false || !ibge ? 'bloqueada' : 'revisar') : conflito ? 'revisar' : 'pronta';
+  const situacao = problemas.length ? (d.ativa === false || !ibge ? 'bloqueada' : 'revisar') : conflito || presumidoPorChute || semInformacaoDoSimples ? 'revisar' : 'pronta';
   return {
     ...base, situacao, regime, regimePublico: publico, problemas, avisos, perfil,
     dados: {
