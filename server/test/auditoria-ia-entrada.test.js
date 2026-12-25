@@ -55,6 +55,41 @@ test('A034: coluna gigante e descompactação sem limite', async () => {
   assert.equal(repetida.texto.match(/### Aba/g).length, 1);
 });
 
+// Zip montado à mão, para declarar tamanhos que um programa honesto não declararia.
+function zipFalso(entradas) {
+  const n = (v, bytes) => { const b = Buffer.alloc(bytes); b.writeUIntLE(v, 0, bytes); return b; };
+  const locais = []; const indice = []; let fim = 0; let comum = null;
+  for (const { nome, dados, declarado, repetida } of entradas) {
+    const nb = Buffer.from(nome);
+    const em = repetida && comum !== null ? comum : fim;
+    if (em === fim) {
+      const l = Buffer.concat([n(0x04034b50, 4), n(20, 2), n(0, 2), n(0, 2), Buffer.alloc(8), n(dados.length, 4), n(declarado, 4), n(nb.length, 2), n(0, 2), nb, dados]);
+      locais.push(l); fim += l.length; if (repetida) comum = em;
+    }
+    indice.push(Buffer.concat([n(0x02014b50, 4), n(20, 2), n(20, 2), n(0, 2), n(0, 2), Buffer.alloc(8), n(dados.length, 4), n(declarado, 4), n(nb.length, 2), n(0, 6), n(0, 6), n(em, 4), nb]));
+  }
+  const cd = Buffer.concat(indice);
+  return Buffer.concat([...locais, cd, n(0x06054b50, 4), n(0, 4), n(entradas.length, 2), n(entradas.length, 2), n(cd.length, 4), n(fim, 4), n(0, 2)]);
+}
+
+test('A034: zip que mente sobre o tamanho, entradas sobrepostas e índice gigante', async () => {
+  const dados = Buffer.alloc(1_000_000, 32);
+  const sobrepostas = (declarado) => zipFalso(Array.from({ length: 1500 }, (_, i) => ({ nome: `xl/a${i}.xml`, dados, declarado, repetida: true })));
+  await assert.rejects(planilha(b64(sobrepostas(0))), /grande demais por dentro|corrompido/);
+  await assert.rejects(planilha(b64(zipFalso([0, 1].map((i) => ({ nome: `xl/a${i}.xml`, dados, declarado: 0, repetida: true }))))), /corrompido/);
+  // Índice ZIP64 anunciando bilhões de entradas num arquivo de poucos bytes.
+  const um = zipFalso([{ nome: 'xl/a.xml', dados: Buffer.from('a'), declarado: 1 }]);
+  const corpo = um.subarray(0, um.length - 22);
+  const z = Buffer.alloc(56); z.writeUInt32LE(0x06064b50, 0); z.writeUInt32LE(0xFFFFFFFF, 32); z.writeUInt32LE(um.readUInt32LE(um.length - 6), 48);
+  const onde = Buffer.alloc(20); onde.writeUInt32LE(0x07064b50, 0); onde.writeUInt32LE(corpo.length, 8);
+  await depressa(() => assert.rejects(planilha(b64(Buffer.concat([corpo, z, onde, um.subarray(um.length - 22)]))), /corrompido/));
+});
+
+test('A034: tabela dinâmica grande não conta no teto de leitura', async () => {
+  const r = await planilha(livro('<row><c><v>7</v></c></row>', { 'xl/pivotCache/pivotCacheRecords1.xml': ' '.repeat(31 * 1024 * 1024) }));
+  assert.match(r.texto, /\n7$/);
+});
+
 test('A036: célula de e-mail enorme no cadastro em lote', async () => {
   const r = await depressa(() => lerLista({ texto: `cnpj;email\n11222333000181;a@${'.'.repeat(400_000)} b` }));
   assert.equal(r.linhas[0].email, null);
@@ -63,7 +98,7 @@ test('A036: célula de e-mail enorme no cadastro em lote', async () => {
 test('A037: texto excluído, movido e código de campo não chegam ao modelo', async () => {
   const r = await word('<w:p><w:r><w:t xml:space="preserve">Valor R$ </w:t></w:r><w:del w:id="1"><w:r><w:delText>1.000,00</w:delText></w:r></w:del>'
     + '<w:ins w:id="2"><w:r><w:t>2.500,00</w:t></w:r></w:ins><w:r><w:instrText> HYPERLINK "x" </w:instrText></w:r></w:p>'
-    + '<w:p><w:pPr><w:rPr><w:del w:id="3"/></w:rPr></w:pPr><w:moveFrom w:id="4"><w:r><w:t>movido</w:t></w:r></w:moveFrom><w:r><w:t>Prazo</w:t></w:r></w:p>');
+    + '<w:p><w:pPr><w:rPr><w:del w:id="3"/></w:rPr></w:pPr><w:moveFrom w:id="4"><w:r><w:t>movido</w:t></w:r></w:moveFrom><w:r><w:t>Prazo</w:t></w:r><w:del w:id="5"><m:r><m:t> x+1</m:t></m:r></w:del></w:p>');
   assert.equal(r.texto, 'Valor R$ 2.500,00\nPrazo');
 });
 

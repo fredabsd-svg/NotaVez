@@ -160,7 +160,8 @@ export async function lerLista({ texto, arquivo, cadastradas = new Set() } = {})
       continue;
     }
     const celulas = cabecalho ? dividir(linha, cabecalho.sep) : null;
-    const coluna = (k) => (celulas && cabecalho[k] >= 0 ? celulas[cabecalho[k]] || '' : '');
+    // Cortada já na leitura: a mesma célula enorme seria reprocessada a cada CNPJ da linha.
+    const coluna = (k) => (celulas && cabecalho[k] >= 0 ? (celulas[cabecalho[k]] || '').slice(0, 300) : '');
     for (const a of achados) {
       if (!a.valido) { if (invalidos.length < 50) invalidos.push(a.original); continue; }
       if (vistos.has(a.cnpj)) { repetidos += 1; continue; }

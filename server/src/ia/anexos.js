@@ -11,6 +11,7 @@ const MAX_LINHAS_ABA = 3000;
 const MAX_COLUNAS = 16384;                          // o limite do próprio Excel (coluna XFD)
 const MAX_XML_PLANILHA = 30 * 1024 * 1024;          // XML descompactado, somando tudo que é lido
 const MAX_XML_WORD = 20 * 1024 * 1024;
+const MAX_ENTRADAS_ZIP = 20_000;                    // um xlsx ou docx de verdade tem algumas centenas
 const MAX_PAGINAS_PDF = 300;
 const PRAZO_PDF_MS = 20_000;
 
@@ -30,22 +31,29 @@ function texto(buf) {
   // Arquivos salvos pelo Excel em português costumam vir em Windows-1252: se não for UTF-8 válido, é ele.
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, ''); } catch { return new TextDecoder('windows-1252').decode(buf); }
 }
-// Descompacta só o XML que vai ser lido, com teto no tamanho declarado (o fflate não passa dele): um arquivo de
-// poucos KB pode se expandir em gigabytes e derrubar o servidor de todos.
+// Descompacta só o XML que vai ser lido, com teto: um arquivo de poucos KB pode se expandir em gigabytes e derrubar o
+// servidor de todos. O que o zip declara não é de confiança: a entrada sem compressão é copiada pelo tamanho gravado
+// (não pelo declarado), várias entradas podem apontar para os mesmos bytes e o índice pode anunciar bilhões delas.
 function zip(buf, querido, teto) {
+  let entradas = 0;
   let total = 0;
+  let gravado = 0;
+  const danificado = () => invalido('Não foi possível abrir o arquivo: ele parece corrompido ou não é do tipo indicado.');
   try {
     return unzipSync(new Uint8Array(buf), {
       filter: (f) => {
+        if (++entradas > MAX_ENTRADAS_ZIP) throw danificado();
         if (!querido(f.name)) return false;
-        total += f.originalSize;
+        total += Math.max(f.originalSize, f.size);
         if (total > teto) throw invalido('O arquivo é grande demais por dentro para ser lido. Apague abas ou conteúdo que não precisa e envie de novo, ou exporte em CSV.');
+        gravado += f.size;
+        if (gravado > buf.length) throw danificado(); // entradas sobrepostas
         return true;
       },
     });
   } catch (e) {
     if (e instanceof ErroApp) throw e;
-    throw invalido('Não foi possível abrir o arquivo: ele parece corrompido ou não é do tipo indicado.');
+    throw danificado();
   }
 }
 const lerXml = (arquivos, caminho) => (arquivos[caminho] ? strFromU8(arquivos[caminho]) : '');
@@ -94,6 +102,9 @@ function tags(xml, nome) {
 }
 
 // ---------------------------------------------------------------- Excel (.xlsx)
+// Partes que não são lidas (tabela dinâmica, gráficos, desenhos…) não contam no teto nem são descompactadas.
+const parteDaPlanilha = (n) => n.startsWith('xl/') && /\.(xml|rels)$/i.test(n)
+  && !/^xl\/(pivotCache|pivotTables|drawings|charts|externalLinks|theme|revisions|calcChain|comments|worksheets\/_rels)/i.test(n);
 function colunaParaIndice(ref) {
   const letras = String(ref).match(/^[A-Z]+/)?.[0] || 'A';
   let n = 0;
@@ -111,7 +122,7 @@ function dataExcel(serial, base1904 = 0) {
 const limpar = (valor) => String(valor).replace(/[\t\r\n]+/g, ' ').trim().slice(0, MAX_CARACTERES);
 
 function planilhaXlsx(buf, { maxCaracteres, maxLinhas }) {
-  const a = zip(buf, (n) => n.startsWith('xl/') && /\.(xml|rels)$/i.test(n), MAX_XML_PLANILHA);
+  const a = zip(buf, parteDaPlanilha, MAX_XML_PLANILHA);
   const compartilhadas = Array.from(elementos(lerXml(a, 'xl/sharedStrings.xml'), 'si'), (si) => limpar(desfazer(textosT(si.corpo))));
   // Estilos de data: formatos internos 14–22 e 45–47, ou formatos próprios com dia/mês/ano.
   const estilos = lerXml(a, 'xl/styles.xml');
@@ -186,12 +197,12 @@ function textoDoWord(xml) {
   const partes = [];
   let i = 0;
   let emTexto = false;
-  let movido = 0;
+  let fora = 0;   // dentro de um trecho excluído ou movido
   let celula = 0; // dentro de uma célula de tabela, parágrafo vira espaço (a célula fica numa linha só)
   while (i < xml.length) {
     const abre = xml.indexOf('<', i);
     if (abre < 0) break;
-    if (emTexto && !movido) partes.push(xml.slice(i, abre));
+    if (emTexto && !fora) partes.push(xml.slice(i, abre));
     const fecha = xml.indexOf('>', abre + 1);
     if (fecha < 0) break;
     const tag = xml.slice(abre + 1, fecha);
@@ -200,8 +211,8 @@ function textoDoWord(xml) {
     const sozinha = tag.endsWith('/');
     const nome = tag.match(/^\/?([^\s/>]+)/)?.[1];
     if (nome === 'w:t' || nome === 'm:t') emTexto = !fim && !sozinha;
-    else if (nome === 'w:moveFrom' && !sozinha) movido += fim ? -1 : 1;
-    else if (movido) continue;
+    else if ((nome === 'w:moveFrom' || nome === 'w:del') && !sozinha) fora += fim ? -1 : 1; // o excluído em fórmulas usa <m:t>
+    else if (fora) continue;
     else if (tag === 'w:tab/') partes.push('\t');
     else if (tag === 'w:br/' || tag === 'w:cr/') partes.push('\n');
     else if (nome === 'w:tc') { if (fim) { celula -= 1; partes.push(' | '); } else if (!sozinha) celula += 1; }
@@ -242,7 +253,8 @@ async function documentoPdf(buf, { maxCaracteres }) {
     }
   } catch { throw invalido('Não foi possível ler o PDF: ele parece corrompido.'); }
   const semTexto = !temTexto;
-  const parcial = paginas.length < pdf.numPages ? `só as ${paginas.length} primeiras páginas foram lidas` : '';
+  const lidas = paginas.length;
+  const parcial = lidas >= pdf.numPages ? '' : lidas === 1 ? 'só a primeira página foi lida' : `só as ${lidas} primeiras páginas foram lidas`;
   const textoFinal = `${paginas.join('\n\n').trim()}${parcial ? `\n… [${parcial}]` : ''}`;
   return { texto: semTexto ? '' : textoFinal, detalhe: `${pdf.numPages} página(s)${parcial ? `, ${parcial}` : ''}${semTexto ? ', sem texto (PDF digitalizado: a IA não lê imagens nesta versão)' : ''}`, cortado: !!parcial };
 }
