@@ -15,7 +15,9 @@ O banco é PostgreSQL (`DATABASE_URL`; na Vercel, o Neon). Sem `DATABASE_URL`, o
 
 ## Backup e exercício de restauração
 
-`cd server && DATABASE_URL=... npm run backup -- /destino/backup-NOVO` (ou `NOTAVEZ_DB=/pasta-do-banco` no PGlite)
+`cd server && DATABASE_URL=... npm run backup -- /destino/backup-NOVO`
+
+No banco embutido (PGlite), pare o serviço antes: `systemctl stop notavez && NOTAVEZ_DB=/pasta-do-banco npm run backup -- /destino/backup-NOVO; systemctl start notavez`. Ele aceita um processo por vez, e abrir a mesma pasta duas vezes estraga o banco; o servidor e o backup agora se recusam a fazer isso. O comando termina com erro (saída 1) quando não há o que copiar.
 
 A rotina grava cada tabela em JSON (campos sensíveis continuam cifrados) e um manifesto com SHA-256 de cada arquivo; `restaurarBackup` (em `scripts/backup.mjs`) confere os hashes e carrega a cópia num banco vazio. Exige uma pasta de destino nova. No Neon, prefira também a restauração no tempo do próprio painel. O backup contém dados pessoais/metadados e precisa de armazenamento cifrado e controle de acesso. A chave mestra não acompanha o arquivo: preserve-a separadamente com recuperação controlada.
 

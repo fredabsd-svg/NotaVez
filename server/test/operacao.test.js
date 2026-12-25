@@ -89,3 +89,34 @@ test('erro inesperado não afirma ausência de emissão; DAL não configurado é
     assert.equal((await app.inject('/.well-known/assetlinks.json')).statusCode, 404);
   } finally { await app.close(); }
 });
+
+test('banco embutido: o segundo processo é recusado, a trava de quem morreu não segura, e o backup vazio nunca diz "concluído"', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { writeFileSync, existsSync } = await import('node:fs');
+  const raiz = await mkdtemp(join(tmpdir(), 'nv-trava-'));
+  const pasta = join(raiz, 'banco');
+  const backup = (destino, env) => {
+    const ambiente = { ...process.env, ...env }; for (const k of ['DATABASE_URL', 'NOTAVEZ_DB']) if (!env[k]) delete ambiente[k];
+    const r = spawnSync(process.execPath, ['scripts/backup.mjs', join(raiz, destino)], { cwd: new URL('../', import.meta.url), env: ambiente, encoding: 'utf8' });
+    return { codigo: r.status, texto: r.stdout + r.stderr };
+  };
+  let db;
+  try {
+    db = await abrirBanco(pasta);
+    await db.run("INSERT INTO usuarios (id, email, senha_hash, criado_em) VALUES ('u1', 'a@exemplo.com', 'h', '2026-01-01')");
+    await assert.rejects(abrirBanco(pasta), (e) => e.code === 'BANCO_EM_USO');
+    const ligado = backup('com-servidor-ligado', { NOTAVEZ_DB: pasta });
+    assert.equal(ligado.codigo, 1); assert.match(ligado.texto, /pare o serviço/);
+    await db.fechar(); db = null;
+    assert.equal(existsSync(`${pasta}.trava`), false);
+    const parado = backup('com-servidor-parado', { NOTAVEZ_DB: pasta });
+    assert.equal(parado.codigo, 0, parado.texto); assert.match(parado.texto, /Backup concluído/);
+    // Processo morto à força deixa a trava: a próxima abertura a reconhece.
+    writeFileSync(`${pasta}.trava`, JSON.stringify({ pid: 2 ** 22 - 1, maquina: null }));
+    db = await abrirBanco(pasta); await db.fechar(); db = null;
+    for (const env of [{}, { NOTAVEZ_DB: join(raiz, 'pasta-errada') }]) {
+      const r = backup(`vazio-${Object.keys(env).length}`, env);
+      assert.equal(r.codigo, 1, r.texto); assert.doesNotMatch(r.texto, /Backup concluído/);
+    }
+  } finally { await db?.fechar(); await rm(raiz, { recursive: true, force: true }); }
+});

@@ -77,10 +77,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error('Uso: node scripts/backup.mjs /backups/nova-pasta   (banco: DATABASE_URL ou NOTAVEZ_DB)');
     process.exitCode = 1;
   } else {
-    const { abrirBanco } = await import('../src/db/banco.js');
-    const db = await abrirBanco(process.env.NOTAVEZ_DB, { esquema: 'nunca' });
-    try { const r = await criarBackup(db, destino); console.log(`Backup concluído: ${Object.keys(r.arquivos).length} tabelas. Guarde a chave mestra separadamente.`); }
-    catch { console.error('Backup não concluído. Confira o banco, as permissões e se a pasta de destino é nova.'); process.exitCode = 1; }
-    finally { await db.fechar(); }
+    const { existsSync } = await import('node:fs');
+    const pasta = process.env.NOTAVEZ_DB;
+    let db = null;
+    try {
+      // Sem dizer qual banco, ou com a pasta errada, o Postgres embutido criaria um banco novo e o "backup" sairia vazio.
+      if (!process.env.DATABASE_URL && (!pasta || pasta === ':memory:' || !existsSync(pasta))) {
+        throw new Error(pasta ? `A pasta do banco não existe: ${pasta}` : 'Diga qual é o banco: DATABASE_URL (Postgres) ou NOTAVEZ_DB (pasta do banco embutido).');
+      }
+      const { abrirBanco } = await import('../src/db/banco.js');
+      db = await abrirBanco(pasta, { esquema: 'nunca' });
+      const r = await criarBackup(db, destino);
+      const tabelas = Object.keys(r.arquivos).length;
+      if (!r.arquivos.usuarios) throw new Error(`Este banco não é do Nota Sem Stress (${tabelas} tabelas, nenhuma de contas). A cópia em ${destino} não serve.`);
+      console.log(`Backup concluído: ${tabelas} tabelas, ${Object.values(r.arquivos).reduce((s, a) => s + (a.linhas || 0), 0)} linhas. Guarde a chave mestra separadamente.`);
+    } catch (e) {
+      console.error(`Backup NÃO concluído. ${e.code === 'BANCO_EM_USO' ? 'O servidor está usando o banco embutido: pare o serviço (systemctl stop notavez), faça o backup e ligue de novo.' : e.message}`);
+      process.exitCode = 1;
+    } finally { await db?.fechar(); }
   }
 }
