@@ -110,6 +110,12 @@ p { margin: var(--esp-2) 0; }
 .empresa-ativa .ctx-trocar { flex: none; font-size: var(--fs-13); font-weight: 600; color: var(--azul); border: 1px solid var(--borda); border-radius: 999px; padding: 4px 12px; }
 .empresa-ativa .ctx-setas { display: none; width: 18px; height: 18px; flex: none; fill: none; stroke: var(--texto-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 @media (max-width: 1023.98px) { .empresa-ativa.fora-da-empresa { display: none; } }
+/* Tela baixa (celular deitado, zoom alto): topo e empresa rolam com a página, senão sobra pouco para o conteúdo.
+   Só abaixo de 1024 px: acima disso a empresa mora na barra lateral. */
+@media (max-width: 1023.98px) and (max-height: 480px) {
+  html { scroll-padding-top: 8px; }
+  .topo, .empresa-ativa { position: static; }
+}
 
 /* Iniciais da empresa, na cor dela. */
 .avatar-empresa { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: var(--fs-13); font-weight: 700; letter-spacing: .02em; }
@@ -219,7 +225,8 @@ input::placeholder, textarea::placeholder { color: var(--texto-2); opacity: 1; }
 select { appearance: none; -webkit-appearance: none; padding-right: 40px; background-image: var(--seta); background-repeat: no-repeat; background-position: right 10px center; background-size: 20px; }
 textarea { min-height: 110px; resize: vertical; line-height: 1.45; }
 input:focus, select:focus, textarea:focus { border-color: var(--azul); outline: 2px solid var(--azul); outline-offset: 0; }
-input[type="checkbox"], input[type="radio"] { accent-color: var(--azul); }
+/* Caixas e rádios não são campos de texto: sem a altura, a largura e o preenchimento deles, ficam na linha do rótulo. */
+input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; min-height: 0; padding: 0; flex: none; accent-color: var(--azul); }
 [aria-invalid="true"] { border-color: var(--vermelho); }
 .erro-campo { color: var(--vermelho); font-size: var(--fs-14); margin: 6px 0 0; font-weight: 600; }
 .caixa { display: flex; gap: var(--esp-3); align-items: flex-start; font-weight: 400; font-size: var(--fs-16); margin: 14px 0; }
@@ -227,6 +234,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--azul); }
 .linha { display: flex; gap: var(--esp-3); } .linha > * { flex: 1; min-width: 0; }
 details { margin: var(--esp-3) 0; }
 summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2); font-weight: 600; color: var(--azul); cursor: pointer; }
+/* display:flex apaga o triângulo do navegador: sem uma seta, "Mais opções" parece um link. Fora os blocos que já desenham a sua. */
+summary::-webkit-details-marker { display: none; }
+details:not(.resumo-inicio, .cartao-pronto, .ia-trabalho) > summary::before { content: ''; flex: none; width: 7px; height: 7px; margin: 0 var(--esp-1) 0 2px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
+details[open]:not(.resumo-inicio, .cartao-pronto, .ia-trabalho) > summary::before { transform: rotate(135deg); }
 .campo.com-foco .arquivo-escolha .btn { outline: 3px solid var(--azul); outline-offset: 2px; }
 .arquivo-escolha { display: flex; align-items: center; gap: var(--esp-3); flex-wrap: wrap; }
 .arquivo-escolha .btn { width: auto; margin: 0; }
@@ -336,6 +347,8 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 /* Nota cancelada não vale nem soma: o valor aparece riscado (a situação "Cancelada" continua escrita ao lado). */
 .linha-nota.cancelada .ln-valor { color: var(--texto-2); font-weight: 500; text-decoration: line-through; }
 .ln-meta { flex: 0 1 auto; min-width: 0; max-width: 100%; color: var(--texto-2); font-size: var(--fs-14); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* No celular, documento, número e data não cabem numa linha: quebra em vez de cortar a data. */
+@media (max-width: 699.98px) { .linha-nota.com-doc .ln-meta { white-space: normal; } }
 .ln-meta > span:empty { display: none; }
 .ln-meta > span:not(:empty) + span:not(:empty)::before { content: " · "; }
 .ln-sit { flex: none; margin-left: auto; }
@@ -453,6 +466,8 @@ summary { min-height: 48px; display: flex; align-items: center; gap: var(--esp-2
 .passos { padding-left: 22px; } .passos li { margin: var(--esp-2) 0; }
 .acoes-par { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--esp-2); }
 .acoes-par .btn { margin: 0; padding-inline: var(--esp-2); white-space: nowrap; font-size: var(--fs-15); }
+.acoes-par .btn:only-child { grid-column: 1 / -1; }
+@media (max-width: 359.98px) { .acoes-par .btn { white-space: normal; } }
 .consulta-cnpj { font-size: var(--fs-15); margin: var(--esp-2) 0 var(--esp-3); }
 .consulta-cnpj dl { margin: var(--esp-2) 0 0; }
 .consulta-cnpj > .btn { width: auto; margin: 0 0 var(--esp-2); }
@@ -780,6 +795,8 @@ body[data-tela="assistente"] main { display: flex; flex-direction: column; }
 
 /* Caixa de mensagem: um campo só, com as ferramentas dentro */
 .ia-base { position: sticky; bottom: calc(var(--abas) + env(safe-area-inset-bottom)); z-index: 5; margin: 0 calc(-1 * var(--esp-2)); padding: var(--esp-2) var(--esp-2) var(--esp-1); background: linear-gradient(to bottom, transparent, var(--fundo) 14px); }
+/* No celular a caixa de mensagem cobre o fim da tela: o item que recebe foco para acima dela, e não escondido atrás. */
+@media (max-width: 1023.98px) { .ia-chat :is(a, button, summary, input) { scroll-margin-bottom: 96px; } }
 main .ia-compor { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: var(--esp-2); border: 1px solid var(--borda-campo); border-radius: 18px; background: var(--cartao); box-shadow: var(--sombra-2); }
 .ia-compor:focus-within { border-color: var(--azul); box-shadow: 0 0 0 1px var(--azul), var(--sombra-2); }
 .ia-entrada { width: 100%; min-height: 40px; max-height: 220px; resize: none; padding: var(--esp-2); border: 0; background: none; color: var(--texto); font: inherit; line-height: 1.5; }
@@ -899,8 +916,7 @@ main .ia-compor { display: flex; flex-direction: column; align-items: stretch; g
   .ia-lateral { display: flex; flex: none; width: 248px; position: sticky; top: 76px; height: calc(100dvh - 108px); }
   .ia-lateral .ia-historico { width: 100%; }
   .ia-lateral .ia-conversa a { line-height: 36px; font-size: var(--fs-14); }
-  .ia-lateral .ia-conversa-apagar { width: 36px; height: 36px; opacity: 0; }
-  .ia-lateral .ia-conversa:hover .ia-conversa-apagar, .ia-conversa-apagar:focus-visible { opacity: 1; }
+  .ia-lateral .ia-conversa-apagar { width: 36px; height: 36px; }
   .ia-coluna { max-width: 820px; margin: 0 auto; }
   .ia-usuario-corpo { max-width: 75%; }
   .ia-base { bottom: 0; padding-bottom: var(--esp-2); }
@@ -908,6 +924,12 @@ main .ia-compor { display: flex; flex-direction: column; align-items: stretch; g
   .ia-confirmar-acoes .btn-primario { flex-basis: auto; }
   main .ia-outra-acoes .btn { width: auto; min-width: 0; flex: none; }
   .ia-erro .btn { width: auto; min-width: 0; }
+}
+
+/* Só com mouse o botão de apagar pode ficar escondido até passar por cima: no toque ele sumiria, mas continuaria clicável. */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .ia-lateral .ia-conversa-apagar { opacity: 0; }
+  .ia-lateral .ia-conversa:hover .ia-conversa-apagar, .ia-lateral .ia-conversa-apagar:focus-visible { opacity: 1; }
 }
 
 /* Listas de notas: período (de/até) e download em lote (ZIP) */
@@ -948,7 +970,7 @@ main .ia-compor { display: flex; flex-direction: column; align-items: stretch; g
 .lote-empresa { padding: var(--esp-3); border-bottom: 1px solid var(--borda); display: flex; flex-direction: column; gap: var(--esp-2); }
 .lote-empresa:last-child { border-bottom: 0; }
 .lote-topo-empresa { display: flex; align-items: flex-start; gap: var(--esp-3); }
-.lote-topo-empresa > input[type="checkbox"] { width: 22px; height: 22px; margin: 2px 0 0; flex: none; }
+.lote-topo-empresa > input[type="checkbox"] { width: 24px; height: 24px; margin: 2px 0 0; flex: none; }
 .lote-identificacao { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lote-identificacao strong { overflow-wrap: anywhere; }
 .lote-identificacao .suave { overflow-wrap: anywhere; }
@@ -1123,15 +1145,34 @@ body.sem-abas .lote-acoes-finais, body.sem-empresa .lote-acoes-finais { bottom: 
 .nota-rodape { margin-top: var(--esp-4); }
 @media (min-width: 1024px) {
   .filtros-linha { grid-template-columns: minmax(0, 1fr) 240px; }
+  .linha-nfe:hover { background: var(--fundo-2); }
+}
+/* Entre 1024 e 1279 px a barra lateral não deixa espaço para as colunas fixas: mantém a linha em blocos, com a data. */
+@media (min-width: 1024px) and (max-width: 1279.98px) {
+  .linha-nfe .nfe-data { display: block; grid-column: 1 / -1; color: var(--texto-2); font-size: var(--fs-14); }
+  .linha-nfe .nfe-data::before { content: "Emissão: "; }
+}
+@media (min-width: 1280px) {
   .cab-nfe, .linha-nfe { display: grid; grid-template-columns: minmax(0, 1fr) 96px 250px 150px 120px; gap: 0 var(--esp-4); align-items: center; }
   .cab-nfe { padding: 0 var(--esp-4) var(--esp-1) calc(var(--esp-3) + 24px + var(--esp-2) + var(--esp-1)); font-size: var(--fs-13); color: var(--texto-2); font-weight: 600; }
   .cab-nfe > span:first-child { display: none; }
   .linha-nfe { min-height: 52px; padding-block: var(--esp-2); }
   .linha-nfe .nfe-data { display: block; color: var(--texto-2); font-size: var(--fs-14); }
   .linha-nfe .nfe-valor, .linha-nfe .marcadores, .linha-nfe .nfe-prazo { grid-column: auto; grid-row: auto; }
-  .linha-nfe:hover { background: var(--fundo-2); }
 }
 
 /* ---------- Salvar no OneDrive ---------- */
 .arvore-pastas { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--fs-13); line-height: 1.6; background: var(--fundo); border: 1px solid var(--borda);
   border-radius: var(--raio-controle); padding: var(--esp-3); overflow-x: auto; white-space: pre; margin: var(--esp-2) 0; }
+
+/* ---------- Toque: alvos de 44 px (com mouse, os controles seguem compactos) ---------- */
+@media (pointer: coarse) {
+  .faixa-versao button, .ia-mais, .ia-copiar, .em-campo, .erro-item .erro-corrigir,
+  .lote-regime-linha select, .ia-historico-busca { min-height: 44px; }
+  .lote-fechar { min-width: 44px; min-height: 44px; }
+  .ia-lateral .ia-conversa a { line-height: 44px; }
+  .ia-lateral .ia-conversa-apagar { width: 44px; height: 44px; }
+  /* O × do anexo continua pequeno para não engordar o chip: só a área de toque cresce (28 + 8 de cada lado). */
+  .ia-anexo-remover { position: relative; }
+  .ia-anexo-remover::after { content: ""; position: absolute; inset: -8px; }
+}

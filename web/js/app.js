@@ -375,6 +375,8 @@ function atualizarOnline() {
     .catch((e) => { if (!(e instanceof ErroApi && e.status === 0) && !estado.conta) ir('/entrar'); });
 }
 
+// O roteador é por hash: seguir "#conteudo" trocaria de tela e apagaria o formulário. Só leva o foco ao conteúdo.
+document.querySelector('.pular').addEventListener('click', (e) => { e.preventDefault(); document.getElementById('conteudo').focus(); });
 document.getElementById('empresa-ativa').addEventListener('click', abrirTroca);
 document.getElementById('voltar').addEventListener('click', () => {
   // Navegadores sem a API de navegação: o botão Voltar do app também devolve a posição da lista.

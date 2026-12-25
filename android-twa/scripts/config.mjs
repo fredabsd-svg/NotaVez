@@ -67,7 +67,7 @@ export function makeArtifacts(config) {
     appVersion: config.versionName,
     appVersionCode: config.versionCode,
     minSdkVersion: 23,
-    orientation: 'portrait',
+    orientation: 'any',
     fallbackType: 'customtabs',
     features: {},
     alphaDependencies: { enabled: false },
