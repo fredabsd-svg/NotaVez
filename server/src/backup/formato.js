@@ -23,9 +23,12 @@ export const EXTENSAO = '.nsbackup';
 export const KDF_PADRAO = Object.freeze({ nome: 'scrypt', N: 2 ** 15, r: 8, p: 1 });
 export const SENHA_MINIMA = 10;
 export const MAX_ARQUIVO = 150 * 1024 * 1024;   // arquivo inteiro (texto)
-// Conteúdo descompactado. Ele vira texto e objetos de uma vez na memória, e quem envia o arquivo escolhe o que há
-// dentro: o teto e o limite de itens impedem que poucos KB derrubem o servidor. Contas grandes: aumente os dois.
-export const MAX_CONTEUDO = Number(process.env.NOTAVEZ_BACKUP_MAX_MB || 128) * 1024 * 1024;
+// Conteúdo descompactado (abaixo do limite de texto do V8, 512 MB). Ele vira texto e objetos de uma vez na memória, e
+// quem envia o arquivo escolhe o que há dentro: o limite de itens e a razão de compressão impedem que poucos KB
+// derrubem o servidor, sem tirar o backup de um escritório grande (cerca de 3 a 5 KB por nota, comprimidos perto de 8:1).
+export const MAX_CONTEUDO = Math.min(Number(process.env.NOTAVEZ_BACKUP_MAX_MB || 400), 500) * 1024 * 1024;
+export const RAZAO_LIVRE = 64 * 1024 * 1024; // até aqui qualquer compressão passa
+export const RAZAO_MAXIMA = 40;
 export const MAX_ITENS = Number(process.env.NOTAVEZ_BACKUP_MAX_ITENS || 4_000_000);
 
 export const sha256 = (dados) => createHash('sha256').update(dados).digest('hex');
@@ -112,7 +115,7 @@ export function lerCabecalho(texto) {
     && Number.isInteger(cab.conteudo.comprimido) && /^[0-9a-f]{64}$/.test(cab.conteudo.sha256 || '')
     && ehB64(cab.verificador, 16) && ehB64(tag, 16) && ehB64(dados) && typeof cab.criadoEm === 'string' && Number.isInteger(cab.esquema);
   if (!ok) throw erro(422, CORROMPIDO, 'BACKUP_CORROMPIDO');
-  if (cab.conteudo.bytes > MAX_CONTEUDO) throw erro(413, 'Os dados deste backup passam do tamanho que este servidor consegue abrir.', 'BACKUP_GRANDE');
+  if (cab.conteudo.bytes > MAX_CONTEUDO || (cab.conteudo.bytes > RAZAO_LIVRE && cab.conteudo.bytes > cab.conteudo.comprimido * RAZAO_MAXIMA)) throw erro(413, 'Os dados deste backup passam do tamanho que este servidor consegue abrir.', 'BACKUP_GRANDE');
   const cifrado = Buffer.from(dados, 'base64');
   if (cifrado.length !== cab.conteudo.comprimido) throw erro(422, CORROMPIDO, 'BACKUP_CORROMPIDO');
   return { cabecalho: cab, tag: Buffer.from(tag, 'base64'), cifrado };
@@ -133,7 +136,7 @@ export async function abrirArquivo(texto, senha) {
     comprimido = Buffer.concat([d.update(cifrado), d.final()]);
   } catch { throw erro(422, CORROMPIDO, 'BACKUP_CORROMPIDO'); }
   let bruto;
-  try { bruto = gunzipSync(comprimido, { maxOutputLength: MAX_CONTEUDO }); } catch { throw erro(422, CORROMPIDO, 'BACKUP_CORROMPIDO'); }
+  try { bruto = gunzipSync(comprimido, { maxOutputLength: Math.max(1, cab.conteudo.bytes) }); } catch { throw erro(422, CORROMPIDO, 'BACKUP_CORROMPIDO'); }
   if (bruto.length !== cab.conteudo.bytes || sha256(bruto) !== cab.conteudo.sha256) throw erro(422, CORROMPIDO, 'BACKUP_CORROMPIDO');
   if (contarItens(bruto) > MAX_ITENS) throw erro(413, 'Os dados deste backup passam do tamanho que este servidor consegue abrir.', 'BACKUP_GRANDE');
   return { cabecalho: cab, conteudo: bruto.toString('utf8') };

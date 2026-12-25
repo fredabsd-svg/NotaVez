@@ -91,6 +91,21 @@ test('A052: criar, baixar e restaurar pedem a senha da conta; conta só com gov.
   assert.equal((await api('POST', '/api/backup', { senha: SENHA })).status, 403);
 });
 
+test('A052: em https (cookie __Host-) o backup criado e o do histórico são baixados depois da senha', async () => {
+  const { config } = await import('../src/config.js');
+  const antes = config.cookieSeguro;
+  config.cookieSeguro = true;
+  try {
+    const { api } = await conta('https@exemplo.test');
+    const b = await gerar(api);
+    assert.equal((await api('GET', `/api/backup/${b.id}/partes/0`)).status, 200);
+    await app.ctx.db.run('UPDATE sessoes SET backup_liberado = NULL');
+    assert.equal((await api('GET', `/api/backup/${b.id}/partes/0`)).status, 403);
+    certo(await api('POST', `/api/backup/${b.id}/liberar`, { senhaConta: CONTA }));
+    assert.equal((await api('GET', `/api/backup/${b.id}/partes/0`)).status, 200);
+  } finally { config.cookieSeguro = antes; }
+});
+
 test('A052: senha errada muitas vezes bloqueia as tentativas', async () => {
   const { api } = await conta('forca@exemplo.test', '45723174000110');
   for (let i = 0; i < 9; i++) assert.equal((await api('POST', '/api/backup/x/liberar', { senhaConta: 'errada-errada' })).status, 403);
@@ -129,7 +144,12 @@ test('A015: arquivo pequeno cheio de itens é recusado antes de virar objetos', 
   const denso = `[${'1,'.repeat(formato.MAX_ITENS)}1]`;
   await assert.rejects(formato.criarArquivo(denso, SENHA, { criadoEm: 'x', app: 'x', esquema: 1 }), (e) => e.extra.codigo === 'BACKUP_GRANDE');
   assert.equal(formato.contarItens(Buffer.from('{"a":"[1\\u002c2]"}')), 3, 'vírgula escrita como \\u002c também conta');
-  assert.ok(formato.MAX_CONTEUDO <= 128 * 1024 * 1024);
+  // Poucos KB que virariam centenas de MB: recusado pelo cabeçalho, e um cabeçalho que mente não passa do que declarou.
+  const bomba = await formato.criarArquivo(`"${'a'.repeat(formato.RAZAO_LIVRE)}"`, SENHA, { criadoEm: 'x', app: 'x', esquema: 1 });
+  assert.ok(bomba.bytes < 200_000);
+  assert.throws(() => formato.lerCabecalho(bomba.texto), (e) => e.extra.codigo === 'BACKUP_GRANDE');
+  // O backup de um escritório grande continua cabendo (400 MB de conteúdo são dezenas de milhares de notas).
+  assert.ok(formato.MAX_CONTEUDO >= 400 * 1024 * 1024);
 });
 
 test('A016: restaurações que falham não apagam o backup de segurança que se tenta restaurar', async () => {

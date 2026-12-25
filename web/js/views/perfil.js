@@ -387,7 +387,7 @@ export async function tela(_params, query = {}) {
     h('button', {
       class: 'btn btn-texto btn-perigo', type: 'button',
       onclick: async () => {
-        if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado notas à Receita. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados. Se a busca de NF-e foi ativada, o certificado enviado à ACBr continua lá: para pedir a remoção, veja a página de privacidade.`)) return;
+        if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado, cancelado ou mandado por e-mail nenhuma nota pelo app. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados. Se a busca de NF-e foi ativada, o certificado enviado à ACBr continua lá: para pedir a remoção, veja a página de privacidade.`)) return;
         try {
           if (estado.conta?.prestadorId !== idEmpresa) return;
           await api('DELETE', `/api/empresas/${idEmpresa}`);

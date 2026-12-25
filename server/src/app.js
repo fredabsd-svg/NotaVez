@@ -122,6 +122,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
       // Tarefas agendadas: sem sessão, mas só com o segredo do Cron (conferido na própria rota).
       || (req.method === 'GET' && rota.startsWith('/api/cron/'));
     const sessao = lerSessao(req.cookies, config.cookieSeguro);
+    req.tokenSessao = sessao.token; // as rotas usam este: o nome do cookie muda em https
     req.usuario = await auth.usuarioDaSessao(sessao.token, { antigo: sessao.antigo });
     // Renovação, ou sessão ainda com o nome antigo do cookie: (re)envia no nome atual.
     if (req.usuario && (req.usuario.renovada || sessao.antigo)) {

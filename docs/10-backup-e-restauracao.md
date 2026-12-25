@@ -42,7 +42,7 @@ Um JSON com cabeçalho legível e conteúdo cifrado:
   3. O manifesto interno traz quantidade de linhas e SHA-256 de cada tabela.
   4. O SHA-256 do arquivo inteiro é guardado no servidor e conferido no aparelho a cada download e envio.
 - **Senha errada × arquivo corrompido:** o verificador (HMAC da chave derivada) distingue os dois casos sem decifrar nada.
-- **Limites defensivos:** arquivo de até 150 MB, conteúdo descompactado de até 128 MB (`NOTAVEZ_BACKUP_MAX_MB`) e até 4 milhões de itens no JSON (`NOTAVEZ_BACKUP_MAX_ITENS`), contra arquivo pequeno que ocupa gigabytes na memória. Parâmetros de custo fora da faixa são recusados antes de derivar a chave (proteção contra negação de serviço).
+- **Limites defensivos:** arquivo de até 150 MB, conteúdo descompactado de até 400 MB (`NOTAVEZ_BACKUP_MAX_MB`, no máximo 500), recusado se passar de 64 MB e de 40 vezes o tamanho comprimido (um backup real fica perto de 8 vezes), e até 4 milhões de itens no JSON (`NOTAVEZ_BACKUP_MAX_ITENS`), contra arquivo pequeno que ocupa gigabytes na memória. Parâmetros de custo fora da faixa são recusados antes de derivar a chave (proteção contra negação de serviço).
 
 ## 4. Criar backup
 

@@ -5,7 +5,7 @@ import { rascunho as lerRascunho, cliente as lerCliente, valorDecimal } from '..
 import { formatarDocumento, somenteDigitos, normalizarCnpj } from '../util/documentos.js';
 import { ErroApp, naoEncontrado, invalido } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
-import { hojeBrasilia } from '../fiscal/dps.js';
+import { hojeBrasilia, diaBrasilia } from '../fiscal/dps.js';
 import { buscarMunicipios, buscarServicos, municipio, servicoNacional } from '../fiscal/tabelas.js';
 import { opcoesIbsCbs, inicioObrigatoriedade } from '../fiscal/ibscbs.js';
 import { escolherPacote } from '../fiscal/regras/index.js';
@@ -596,7 +596,7 @@ export function criarFerramentas(ctx) {
       const p = await empresa(a);
       if (!nfeRecebidas) throw new ErroApp(409, 'A busca de NF-e recebidas não está disponível neste servidor.');
       const r = await nfeRecebidas.listar(p, { situacao: a.situacao || 'pendentes', vence: a.venceEmDias ?? null, busca: a.busca || '', porPagina: LIMITE_LISTA });
-      return { total: r.total, totais: r.totais, notas: r.notas.map((n) => ({ emitente: n.emitente?.nome, cnpjEmitente: n.emitente?.documento, numero: n.numero, serie: n.serie, emissao: String(n.dataEmissao || '').slice(0, 10), valor: n.valor, situacao: n.situacao, diasRestantes: n.diasRestantes ?? null, chaveAcesso: n.chaveAcesso })),
+      return { total: r.total, totais: r.totais, notas: r.notas.map((n) => ({ emitente: n.emitente?.nome, cnpjEmitente: n.emitente?.documento, numero: n.numero, serie: n.serie, emissao: diaBrasilia(n.dataEmissao), valor: n.valor, situacao: n.situacao, diasRestantes: n.diasRestantes ?? null, chaveAcesso: n.chaveAcesso })),
         observacao: 'Se a lista estiver vazia, a busca de NF-e pode não estar ativada nesta empresa (Tomadas › NF-e).' };
     },
 

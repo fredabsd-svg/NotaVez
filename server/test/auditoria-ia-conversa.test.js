@@ -232,3 +232,11 @@ test('N-ia-conversa-2: ligar a emissão autônoma ou trocar o endereço pede a s
   // Já ligada e mesmo endereço: salvar de novo não pede.
   assert.equal((await c.api('PUT', '/api/ia/config', { ...endereco, chave: '', emissaoAutonoma: true })).status, 200);
 });
+
+test('datas para o modelo saem no dia de Brasília, e data pura não recua', async () => {
+  const { diaBrasilia } = await import('../src/fiscal/dps.js');
+  assert.equal(diaBrasilia('2027-01-01T01:30:00Z'), '2026-12-31');
+  assert.equal(diaBrasilia('2026-12-31T22:30:00-03:00'), '2026-12-31');
+  assert.equal(diaBrasilia('2026-12-10'), '2026-12-10');
+  assert.equal(diaBrasilia(null), '');
+});

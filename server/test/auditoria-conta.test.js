@@ -228,6 +228,15 @@ test('em https o cookie de sessão é __Host-; sessão antiga migra e a nova nã
   } finally { config.cookieSeguro = antes; }
 }));
 
+// Em https o nome do cookie muda: uma rota que o leia pelo nome antigo funciona nos testes e falha só em produção.
+test('nenhuma rota lê o cookie da sessão pelo nome: todas usam req.tokenSessao', async () => {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const raiz = new URL('../src/', import.meta.url);
+  for (const f of (await readdir(raiz, { recursive: true })).filter((x) => x.endsWith('.js') && !x.endsWith('security/autenticacao.js'))) {
+    assert.doesNotMatch(await readFile(new URL(f, raiz), 'utf8'), /cookies\??\.?\[(COOKIE|'nv_sessao')\]|cookies\.nv_sessao/, f);
+  }
+});
+
 test('editar rascunho e mexer em serviços fica na trilha, sem uma linha por toque', async () => comApp(async (app, db) => {
   const n = await cadastrar(app, 'trilha@exemplo.test');
   const p = await n.pedir('PUT', '/api/perfil', { tipoDocumento: 'CNPJ', documento: '11222333000181', nome: 'Empresa Teste', municipioIbge: '1721000', opSimpNac: '2' });

@@ -1,5 +1,5 @@
 import { formatarDocumento } from '../util/documentos.js';
-import { COOKIE, nomeCookie, lerSessao, opcoesCookie } from '../security/autenticacao.js';
+import { COOKIE, nomeCookie, opcoesCookie } from '../security/autenticacao.js';
 import { auditar } from '../security/auditoria.js';
 import { excluirConta } from '../conta/exclusao.js';
 import { config } from '../config.js';
@@ -8,7 +8,6 @@ import { ErroApp } from '../util/erros.js';
 export async function rotasConta(app) {
   const { auth, db } = app.ctx;
   const gravarCookie = (reply, token, lembrar = true) => reply.setCookie(nomeCookie(config.cookieSeguro), token, opcoesCookie(lembrar, config.cookieSeguro));
-  const tokenDaSessao = (req) => lerSessao(req.cookies, config.cookieSeguro).token;
   // O prefixo __Host- exige secure também para apagar; o nome antigo é apagado junto.
   const apagarSessao = (reply) => {
     reply.clearCookie(nomeCookie(config.cookieSeguro), { path: '/', secure: config.cookieSeguro });
@@ -45,7 +44,7 @@ export async function rotasConta(app) {
     return { ok: true, usuarioId };
   });
   app.post('/sair', async (req, reply) => {
-    await auth.sair(tokenDaSessao(req));
+    await auth.sair(req.tokenSessao);
     apagarSessao(reply);
     return { ok: true };
   });
@@ -69,19 +68,19 @@ export async function rotasConta(app) {
   // Trocar a senha estando logado: pede a atual, encerra as outras sessões e devolve um código de recuperação novo.
   app.post('/senha', async (req, reply) => {
     await auth.reautenticar(req.usuario.id, req.body?.senhaAtual, req.ip, 'Senha atual incorreta. Nada foi alterado.', 'senha');
-    const codigoRecuperacao = await auth.alterarSenha(req.usuario.id, req.body?.senhaNova, tokenDaSessao(req));
+    const codigoRecuperacao = await auth.alterarSenha(req.usuario.id, req.body?.senhaNova, req.tokenSessao);
     gravarAparelho(reply, auth.nomeCookieAparelho(req.usuario.id), await auth.marcarAparelho(req.usuario.id));
     await auditar(db, { usuarioId: req.usuario.id, acao: 'conta.senha_alterada', ip: req.ip });
     return { ok: true, codigoRecuperacao };
   });
-  app.get('/sessoes', async (req) => ({ sessoes: await auth.sessoes(req.usuario.id, tokenDaSessao(req)) }));
+  app.get('/sessoes', async (req) => ({ sessoes: await auth.sessoes(req.usuario.id, req.tokenSessao) }));
   app.delete('/sessoes', async (req) => {
-    const encerradas = await auth.encerrarSessoes(req.usuario.id, tokenDaSessao(req));
+    const encerradas = await auth.encerrarSessoes(req.usuario.id, req.tokenSessao);
     await auditar(db, { usuarioId: req.usuario.id, acao: 'conta.sessoes_encerradas', detalhes: { quantidade: encerradas }, ip: req.ip });
     return { encerradas };
   });
   app.delete('/sessoes/:id', async (req) => {
-    if (!await auth.encerrarSessoes(req.usuario.id, tokenDaSessao(req), String(req.params.id))) throw new ErroApp(404, 'Esta sessão já não está aberta. Atualize a tela.');
+    if (!await auth.encerrarSessoes(req.usuario.id, req.tokenSessao, String(req.params.id))) throw new ErroApp(404, 'Esta sessão já não está aberta. Atualize a tela.');
     await auditar(db, { usuarioId: req.usuario.id, acao: 'conta.sessoes_encerradas', detalhes: { quantidade: 1 }, ip: req.ip });
     return { encerradas: 1 };
   });

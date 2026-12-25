@@ -3,7 +3,7 @@
 //    conhecimento de contabilidade fiscal e de NFS-e;
 //  - VARIÁVEL (montada a cada mensagem): data, modo de emissão e os parâmetros da conta e da
 //    empresa aberta, lidos do próprio emissor.
-import { hojeBrasilia } from '../fiscal/dps.js';
+import { hojeBrasilia, diaBrasilia } from '../fiscal/dps.js';
 import { municipio, versoesTabelas } from '../fiscal/tabelas.js';
 import { escolherPacote, pacotes } from '../fiscal/regras/index.js';
 import { formatarDocumento } from '../util/documentos.js';
@@ -69,7 +69,7 @@ export async function montarContexto({ ctx, usuario, empresa, emissaoAutonoma, p
     l.push('', '## Empresa aberta no app', ...parametrosEmpresa(empresa));
     const cert = await repo.certificadoEmissao(empresa);
     const c = certPublico(cert);
-    l.push(`- Certificado para emitir: ${c ? `${c.procurador ? 'do escritório (procurador)' : 'da empresa'}, titular ${c.titular || '?'}, válido até ${String(c.validoAte || '').slice(0, 10)}` : 'NENHUM'}`);
+    l.push(`- Certificado para emitir: ${c ? `${c.procurador ? 'do escritório (procurador)' : 'da empresa'}, titular ${c.titular || '?'}, válido até ${diaBrasilia(c.validoAte)}` : 'NENHUM'}`);
     try {
       const eleg = await elegibilidadeDe(emissao, empresa, cert);
       l.push(`- Pode emitir pelo app agora: ${eleg.podeEmitir ? 'sim' : 'NÃO'}`);
@@ -77,7 +77,7 @@ export async function montarContexto({ ctx, usuario, empresa, emissaoAutonoma, p
       for (const i of eleg.itens.filter((x) => x.aviso)) l.push(`  • Aviso: ${i.aviso}`);
     } catch { l.push('- Pode emitir: não foi possível conferir agora (use contexto_empresa).'); }
     const rec = await situacaoReceita(repo, empresa);
-    if (rec.recusadaEm) l.push(`- A Receita recusou a última consulta em ${rec.recusadaEm.slice(0, 10)}: ${rec.recusaMotivo || ''}`);
+    if (rec.recusadaEm) l.push(`- A Receita recusou a última consulta em ${diaBrasilia(rec.recusadaEm)}: ${rec.recusaMotivo || ''}`);
     const { pacote } = escolherPacote({ opSimpNac: empresa.opSimpNac, competencia: hoje });
     if (pacote) l.push(`- Pacote de regras para hoje: ${pacote.id} — ${pacote.descricao}`);
     const pn = await painelDe(repo, empresa, hoje);

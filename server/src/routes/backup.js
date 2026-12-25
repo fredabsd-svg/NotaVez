@@ -1,7 +1,6 @@
 // Backup e restauração da conta (Conta › Backup e Restauração). Tudo exige sessão e só enxerga a própria conta.
 // Arquivos grandes andam em partes de ~1,9 MB (o limite da Vercel é 4,5 MB por requisição).
 import { criarServicoBackup } from '../backup/servico.js';
-import { COOKIE } from '../security/autenticacao.js';
 import { ErroApp } from '../util/erros.js';
 
 export async function rotasBackup(app, { sondasBackup } = {}) {
@@ -13,7 +12,7 @@ export async function rotasBackup(app, { sondasBackup } = {}) {
   const exigirSenha = async (req) => { if (await auth.temSenha(u(req))) await auth.confirmarSenha(u(req), req.body?.senhaConta, req.ip); };
   // A liberação é comodidade (baixar em seguida sem repetir a senha): se ela falhar, o que foi feito continua feito. Um
   // erro aqui faria a tela dizer que um backup ou uma restauração concluídos não aconteceram.
-  const liberar = (req, id) => auth.liberarBackup(req.cookies[COOKIE], id).catch((e) => req.log.error(e));
+  const liberar = (req, id) => auth.liberarBackup(req.tokenSessao, id).catch((e) => req.log.error(e));
 
   app.get('/', async (req) => ({ ...(await backup.listar(u(req))), pedeSenhaConta: await auth.temSenha(u(req)) }));
 
@@ -38,7 +37,7 @@ export async function rotasBackup(app, { sondasBackup } = {}) {
   app.get('/:id/partes/:n', async (req, reply) => {
     await limites.consumir(`backup-partes:${u(req)}`, 3000, 3600_000);
     // Backup de outra conta continua "não encontrado", e o que não tem mais arquivo, "removido" (nada a proteger).
-    if (await auth.temSenha(u(req)) && !await auth.backupLiberado(req.cookies[COOKIE], req.params.id) && await backup.situacao(u(req), req.params.id) === 'guardado') {
+    if (await auth.temSenha(u(req)) && !await auth.backupLiberado(req.tokenSessao, req.params.id) && await backup.situacao(u(req), req.params.id) === 'guardado') {
       throw new ErroApp(403, 'Para baixar este backup, informe a senha da sua conta.', { codigo: 'BACKUP_SENHA_CONTA' });
     }
     const texto = await backup.parte(u(req), req.params.id, req.params.n);
