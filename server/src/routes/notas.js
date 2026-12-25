@@ -4,6 +4,7 @@ import { servicoNacional, municipio } from '../fiscal/tabelas.js';
 import { ambientesSefin, config } from '../config.js';
 import { gerarDanfse } from '../fiscal/danfse/index.js';
 import { formatarDocumento } from '../util/documentos.js';
+import { caractereRecusado } from '../util/texto.js';
 import { ErroApp, naoEncontrado, invalido } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
 import { exigirPrestador, perfilPublico } from './perfil.js';
@@ -393,6 +394,8 @@ export async function rotasNotas(app) {
     if (!MOTIVOS_SUBSTITUICAO[cMotivo]) erros.cMotivo = 'Escolha o motivo da substituição.';
     if (cMotivo === '99' && xMotivo.length < 15) erros.xMotivo = 'Explique o motivo com pelo menos 15 caracteres.';
     if (xMotivo && (xMotivo.length < 15 || xMotivo.length > 255)) erros.xMotivo = 'A descrição do motivo tem de 15 a 255 caracteres.';
+    const recusado = caractereRecusado(xMotivo);
+    if (recusado) erros.xMotivo = `O caractere "${recusado}" não é aceito pela Receita. Apague ou troque por texto comum.`;
     if (Object.keys(erros).length) throw invalido('Confira o pedido de substituição.', erros);
     const substituicao = { notaId: o.id, chave: o.chaveAcesso, nNfse: o.nNfse || null, cMotivo, xMotivo: xMotivo || null };
     // Já existe um rascunho substituindo esta nota: reaproveita (atualiza o motivo) em vez de criar outro.

@@ -57,6 +57,14 @@ const CHAVE_RESUMO = 'notavez:inicio:resumo-aberto';
 const resumoAbertoSalvo = () => { try { return localStorage.getItem(CHAVE_RESUMO) === '1'; } catch { return false; } };
 const guardarResumoAberto = (v) => { try { localStorage.setItem(CHAVE_RESUMO, v ? '1' : '0'); } catch { /* sem armazenamento: só não lembra */ } };
 
+// Fim das regras que o app conhece: avisado com antecedência, à parte dos alertas do dia.
+function avisoDasRegras(a) {
+  if (!a) return null;
+  return h('p', { class: 'cartao cartao-alerta', role: 'note' }, a.jaBloqueia
+    ? `O app ainda não emite notas com competência a partir de ${data(a.desde)}: falta uma atualização. Para essas, use o Emissor Nacional. Competências até ${data(a.ate)} continuam saindo.`
+    : `A partir de ${data(a.desde)}, as regras das notas mudam. O app só vai emitir notas dessa competência depois de uma atualização. Se ela não chegar a tempo, use o Emissor Nacional.`);
+}
+
 // Percentual do limite anual do MEI já emitido por aqui (null quando não se aplica).
 function pctLimiteMei(dados) {
   const pn = dados.painel;
@@ -197,6 +205,7 @@ export async function tela() {
     titulo: 'Início', aba: 'inicio',
     node: h('div', {},
       h('p', { class: 'suave', style: 'margin-top:0' }, [regime, p.municipio ? `${p.municipio.nome} - ${p.municipio.uf}` : null].filter(Boolean).join(' · ')),
+      avisoDasRegras(dados.avisoRegras),
       // Um único alerta por vez, do mais urgente ao menos urgente.
       dados.pendentes
         ? h('a', { class: 'alerta-linha', href: '#/notas?situacao=pendente', role: 'alert' },

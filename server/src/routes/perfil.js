@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { resumoNota } from './notas.js';
 import { hojeBrasilia } from '../fiscal/dps.js';
 import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
+import { avisoFimDasRegras } from '../fiscal/regras/vigencia.js';
 import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 export function exigirPrestador(req) {
@@ -107,11 +108,14 @@ export function lerPerfil(b = {}, { ambienteAtual } = {}) {
     if (iss !== null && (Number.isNaN(iss) || iss <= 0 || iss > 5)) erros.aliqIss = 'A alíquota do ISS deve ficar entre 0 e 5% (regra E0595).';
     fiscalNO.aliqIss = iss !== null && !Number.isNaN(iss) ? iss.toFixed(2) : null;
   }
+  // O leiaute da DPS exige de 6 a 20 dígitos: telefone incompleto faria toda emissão falhar.
+  const fone = somenteDigitos(b.fone).slice(0, 20);
+  if (fone && fone.length < 6) erros.fone = 'Telefone incompleto. Informe DDD e número, ou deixe em branco.';
   if (Object.keys(erros).length) throw invalido('Confira os dados do perfil.', erros);
   return {
     tipoDocumento: doc.tipo, documento: doc.numero, nome: String(b.nome || '').trim().slice(0, 300), municipioIbge: String(b.municipioIbge),
     opSimpNac: String(b.opSimpNac), regEspTrib: '0', inscricaoMunicipal: String(b.inscricaoMunicipal || '').trim().slice(0, 15) || null,
-    email: String(b.email || '').trim().slice(0, 80) || null, fone: somenteDigitos(b.fone).slice(0, 20) || null, serieDps: serie, ambiente,
+    email: String(b.email || '').trim().slice(0, 80) || null, fone: fone || null, serieDps: serie, ambiente,
     fiscal: meEpp
       ? { regApTribSN: String(b.regApTribSN), pTotTribSN: pTot.toFixed(2), aliqIssSN: aliq !== null ? aliq.toFixed(2) : null }
       : naoOptante ? fiscalNO : {},
@@ -247,6 +251,8 @@ export async function rotasPerfil(app) {
       rejeitadas: porSituacao.rejeitada || 0,
       emitidas: porSituacao.emitida || 0,
       painel,
+      // Competências além das regras atuais dependem de atualização do app: avisa antes.
+      avisoRegras: avisoFimDasRegras(hojeBrasilia()),
       // As mais recentes de qualquer situação, para a lista curta do Início.
       recentes: await Promise.all(recentes.map((n) => resumoNota(repo, p, n))),
     };

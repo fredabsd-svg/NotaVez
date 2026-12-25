@@ -5,6 +5,10 @@ import { municipio, servicoNacional } from '../tabelas.js';
 import { cnpjValido, cpfValido } from '../../util/documentos.js';
 import { caractereRecusado } from '../../util/texto.js';
 
+const dataExiste = (iso) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;
+};
 const temAlgumCampo = (en) => ['cep', 'municipioIbge', 'logradouro', 'numero', 'bairro', 'complemento'].some((k) => (en?.[k] || '').trim?.());
 export const enderecoCompleto = (en) => !!en && /^\d{8}$/.test(en.cep || '') && /^\d{7}$/.test(en.municipioIbge || '')
   && !!(en.logradouro || '').trim() && !!(en.numero || '').trim() && !!(en.bairro || '').trim();
@@ -69,9 +73,13 @@ export function validarComum({ prestador, nota, hoje }) {
 
   if (prestador.tipoDocumento !== 'CNPJ' || !cnpjValido(prestador.documento)) add('perfil.cnpj', 'O CNPJ do perfil está inválido.', 'E0080');
   if (!municipio(prestador.municipioIbge)) add('perfil.municipio', 'Informe no perfil o município do seu CNPJ.', 'E0084');
+  // Cadastro antigo com telefone incompleto: o leiaute exige de 6 a 20 dígitos.
+  if (prestador.fone && !/^\d{6,20}$/.test(prestador.fone)) add('perfil.fone', 'O telefone da empresa está incompleto. Em Dados da empresa, complete com DDD e número ou apague.', 'XSD');
 
   // Competência (E0015: não pode ser futura).
   if (!/^\d{4}-\d{2}-\d{2}$/.test(nota.competencia || '')) add('competencia', 'Informe a data da competência (quando o serviço foi prestado).', 'XSD');
+  // Dia que não existe no calendário (31/11, 29/02 fora de bissexto): só o XSD reclamaria, depois de reservar o número.
+  else if (!dataExiste(nota.competencia)) add('competencia', 'Esta data não existe no calendário. Confira o dia e o mês.', 'XSD');
   else if (nota.competencia > hoje) add('competencia', 'A competência não pode ser uma data futura.', 'E0015');
 
   const v = Number(nota.valor);
@@ -124,9 +132,12 @@ export function validarComum({ prestador, nota, hoje }) {
   const enderecoTexto = (en) => [en?.logradouro, en?.numero, en?.complemento, en?.bairro].filter(Boolean).join(' ');
   for (const [campo, onde, texto] of [['descricao', 'na descrição', desc],
     ...(tomadorIdentificado(t) ? [['tomador.nome', 'no nome do cliente', t.nome], ['tomador.endereco', 'no endereço do cliente', enderecoTexto(t.endereco)]] : []),
-    ['obra', 'no endereço da obra ou do imóvel', enderecoTexto(nota.obra?.endereco)]]) {
+    ['obra', 'no endereço da obra ou do imóvel', enderecoTexto(nota.obra?.endereco)],
+    ['substituicao', 'no motivo da substituição', nota.substituicao?.xMotivo]]) {
     const c = caractereRecusado(texto);
-    if (c) add(campo, `O caractere "${c}" ${onde} não é aceito pela Receita. Apague ou troque por texto comum.`, 'XSD');
+    // O motivo não se edita na nota: a saída é pedir a substituição de novo, que atualiza este rascunho.
+    const comoCorrigir = campo === 'substituicao' ? 'Abra a NFS-e original, toque em Substituir de novo e escreva o motivo sem ele.' : 'Apague ou troque por texto comum.';
+    if (c) add(campo, `O caractere "${c}" ${onde} não é aceito pela Receita. ${comoCorrigir}`, 'XSD');
   }
   return e;
 }

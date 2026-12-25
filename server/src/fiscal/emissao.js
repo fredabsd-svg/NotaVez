@@ -18,6 +18,7 @@ import { avaliarElegibilidade } from './elegibilidade.js';
 import { explicar, explicarPorProcuracao, MOTIVOS_NAO_ENVIADA, DPS_DE_OUTRO_SISTEMA } from './mensagens.js';
 import { mesmaDps } from './conferencia.js';
 import { ErroApp, invalido } from '../util/erros.js';
+import { caractereRecusado } from '../util/texto.js';
 
 
 // Transição da NT 009: dois leiautes com a mesma versão "1.01". O preferido vem da data de troca do ambiente
@@ -43,7 +44,7 @@ export const esquecerLeiautesAceitos = () => leiauteAceito.clear();
 const travas = new Set(); // evita dois envios simultâneos da mesma nota neste processo
 
 export function lerNfse(xml) {
-  const p = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false });
+  const p = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, htmlEntities: true });
   const doc = p.parse(xml);
   const inf = doc?.NFSe?.infNFSe;
   if (!inf) return null;
@@ -263,6 +264,8 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
       const erros = {};
       if (!MOTIVOS_CANCELAMENTO[cMotivo]) erros.cMotivo = 'Escolha o motivo do cancelamento.';
       if (motivo.length < 15 || motivo.length > 255) erros.xMotivo = 'Explique o motivo com 15 a 255 caracteres.';
+      const recusado = caractereRecusado(motivo);
+      if (recusado) erros.xMotivo = `O caractere "${recusado}" não é aceito pela Receita. Apague ou troque por texto comum.`;
       if (Object.keys(erros).length) throw invalido('Confira o pedido de cancelamento.', erros);
       const certificado = await repo.certificadoEmissao(prestador);
       if (!certificado) throw new ErroApp(409, 'Para cancelar pelo app, envie o certificado A1 desta empresa (ou use o do escritório, por procuração eletrônica).', { acao: 'certificado' });

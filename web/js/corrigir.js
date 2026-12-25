@@ -35,6 +35,8 @@ export function destinoDoErro(e, { notaId, clienteId = null, porProcuracao = fal
       rotulo: foco === 'endereco' ? 'Corrigir o endereço do cliente' : 'Corrigir o cadastro do cliente',
     };
   }
+  // O motivo se escreve ao pedir a substituição, a partir da NFS-e original: não há campo na nota.
+  if (c === 'substituicao') return { href: '#/notas', rotulo: 'Ir para as notas' };
   if (c === 'certificado') return porProcuracao ? { href: '#/procurador', rotulo: 'Ver o certificado do escritório' } : { href: '#/perfil?secao=certificado', rotulo: 'Ver o certificado' };
   if (c.startsWith('perfil.') || c === 'regime') return { href: '#/perfil', rotulo: 'Corrigir em Dados da empresa' };
   return { href: `#/nota/${encodeURIComponent(notaId)}?campo=${encodeURIComponent(c)}`, rotulo: 'Corrigir na nota' };

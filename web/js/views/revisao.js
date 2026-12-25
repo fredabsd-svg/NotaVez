@@ -11,7 +11,7 @@ const CAMPO_TELA = {
   tomador: 'Cliente', 'tomador.documento': 'Cliente', 'tomador.nome': 'Cliente', 'tomador.endereco': 'Endereço do cliente',
   'tomador.email': 'E-mail do cliente', 'tomador.fone': 'Telefone do cliente', localPrestacao: 'Local da prestação', obra: 'Dados da obra', imovel: 'Dados do imóvel',
   'perfil.cnpj': 'Dados da empresa', 'perfil.municipio': 'Dados da empresa', 'perfil.regime': 'Dados da empresa', 'perfil.federais': 'Dados da empresa', regime: 'Regime',
-  retencoes: 'Retenções federais', ibscbs: 'IBS/CBS', 'ibscbs.nbs': 'IBS/CBS (NBS)', 'ibscbs.cIndOp': 'IBS/CBS (forma de prestação)', 'ibscbs.cClassTrib': 'IBS/CBS (classificação)', cTribMun: 'Código municipal', cNBS: 'Código NBS',
+  'perfil.fone': 'Dados da empresa', substituicao: 'Motivo da substituição', retencoes: 'Retenções federais', ibscbs: 'IBS/CBS', 'ibscbs.nbs': 'IBS/CBS (NBS)', 'ibscbs.cIndOp': 'IBS/CBS (forma de prestação)', 'ibscbs.cClassTrib': 'IBS/CBS (classificação)', cTribMun: 'Código municipal', cNBS: 'Código NBS',
 };
 
 // Dados da obra (construção civil) ou do imóvel (IBS/CBS) em uma linha: endereço, CIB ou CNO, e a inscrição imobiliária.
@@ -48,6 +48,8 @@ function textoNaoOptante(p, r, ex, valor) {
   }
   partes.push(...linhasRetencoes(r, valor, bloco));
   const ibs = ex?.ibscbs?.grupo;
+  // Serviço prestado antes de 2026: a nota não leva IBS/CBS.
+  if (r.competencia < '2026-01-01') return partes;
   partes.push(bloco(h('span', { class: 'suave' }, ibs
     ? `IBS/CBS: NBS ${ibs.cNBS}, classificação ${ibs.cClassTrib} (CST ${ibs.CST}), operação ${ibs.cIndOp}, uso pessoal: ${ibs.indFinal === '1' ? 'sim' : 'não'}. Valores calculados pela Receita.`
     : 'IBS/CBS: falta completar a classificação.')));

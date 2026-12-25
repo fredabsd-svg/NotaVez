@@ -292,8 +292,11 @@ const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, ''
 export async function buscarMunicipio(q) {
   const t = semAcento(q).trim();
   if (t.length < 2) return [];
-  const [nome, uf] = t.split(/\s*[-/,]\s*/);
-  const lista = (await tabela('municipios')).filter((m) => semAcento(m.nome).includes(nome) && (!uf || m.uf.toLowerCase() === uf));
+  // A UF só é separada quando o fim é "- XX" com uma UF que existe: há município com hífen no nome (Ji-Paraná).
+  const municipios = await tabela('municipios');
+  const m2 = t.match(/^(.*?)\s*[-/,]\s*([a-z]{2})$/);
+  const [nome, uf] = m2 && municipios.some((m) => m.uf.toLowerCase() === m2[2]) ? [m2[1], m2[2]] : [t, null];
+  const lista = municipios.filter((m) => semAcento(m.nome).includes(nome) && (!uf || m.uf.toLowerCase() === uf));
   return lista.sort((a, b) => Number(semAcento(b.nome).startsWith(nome)) - Number(semAcento(a.nome).startsWith(nome))).slice(0, 12);
 }
 export async function municipioPorCodigo(ibge) {
@@ -306,7 +309,7 @@ export async function buscarServicoNacional(q) {
   const palavras = t.split(/\s+/);
   const lista = await tabela('servicos');
   return lista.filter((s) => (dig.length >= 2 && s.codigo.replace(/^0/, '').startsWith(dig.replace(/^0/, '')))
-    || palavras.every((p) => [p, ...(sinonimos[p] || []).map(semAcento)].some((x) => semAcento(`${s.descricao} ${s.item}`).includes(x)))).slice(0, 15);
+    || palavras.every((p) => [p, ...(Object.hasOwn(sinonimos, p) ? sinonimos[p] : []).map(semAcento)].some((x) => semAcento(`${s.descricao} ${s.item}`).includes(x)))).slice(0, 15);
 }
 export async function servicoNacionalPorCodigo(c) {
   return (await tabela('servicos')).find((s) => s.codigo === c) || null;

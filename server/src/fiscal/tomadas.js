@@ -12,7 +12,7 @@ import { config } from '../config.js';
 import { lerNfseImportada, manterVinculos } from './assistida.js';
 import { mesmaDps } from './conferencia.js';
 
-const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false });
+const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, htmlEntities: true });
 const txt = (v) => (v === undefined || v === null ? null : String(typeof v === 'object' ? v['#text'] ?? '' : v).trim() || null);
 const LOTES_POR_SINCRONIZACAO = 20;
 const INTERVALO_MINIMO_MS = 60_000;

@@ -1,6 +1,6 @@
 // Pacote de regras: optante do Simples Nacional ME/EPP (opSimpNac = 3),
-// competências até 28/02/2027 (ver vigencia.js; os grupos IBS/CBS, previstos para o Simples
-// desde 01/01/2027, ainda não vão na nota). Regras do ANEXO_I v1.01, aba "RN DPS_NFS-e".
+// competências até 28/02/2027 (ver vigencia.js; os grupos IBS/CBS só são obrigatórios para
+// o Simples a partir de 01/03/2027 e não vão na nota). Regras do ANEXO_I v1.01, aba "RN DPS_NFS-e".
 //
 // Regime de apuração (regApTribSN, obrigatório — E0166):
 //   1 = federais e ISS pelo Simples · 2 = federais pelo Simples, ISS fora · 3 = tudo fora do Simples
@@ -11,14 +11,20 @@
 //                      obrigatória se não estiver (E0640) — por isso consultamos os parâmetros municipais.
 //   Nunca acima de 5% (E0595).
 import { validarComum, tomadorIdentificado, percentual, municipioIncidencia } from './comum.js';
-import { inicioObrigatoriedade } from '../ibscbs.js';
-import { FIM_REGRAS_2026, AVISO_SIMPLES_SEM_IBSCBS } from './vigencia.js';
+import { FIM_REGRAS_2026 } from './vigencia.js';
 import { retencoes, camposRetencao, validarRetencoes, totalRetido, haRetencaoFederal } from './retencoes.js';
 import { municipio } from '../tabelas.js';
 
 const fmt2 = (n) => Number(n).toFixed(2);
 const ALIQ_MIN_RETENCAO_SN = 1.8;
 const ALIQ_MAX = 5;
+
+// Pagamento a optante do Simples: o cliente não retém PIS, COFINS e CSLL (Lei 10.833/2003, art. 32, III:
+// planalto.gov.br/ccivil_03/leis/2003/l10.833.htm) nem IRRF (IN RFB 765/2007, art. 1º:
+// normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=15713; exceção: aplicações financeiras).
+// É aviso e não bloqueio: notas já emitidas com a retenção precisam poder ser substituídas. O INSS não entra.
+export const AVISO_RETENCAO_SIMPLES = 'Empresa do Simples em regra não sofre retenção de PIS, COFINS, CSLL nem IRRF. '
+  + 'Com ela na nota, o cliente paga menos e você ainda paga o imposto no DAS. Confirme com seu contador antes de emitir.';
 
 function valores(prestador, nota) {
   return {
@@ -79,7 +85,11 @@ export const pacote = {
   exigencias: (ctx) => ({ retencaoPermitida: true, retencoesFederaisPermitidas: true, aliquota: exigenciaAliquota(ctx),
     retencoesFederais: totalRetido(retencoes(ctx.nota)) }),
 
-  avisos: ({ nota }) => (nota.competencia >= inicioObrigatoriedade(nota.cTribNac, { simples: true }) ? [AVISO_SIMPLES_SEM_IBSCBS] : []),
+  avisos({ prestador, nota }) {
+    const r = retencoes(nota);
+    const retem = r.pis || r.cofins || r.csll || r.valorContribuicoes || r.irrf;
+    return retem && ['1', '2'].includes(String(prestador.regApTribSN)) ? [AVISO_RETENCAO_SIMPLES] : [];
+  },
 
   validar(ctx) {
     const e = validarComum(ctx);

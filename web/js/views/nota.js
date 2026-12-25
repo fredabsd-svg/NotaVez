@@ -216,6 +216,7 @@ export async function tela({ id }, query = {}) {
       if (iso > hoje()) { competencia.erro('A competência não pode ser uma data futura.'); return; }
       competencia.erro('');
       r.competencia = iso; revisado('competencia'); persistir();
+      atualizarIbs?.(); // antes de 2026 a nota não leva IBS/CBS
     },
   });
   exigir(competencia, (texto) => texto === dataBr(r.competencia), 'Confira a data (dd/mm/aaaa, não futura): a nota só segue com ela completa.');
@@ -268,6 +269,7 @@ export async function tela({ id }, query = {}) {
     }, 'Calcular INSS de 11%');
     for (const c of [vContrib, vIrrf, vCp, baseInss]) exigir(c, valorLegivel, NAO_ENTENDI);
     const obra = meta.servicoNacional?.grupoExigido === 'obra';
+    const dispensada = perfil.opSimpNac === '3' && String(perfil.regApTribSN || '1') !== '3';
     const bloco = h('details', { open: !!(rf.pis || rf.cofins || rf.csll || rf.irrf || rf.cp) || obra },
       h('summary', {}, 'Retenções federais (cliente empresa)'),
       h('p', { class: 'suave' }, 'Marque o que o cliente vai reter. As alíquotas dependem do serviço e do cliente: confirme com seu contador.'),
@@ -276,7 +278,9 @@ export async function tela({ id }, query = {}) {
       vCp, baseInss, calc11,
       h('h4', { class: 'ret-titulo' }, 'Imposto de renda'), vIrrf,
       h('h4', { class: 'ret-titulo' }, 'PIS, COFINS e CSLL'),
-      h('div', { class: 'ret-contrib' }, caixa('pis', 'PIS retido'), caixa('cofins', 'COFINS retida'), caixa('csll', 'CSLL retida')), vContrib, calc465);
+      // Simples com federais no DAS: o cliente em regra não retém (Lei 10.833/2003, art. 32, III), então não há atalho.
+      dispensada ? h('p', { class: 'suave' }, 'Empresa do Simples em regra não sofre retenção de PIS, COFINS, CSLL nem IRRF. Preencha só se o seu contador confirmar.') : null,
+      h('div', { class: 'ret-contrib' }, caixa('pis', 'PIS retido'), caixa('cofins', 'COFINS retida'), caixa('csll', 'CSLL retida')), vContrib, dispensada ? null : calc465);
     return bloco;
   }
 
@@ -334,11 +338,12 @@ export async function tela({ id }, query = {}) {
     const blocoIbs = h('div', { class: 'cartao' });
     atualizarIbs = async () => {
       const cod = r.cTribNac;
+      if (r.competencia && r.competencia < '2026-01-01') { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(h('p', { class: 'suave', style: 'margin:0' }, 'Serviço prestado antes de 2026: a nota não leva IBS e CBS.')); return; }
       if (!cod) { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(h('p', { class: 'suave', style: 'margin:0' }, 'Escolha o serviço para ver as opções de IBS/CBS.')); return; }
       let info;
       try { info = await comCache(`ibscbs:${cod}`, () => api('GET', `/api/tabelas/ibscbs/${cod}`)); } catch { info = null; }
       if (!info) { blocoIbs.replaceChildren(h('p', { class: 'suave', style: 'margin:0' }, 'Sem internet: as opções de IBS/CBS aparecem quando a conexão voltar.')); return; }
-      const cab = h('p', { style: 'margin-top:0' }, h('strong', {}, 'IBS/CBS: '), `obrigatório na nota a partir de ${dataBr(info.obrigatorioDesde)} (Atos Conjuntos RFB/CGIBS nº 4 e 7/2026). A Receita calcula os valores; você informa a classificação.`);
+      const cab = h('p', { style: 'margin-top:0' }, h('strong', {}, 'IBS/CBS: '), `obrigatório na nota a partir de ${dataBr(info.obrigatorioDesde)} (Atos Conjuntos RFB/CGIBS nº 4, 7 e 27/2026). A Receita calcula os valores; você informa a classificação.`);
       if (!info.opcoes.length) { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(cab, h('p', { class: 'erro-campo' }, 'Este serviço não tem correlação oficial de IBS/CBS (Anexo VIII). Use o Emissor Nacional ou outro código.')); return; }
       const nbsAtual = r.cNBS || (info.opcoes.length === 1 ? info.opcoes[0].nbs : '');
       const entrada = info.opcoes.find((o) => o.nbs === nbsAtual);

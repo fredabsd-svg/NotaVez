@@ -11,11 +11,14 @@ import { conferirIdentificacaoImovel } from './regras/comum.js';
 
 const dados = JSON.parse(readFileSync(new URL('../data/ibscbs-correlacao.json', import.meta.url), 'utf8'));
 
-// Prazos do Ato Conjunto RFB/CGIBS nº 4/2026, alterado pelo Ato Conjunto nº 7/2026 (art. 1º, III), para quem
+// Prazos do Ato Conjunto RFB/CGIBS nº 4/2026 (art. 1º, III), com as redações dos nº 7/2026 e nº 27/2026, para quem
 // não é do Simples: serviços da LC 116 em geral a partir de 01/10/2026 (alínea "d"); subitens 1.03, 1.05, 1.09 e
-// 16.01 e plataformas digitais a partir de 01/03/2027 (alíneas "a" a "c"); bens imateriais, condomínios,
-// locações e demais fornecimentos fora da LC 116 (códigos 99) a partir de 01/01/2027 (alíneas "e" a "h").
-// Simples Nacional (§ 1º): 01/01/2027 (alíneas "d" a "h") e 01/03/2027 (alíneas "a" a "c").
+// 16.01 e plataformas digitais a partir de 01/03/2027 (alíneas "a" a "c"); bens imateriais, condomínios e locações
+// (alíneas "e" a "g") a partir de 01/03/2027; demais fornecimentos (alínea "h") a partir de 01/01/2027.
+// Simples Nacional e MEI não optantes pelo regime regular de IBS/CBS (§ 1º): todos a partir de 01/03/2027.
+// Ato nº 27, de 22/12/2026, art. 1º: "§ 1º Para os contribuintes optantes pelo [...] Simples Nacional não optantes
+// pelo regime regular da CBS e do IBS, a obrigatoriedade de emissão dos documentos iniciar-se-á em 1º de março de 2027."
+// https://www.cgibs.gov.br/upload/arquivos/202612/23212123-ato-conjunto-rfb-cgibs-27pdf-261223-212048.pdf
 // Até 31/12/2026 a ausência não gera rejeição, mas deixa o documento em desconformidade — por isso o app já informa.
 const ITENS_MARCO_2027 = ['0103', '0105', '0109', '1601'];
 
@@ -30,7 +33,12 @@ export const exigeImovel = (cTribNac, cIndOp) => CINDOP_IMOVEL.includes(String(c
 export function inicioObrigatoriedade(cTribNac, { simples = false } = {}) {
   const c = String(cTribNac || '');
   if (ITENS_MARCO_2027.includes(c.slice(0, 4))) return '2027-03-01';
-  if (simples || c.startsWith('99')) return '2027-01-01';
+  if (simples) return '2027-03-01';
+  // Códigos 99 (fora da LC 116): 9901 é "serviços sem incidência de ISSQN e ICMS" (demais fornecimentos, alínea "h");
+  // 9902 a 9904 são bens imateriais e locações (alíneas "e" e "g"). Se um 990101 for, na prática, locação,
+  // bem imaterial ou condomínio, vale 01/03/2027: quem decide é a natureza da operação.
+  if (c.startsWith('9901')) return '2027-01-01';
+  if (c.startsWith('99')) return '2027-03-01';
   return '2026-10-01';
 }
 

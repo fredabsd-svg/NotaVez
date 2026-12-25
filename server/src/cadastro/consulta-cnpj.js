@@ -6,6 +6,12 @@ import { municipio, municipios } from '../fiscal/tabelas.js';
 import { cnpjValido, normalizarCnpj, somenteDigitos } from '../util/documentos.js';
 import { ErroApp } from '../util/erros.js';
 
+// A base pública às vezes traz o telefone incompleto: descartado, para não travar o cadastro nem a emissão.
+function foneUtil(v) {
+  const d = somenteDigitos(v);
+  return d.length >= 6 ? d.slice(0, 20) : null;
+}
+
 const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const texto = (v) => (v === undefined || v === null ? '' : String(v).replace(/\s+/g, ' ').trim());
 const simNao = (v) => (typeof v === 'boolean' ? v : /^s(im)?$/i.test(texto(v)) ? true : /^n(ao|ão)?$/i.test(texto(v)) ? false : null);
@@ -64,7 +70,7 @@ function deBrasilApi(d) {
       complemento: texto(d.complemento), bairro: texto(d.bairro),
     },
     email: texto(d.email).toLowerCase() || null,
-    fone: somenteDigitos(d.ddd_telefone_1) || null,
+    fone: foneUtil(d.ddd_telefone_1),
     simples: { optante: simNao(d.opcao_pelo_simples), desde: dataIso(d.data_opcao_pelo_simples), excluidoEm: dataIso(d.data_exclusao_do_simples) },
     mei: { optante: simNao(d.opcao_pelo_mei), desde: dataIso(d.data_opcao_pelo_mei), excluidoEm: dataIso(d.data_exclusao_do_mei) },
     regimes,
@@ -87,7 +93,7 @@ function deCnpjWs(d) {
       complemento: texto(e.complemento), bairro: texto(e.bairro),
     },
     email: texto(e.email).toLowerCase() || null,
-    fone: somenteDigitos(`${e.ddd1 || ''}${e.telefone1 || ''}`) || null,
+    fone: foneUtil(`${e.ddd1 || ''}${e.telefone1 || ''}`),
     // Sem o bloco "simples" a base não informou: não supor "não optante".
     simples: { optante: d.simples ? simNao(s.simples) : null, desde: dataIso(s.data_opcao_simples), excluidoEm: dataIso(s.data_exclusao_simples) },
     mei: { optante: d.simples ? simNao(s.mei) : null, desde: dataIso(s.data_opcao_mei), excluidoEm: dataIso(s.data_exclusao_mei) },
@@ -115,7 +121,7 @@ function deReceitaWs(d) {
       logradouro: texto(d.logradouro), numero: texto(d.numero), complemento: texto(d.complemento), bairro: texto(d.bairro),
     },
     email: texto(d.email).toLowerCase() || null,
-    fone: somenteDigitos(texto(d.telefone).split('/')[0]) || null,
+    fone: foneUtil(texto(d.telefone).split('/')[0]),
     simples: { optante: d.simples ? simNao(d.simples.optante) : null, desde: dataIso(d.simples?.data_opcao), excluidoEm: dataIso(d.simples?.data_exclusao) },
     mei: { optante: d.simei ? simNao(d.simei.optante) : null, desde: dataIso(d.simei?.data_opcao), excluidoEm: dataIso(d.simei?.data_exclusao) },
     regimes: [],
