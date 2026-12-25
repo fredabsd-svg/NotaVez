@@ -418,6 +418,23 @@ ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS ultima_tentativa_em TEXT;
 -- Quando a ACBr confirmou a configuração guardada aqui. NULL = não se sabe (backup restaurado, resposta perdida): a leitura
 -- seguinte envia tudo de novo.
 ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS acbr_confirmada_em TEXT;
+-- De quem é cada CNPJ na conta ACBr do servidor (que é uma só para todas as contas do app). Sem isto, qualquer conta que
+-- cadastrasse o CNPJ de outra empresa leria e manifestaria as NF-e dela. Só entra aqui quem comprovou o CNPJ com o
+-- certificado da ICP-Brasil; não vai para o backup nem volta dele. Na criação, valem as empresas que já usavam a busca.
+DO $posse$ BEGIN
+  IF to_regclass('nfe_titulares') IS NULL THEN
+    CREATE TABLE nfe_titulares (
+      documento_indice TEXT PRIMARY KEY,
+      usuario_id TEXT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+      desde TEXT NOT NULL
+    );
+    INSERT INTO nfe_titulares (documento_indice, usuario_id, desde)
+      SELECT DISTINCT ON (p.documento_indice) p.documento_indice, p.usuario_id, d.empresa_cadastrada_em
+        FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
+        WHERE d.empresa_cadastrada_em IS NOT NULL ORDER BY p.documento_indice, d.ativa DESC, d.empresa_cadastrada_em;
+  END IF;
+END $posse$;
+CREATE INDEX IF NOT EXISTS ix_nfe_titulares_usuario ON nfe_titulares(usuario_id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_documentos_acbr ON nfe_documentos(prestador_id, acbr_id);
 CREATE INDEX IF NOT EXISTS ix_nfe_documentos_chave ON nfe_documentos(prestador_id, chave_indice);
 -- Manifestação do destinatário. Gravada como 'enviando' ANTES de chamar a ACBr; o índice parcial impede duas iguais

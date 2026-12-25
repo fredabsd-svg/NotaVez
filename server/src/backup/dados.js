@@ -142,7 +142,9 @@ async function colunasDoBanco(db, tabela) {
 // Cancelamento de nota ainda desconhecida: registro técnico da leitura da fila da Receita.
 // ACBr: a fila de desligamentos é do servidor (CNPJ que já saíram do app), não da conta.
 export const FORA_DO_BACKUP = ['sessoes', 'recuperacoes_senha', 'aparelhos_confiaveis', 'govbr_fluxos', 'email_oauth_fluxos', 'backups', 'backup_operacoes',
-  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota', 'acbr_desligamentos'];
+  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota', 'acbr_desligamentos',
+  // De quem é o CNPJ na ACBr: só o servidor decide (com o certificado). Vindo de um arquivo, daria as NF-e de outra empresa.
+  'nfe_titulares'];
 
 // Confere que o backup cobre todas as colunas do banco (coluna nova sem regra = backup incompleto: recusa) e
 // toda tabela com dados de conta ou de empresa (tabela nova esquecida aqui também recusa).

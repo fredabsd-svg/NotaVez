@@ -78,6 +78,9 @@ async function empresa(usuarioId, { documento = cnpjNovo(), nome = `EMPRESA ${ra
   const id = await app.ctx.repo.salvarPrestador(usuarioId, null, { tipoDocumento: 'CNPJ', documento, nome, municipioIbge: '3550308', opSimpNac: '2', ambiente: 'producao' });
   await app.ctx.repo.salvarCertificado(id, { pfx: cert.pfx, senha: cert.senha, info: { titular: nome, cnpj: documento, emissor: 'x', validoDe: new Date().toISOString(), validoAte: new Date(Date.now() + 864e7).toISOString() } });
   const p = await app.ctx.repo.prestador(id);
+  // O certificado fictício é um só para todos os CNPJs daqui: a posse do CNPJ na ACBr (nfe-titularidade.test.js) entra pronta.
+  await db.run(`INSERT INTO nfe_titulares (documento_indice, usuario_id, desde) SELECT documento_indice, usuario_id, '2026-01-01' FROM prestadores WHERE id = ?
+    ON CONFLICT (documento_indice) DO UPDATE SET usuario_id = EXCLUDED.usuario_id`, id);
   if (ativar) await nfe.configurar(usuarioId, p, { ativa: true, intervaloHoras: 1, ...ativar });
   return p;
 }

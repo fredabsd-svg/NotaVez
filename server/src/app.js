@@ -33,6 +33,7 @@ import { criarOAuthEmail } from './email/oauth.js';
 import { criarConsultaCnpj } from './cadastro/consulta-cnpj.js';
 import { criarConsultaCep } from './cadastro/consulta-cep.js';
 import { criarServicoTomadas } from './fiscal/tomadas.js';
+import { conferirCadeiaIcp } from './fiscal/icp-brasil.js';
 import { auditar } from './security/auditoria.js';
 import { criarGovBr } from './security/govbr.js';
 import { criarLimites } from './security/limites.js';
@@ -41,7 +42,9 @@ import { criarEntregaRecuperacao } from './security/recuperacao-entrega.js';
 export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = criarClienteSefin, logger = !config.dev, servirWeb = config.servirWeb,
   entregarRecuperacao = criarEntregaRecuperacao(), contaPublica = config.contaPublica, proxiesConfiaveis = config.proxiesConfiaveis,
   assetlinksArquivo = config.assetlinksArquivo, consultarCnpj = criarConsultaCnpj(), consultarCep = criarConsultaCep(), govbr = config.govbr, pausaEntreEmpresasMs, intervaloSincronizacaoMs, chamarIa, listarModelosIa, vigiaIaMs, sondasBackup,
-  enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr, fetchGraph } = {}) {
+  enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr, fetchGraph,
+  // Os certificados fictícios dos testes e da demonstração não são da ICP-Brasil: lá a cadeia não é conferida.
+  conferirCadeia = config.dev || config.demo ? () => 'comprovada' : conferirCadeiaIcp } = {}) {
   const db = await abrirBanco(banco);
   const repo = criarRepositorio(db);
   const auth = criarAutenticacao(db, { entregarRecuperacao });
@@ -53,14 +56,14 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
 
   const tomadas = criarServicoTomadas({ repo, emissao, registrar: (evento) => auditar(db, evento), ...(pausaEntreEmpresasMs !== undefined ? { pausaEntreEmpresasMs } : {}),
     ...(intervaloSincronizacaoMs !== undefined ? { intervaloMinimoMs: intervaloSincronizacaoMs } : {}) });
-  app.decorate('ctx', { db, repo, auth, emissao, tomadas, limites, consultarCnpj, contaPublica, govbr: criarGovBr(db, govbr) });
+  app.decorate('ctx', { db, repo, auth, emissao, tomadas, limites, consultarCnpj, contaPublica, conferirCadeia, govbr: criarGovBr(db, govbr) });
   // Assistente de IA da conta: usado no chat, na revisão do cadastro em lote e no texto do e-mail das notas.
   app.ctx.ia = criarServicoIa(app.ctx, { ...(chamarIa ? { chamar: chamarIa } : {}), ...(listarModelosIa ? { listar: listarModelosIa } : {}), ...(vigiaIaMs ? { vigiaMs: vigiaIaMs } : {}), log: app.log });
   // E-mail das notas: conta Google/Microsoft conectada (OAuth) ou SMTP com usuário e senha.
   app.ctx.emailOAuth = criarOAuthEmail({ db, credenciais: emailOAuth, ...(fetchEmailOAuth ? { fetch: fetchEmailOAuth } : {}) });
   // NF-e recebidas (mercadorias) pela ACBr API: busca na SEFAZ, XML, DANFE e manifestação do destinatário.
   app.ctx.acbr = criarAcbr({ db, ...(fetchAcbr ? { fetch: fetchAcbr } : {}) });
-  app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, consultarCnpj });
+  app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, consultarCnpj, conferirCadeia });
   // Cópia das notas (XML e PDF) no OneDrive da conta, de hora em hora.
   app.ctx.onedrive = criarOneDrive({ db, repo, oauth: app.ctx.emailOAuth, nfeRecebidas: app.ctx.nfeRecebidas, ...(fetchGraph ? { fetch: fetchGraph } : {}) });
   app.ctx.email = criarServicoEmail(app.ctx, { ...(enviarEmail ? { enviar: enviarEmail } : {}), permitirRedeLocal: emailRedeLocal ?? (config.dev || config.demo), oauth: app.ctx.emailOAuth });

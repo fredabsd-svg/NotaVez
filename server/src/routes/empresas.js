@@ -140,7 +140,7 @@ export async function rotasEmpresas(app) {
     return { certificado: certPublico(certificado), empresasPorProcuracao: porProcuracao.length, empresas };
   });
   app.post('/procurador/certificado', async (req) => {
-    const { pfx, senha, info } = lerPfxEnviado(req.body);
+    const { pfx, senha, info } = lerPfxEnviado(req.body, app.ctx.conferirCadeia);
     const problemas = verificarParaProcurador(info);
     if (problemas.length) throw new ErroApp(422, 'Este certificado não pode ser usado como procurador.', { problemas });
     await repo.salvarCertificadoProcurador(req.usuario.id, { pfx, senha, info });

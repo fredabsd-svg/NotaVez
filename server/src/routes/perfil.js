@@ -124,14 +124,19 @@ export const certPublico = (c) => c && {
 };
 
 // Lê o .pfx enviado pelo app (empresa ou procurador) e devolve os dados do certificado.
-export function lerPfxEnviado(b = {}) {
+// `conferirCadeia`: certificado autoassinado, ou de uma cadeia que não é da ICP-Brasil, não entra (a Receita o recusaria
+// e ele serviria para se passar por outra empresa).
+export function lerPfxEnviado(b = {}, conferirCadeia = null) {
   if (b.consentimento !== true) throw invalido('Para emitir por você, precisamos da sua autorização para guardar o certificado com segurança.');
   const pfx = Buffer.from(String(b.pfxBase64 || ''), 'base64');
   if (pfx.length < 100 || pfx.length > 200_000) throw invalido('Envie o arquivo do certificado A1 (.pfx ou .p12).');
-  try { return { pfx, senha: String(b.senha || ''), info: lerCertificado(pfx, String(b.senha || '')) }; } catch (e) {
+  let info;
+  try { info = lerCertificado(pfx, String(b.senha || '')); } catch (e) {
     if (e instanceof ErroCertificado) throw invalido(e.message);
     throw e;
   }
+  if (conferirCadeia?.(info) === 'falsa') throw invalido('Este certificado não foi emitido pela ICP-Brasil (a assinatura da autoridade certificadora não confere). A Receita só aceita certificados ICP-Brasil.');
+  return { pfx, senha: String(b.senha || ''), info };
 }
 
 // Como a Receita respondeu à última consulta das notas desta empresa (só leitura).
@@ -179,7 +184,7 @@ export async function rotasPerfil(app) {
   // Envio do certificado A1: chega por HTTPS, é verificado e guardado cifrado.
   app.post('/certificado', async (req) => {
     const p = exigirPrestador(req);
-    const { pfx, senha, info } = lerPfxEnviado(req.body);
+    const { pfx, senha, info } = lerPfxEnviado(req.body, app.ctx.conferirCadeia);
     const problemas = verificarParaEmitente(info, p.documento);
     if (problemas.length) throw new ErroApp(422, 'Este certificado não pode ser usado para emitir.', { problemas });
     await repo.salvarCertificado(p.id, { pfx, senha, info });

@@ -16,6 +16,7 @@ import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { proximaTentativa } from '../util/espera.js';
 import { acbrConfigurada, ambienteAcbr, ErroAcbr } from './acbr.js';
 import { criarDesligamentos } from './desligamento.js';
+import { lerCertificado } from '../fiscal/certificado.js';
 import { extrairCamposXml } from './xml.js';
 import {
   CODIGOS_MANIFESTACAO, INTERVALOS_HORAS, JUSTIFICATIVA_MAX, JUSTIFICATIVA_MIN, PRAZO_CIENCIA_DIAS, PRAZO_MANIFESTACAO_DIAS, SITUACOES_PENDENTES, TIPOS_MANIFESTACAO,
@@ -42,7 +43,7 @@ const corta = (v, n) => (v === null || v === undefined ? null : String(v).slice(
 const emMs = (iso) => (iso ? Date.parse(iso) : null);
 const violacaoUnica = (e) => e?.code === '23505' || /duplicate key|unique constraint/i.test(String(e?.message || ''));
 
-export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
+export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadeia }) {
   // ------------------------------------------------------------------ configuração por empresa
   const linha = (prestadorId) => db.get('SELECT * FROM nfe_distribuicao WHERE prestador_id = ?', prestadorId);
 
@@ -63,6 +64,29 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
       }
     }
     return { lista: p, cert };
+  }
+
+  // ------------------------------------------------------------------ de quem é o CNPJ na ACBr
+  // A conta ACBr é uma só no servidor: sem esta conferência, bastaria cadastrar o CNPJ de outra empresa (ou restaurar um
+  // backup montado à mão) para ler e manifestar as NF-e dela. Toda conversa com a ACBr sobre um CNPJ passa por aqui.
+  const titularDe = (prestador) => db.get('SELECT t.usuario_id FROM nfe_titulares t JOIN prestadores p ON p.documento_indice = t.documento_indice WHERE p.id = ?', prestador.id);
+  const ehTitular = async (prestador) => (await titularDe(prestador))?.usuario_id === prestador.usuarioId;
+  async function exigirTitular(prestador) {
+    if (await ehTitular(prestador)) return;
+    const cert = await repo.certificadoAtivo(prestador.id);
+    if (!cert) throw new ErroApp(403, 'Para usar as NF-e recebidas, envie o certificado A1 da própria empresa e ative a busca: é ele que comprova que o CNPJ é dela.', { codigo: 'NFE_SEM_TITULARIDADE' });
+    const info = lerCertificado(decifrarBuffer(cert._pfx), decifrar(cert._senha));
+    // Lido do próprio certificado, não do que está gravado ao lado dele (que um backup alterado poderia trazer).
+    if (documentoLimpo(info.cnpj).slice(0, 8) !== documentoLimpo(prestador.documento).slice(0, 8) || Date.parse(info.validoAte) <= Date.now() || conferirCadeia(info) !== 'comprovada') {
+      throw new ErroApp(403, 'Não foi possível comprovar que este CNPJ é da empresa: envie o certificado A1 dela, válido e emitido pela ICP-Brasil, e ative a busca de novo.', { codigo: 'NFE_SEM_TITULARIDADE' });
+    }
+    // Troca de dono (ex.: a empresa mudou de contador): só com a prova acima e sem busca ativa na conta anterior.
+    const r = await db.run(`INSERT INTO nfe_titulares (documento_indice, usuario_id, desde) SELECT documento_indice, usuario_id, ? FROM prestadores WHERE id = ?
+      ON CONFLICT (documento_indice) DO UPDATE SET usuario_id = EXCLUDED.usuario_id, desde = EXCLUDED.desde
+      WHERE NOT EXISTS (SELECT 1 FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
+        WHERE d.ativa = 1 AND p.documento_indice = nfe_titulares.documento_indice AND p.usuario_id = nfe_titulares.usuario_id)`, agora(), prestador.id);
+    if (!r.changes) throw new ErroApp(409, 'Este CNPJ já está com a busca de NF-e ativa em outra conta deste app.', { codigo: 'NFE_OUTRA_CONTA' });
+    await auditar(db, { usuarioId: prestador.usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.cnpj_comprovado', entidade: 'prestador', entidadeId: prestador.id });
   }
 
   async function contarNotas(prestador, ambiente) {
@@ -190,8 +214,10 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
       if (lista.length) throw new ErroApp(422, lista.map((x) => x.texto).join(' '), { pendencias: lista });
       // A conta ACBr é uma só no servidor: o mesmo CNPJ ativo em duas contas do app sobrescreveria a configuração da outra.
       const outro = await db.get(`SELECT 1 AS x FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
+        JOIN nfe_titulares t ON t.documento_indice = p.documento_indice AND t.usuario_id = p.usuario_id
         WHERE d.ativa = 1 AND d.prestador_id <> ? AND p.documento_indice = (SELECT documento_indice FROM prestadores WHERE id = ?) LIMIT 1`, prestador.id, prestador.id);
       if (outro) throw new ErroApp(409, 'Este CNPJ já está com a busca de NF-e ativa em outra empresa ou conta deste app.');
+      await exigirTitular(prestador);
       cad = await dadosCadastro(prestador, l, entrada.email);
     }
     if (!l) {
@@ -217,7 +243,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
           if (!desligando && e instanceof ErroAcbr && e.motivo !== 'comunicacao') await desligamentos.cancelar(prestador.id);
           throw e;
         }
-      } else if (l.empresa_cadastrada_em && acbrConfigurada()) {
+      } else if (l.empresa_cadastrada_em && acbrConfigurada() && await ehTitular(prestador)) {
         // Desliga a busca automática na ACBr (os documentos já lidos continuam no app).
         await enviar();
       }
@@ -284,6 +310,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
 
   // Baixa o XML de um documento (gratuito na primeira vez) e guarda cifrado, completando os campos que faltavam.
   async function baixarEGuardarXml(prestador, doc) {
+    await exigirTitular(prestador);
     const xml = await acbr.chamar('GET', `/distribuicao/nfe/documentos/${encodeURIComponent(doc.acbr_id)}/xml`, { resposta: 'texto' });
     if (!xml || !xml.includes('<')) throw new ErroApp(502, 'A ACBr API devolveu um XML vazio para este documento.');
     const c = extrairCamposXml(xml);
@@ -441,6 +468,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     const base = { situacao: 'concluida', documentosNovos: 0, xmlsBaixados: 0, xmlsComFalha: 0, manifestacoesAtualizadas: 0, certificadoAtualizado: false };
     const atual = await linha(prestador.id);
     if (!atual?.empresa_cadastrada_em) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de atualizar.');
+    await exigirTitular(prestador);
     if (!forcar && atual.ultima_sincronizacao_em && Date.now() - emMs(atual.ultima_sincronizacao_em) < INTERVALO_MINIMO_LEITURA_MS) return { ...base, situacao: 'ignorada' };
     // Trava: só uma leitura por empresa ao mesmo tempo (vale para todas as instâncias).
     const ate = new Date(Date.now() + 3 * 60_000).toISOString();
@@ -541,6 +569,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
   async function buscarNaSefaz(usuarioId, prestador, { chave = null, documentoId = null } = {}) {
     const l = await linha(prestador.id);
     if (!l?.empresa_cadastrada_em) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de buscar notas.');
+    await exigirTitular(prestador);
     const ambiente = ambienteAcbr(l.ambiente);
     const uf = municipio(prestador.municipioIbge)?.uf;
     let alvo = chave ? chaveLimpa(chave) : null;
@@ -707,6 +736,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
     }
     const l = await linha(prestador.id);
     if (!l?.empresa_cadastrada_em) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de manifestar.');
+    await exigirTitular(prestador);
     let { nota } = await notaPorDocumento(prestador, documentoId);
     const chave = decifrar(nota.chaveCifrada);
 
@@ -812,6 +842,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj }) {
         prestador.id, d.chave_indice) || d;
     }
     if (!/^procNFe/i.test(d.esquema)) throw invalido('O DANFE só fica disponível com a NF-e completa: registre a Ciência ou a Confirmação e atualize.');
+    await exigirTitular(prestador);
     const conteudo = await acbr.chamar('GET', `/distribuicao/nfe/documentos/${encodeURIComponent(d.acbr_id)}/pdf`, { ...opcoes, resposta: 'binario' });
     return { nome: `DANFE-${nomeBase(d)}.pdf`, pdf: conteudo };
   }
