@@ -67,7 +67,8 @@ export function makeArtifacts(config) {
     appVersion: config.versionName,
     appVersionCode: config.versionCode,
     minSdkVersion: 23,
-    orientation: 'any',
+    // 'default' e não 'any': gira com o aparelho sem passar por cima da trava de rotação da pessoa.
+    orientation: 'default',
     fallbackType: 'customtabs',
     features: {},
     alphaDependencies: { enabled: false },

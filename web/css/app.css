@@ -796,7 +796,8 @@ body[data-tela="assistente"] main { display: flex; flex-direction: column; }
 /* Caixa de mensagem: um campo só, com as ferramentas dentro */
 .ia-base { position: sticky; bottom: calc(var(--abas) + env(safe-area-inset-bottom)); z-index: 5; margin: 0 calc(-1 * var(--esp-2)); padding: var(--esp-2) var(--esp-2) var(--esp-1); background: linear-gradient(to bottom, transparent, var(--fundo) 14px); }
 /* No celular a caixa de mensagem cobre o fim da tela: o item que recebe foco para acima dela, e não escondido atrás. */
-@media (max-width: 1023.98px) { .ia-chat :is(a, button, summary, input) { scroll-margin-bottom: 96px; } }
+/* Vale para a coluna toda: os botões de "Emitir agora" ficam logo abaixo da conversa, fora dela. */
+@media (max-width: 1023.98px) { .ia-coluna > :not(.ia-base) :is(a, button, summary, input) { scroll-margin-bottom: 96px; } }
 main .ia-compor { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: var(--esp-2); border: 1px solid var(--borda-campo); border-radius: 18px; background: var(--cartao); box-shadow: var(--sombra-2); }
 .ia-compor:focus-within { border-color: var(--azul); box-shadow: 0 0 0 1px var(--azul), var(--sombra-2); }
 .ia-entrada { width: 100%; min-height: 40px; max-height: 220px; resize: none; padding: var(--esp-2); border: 0; background: none; color: var(--texto); font: inherit; line-height: 1.5; }
