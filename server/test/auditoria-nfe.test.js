@@ -44,7 +44,7 @@ async function empresaAtiva() {
   await ok('PUT', '/api/perfil', { documento: cnpj, nome: 'Empresa Teste', municipioIbge: '3550308', opSimpNac: '2' });
   const enviarCert = async () => { const c = gerarCertificadoTeste({ cnpj }); await ok('POST', '/api/certificado', { pfxBase64: c.pfx.toString('base64'), senha: c.senha, consentimento: true }); };
   await enviarCert();
-  await ok('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, ambiente: 'producao', intervaloHoras: 24 });
+  await ok('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, aceiteAcbr: true, ambiente: 'producao', intervaloHoras: 24 });
   const prestador = (await app.ctx.db.get('SELECT p.id FROM prestadores p JOIN usuarios u ON u.id = p.usuario_id WHERE u.email = ?', `aud-nfe-${k}@exemplo.com`)).id;
   return { api, ok, cnpj, prestador, enviarCert,
     atualizar: () => api('POST', '/api/nfe/recebidas/atualizar', {}),
@@ -154,7 +154,7 @@ test('A283: nota lida em produção não é manifestada com a empresa em homolog
   acbr.novaNota(e.cnpj, { numero: 4 });
   await e.atualizar();
   const { id } = (await e.lista()).notas[0];
-  await e.ok('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, ambiente: 'homologacao', intervaloHoras: 24 });
+  await e.ok('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, aceiteAcbr: true, ambiente: 'homologacao', intervaloHoras: 24 });
   const antes = acbr.estado.chamadas.length;
   const r = await e.api('POST', `/api/nfe/recebidas/${id}/manifestar`, { tipoEvento: '210200' });
   assert.equal(r.status, 409);

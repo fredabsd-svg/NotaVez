@@ -176,10 +176,16 @@ test('rajada paralela não passa do teto de tentativas; grafia e tipo do usuári
   const status = await Promise.all(Array.from({ length: 140 }, (_, i) => tentar('rajada@exemplo.test', `203.0.113.${10 + (i % 14)}`)));
   assert.equal(status.filter((s) => s === 401).length, 100, `${status.filter((s) => s === 401).length} passaram`);
   assert.equal(status.filter((s) => s === 429).length, 40);
-  // CPF com letras sobrando resolve a mesma conta: tem de cair no mesmo contador por IP.
-  const letras = [];
-  for (let i = 0; i < 20; i++) letras.push(await tentar(`${cpf('161718192')}${String.fromCharCode(65 + i)}`, '203.0.113.200'));
-  assert.ok(letras.includes(429), letras.join());
+  // Outras grafias do mesmo CPF caem no mesmo contador por IP.
+  await cadastrar(app, 'grafia@exemplo.test', { documento: cpf('262728293') });
+  const n = cpf('262728293').replace(/\D/g, '');
+  const grafias = [n, `CPF ${n}`, `${n.slice(0, 3)}.${n.slice(3, 6)}.${n.slice(6, 9)}-${n.slice(9)}`, ` ${n} `];
+  const vistas = [];
+  for (let i = 0; i < 20; i++) vistas.push(await tentar(grafias[i % grafias.length], '203.0.113.200'));
+  assert.deepEqual(vistas, Array.from({ length: 20 }, (_, i) => (i < 15 ? 401 : 429)));
+  // CPF com letras sobrando não é o CPF: não alcança a conta nem com a senha certa (não há como driblar o contador).
+  const comLetra = await app.inject({ method: 'POST', url: '/api/conta/entrar', remoteAddress: '203.0.113.201', headers: { 'x-notavez': '1' }, payload: { usuario: `${n}A`, senha: SENHA } });
+  assert.equal(comLetra.statusCode, 401);
 }));
 
 test('logins corretos não gastam o limite, e o limite de requisições não guarda hash sem chave', async () => comApp(async (app, db) => {

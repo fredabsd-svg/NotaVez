@@ -223,7 +223,7 @@ test('cartão antigo não emite a versão nova: o toque vale só para o que o ca
 
 test('nota substituta: o cartão avisa que a original será cancelada, e nem no modo autônomo ela sai sem o toque', async () => {
   const api = await contaPronta('ia-substituta@exemplo.com');
-  await api('PUT', '/api/ia/config', { provedor: 'deepseek', modelo: 'deepseek-chat', chave: 'sk-teste-deepseek', emissaoAutonoma: true });
+  assert.equal((await api('PUT', '/api/ia/config', { provedor: 'deepseek', modelo: 'deepseek-chat', chave: 'sk-teste-deepseek', emissaoAutonoma: true, senhaConta: 'senha-segura-1' })).status, 200);
   let conv = (await api('POST', '/api/ia/conversas', {})).body.conversa;
   modelo = roteiroEmissao();
   await api('POST', `/api/ia/conversas/${conv.id}/mensagens`, { texto: 'emitir' });

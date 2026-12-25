@@ -174,7 +174,7 @@ test('A092 e A093: cópia do banco em linhas, lida aos poucos; comando de restau
     const env = { ...process.env, DATABASE_URL: '', NOTAVEZ_DB: join(pasta, 'banco') };
     const rodar = () => execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/backup.mjs', '--restaurar', copia], { env, encoding: 'utf8', stdio: 'pipe', timeout: 120_000 });
     assert.match(rodar(), /Restauração concluída/);
-    assert.throws(rodar, (e) => /já tem contas/.test(e.stderr));
+    assert.throws(rodar, (e) => /não está vazio/.test(e.stderr));
     const novo = await abrirBanco(join(pasta, 'banco'), { url: '' });
     assert.equal(Number((await novo.get('SELECT count(*) n FROM auditoria')).n), 1203);
     await novo.fechar();

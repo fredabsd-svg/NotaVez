@@ -137,7 +137,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       // Sem dizer qual banco, ou com a pasta errada, o Postgres embutido criaria um banco novo e o "backup" sairia vazio.
       // Na restauração o banco pode ainda não existir (servidor novo), mas precisa ser dito qual é.
       if (!process.env.DATABASE_URL && (!pasta || pasta === ':memory:' || (!restaurar && !existsSync(pasta)))) {
-        throw new Error(pasta ? `A pasta do banco não existe: ${pasta}` : 'Diga qual é o banco: DATABASE_URL (Postgres) ou NOTAVEZ_DB (pasta do banco embutido).');
+        throw new Error(pasta ? `A pasta do banco não existe: ${pasta}` : `Diga qual é o banco${restaurar ? ' novo' : ''}: DATABASE_URL (Postgres) ou NOTAVEZ_DB (pasta do banco embutido).`);
       }
       const { abrirBanco } = await import('../src/db/banco.js');
       // 'se-faltar': cria as tabelas num banco novo, sem mexer no esquema de um banco em uso, que será recusado.
