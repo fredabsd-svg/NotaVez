@@ -31,7 +31,7 @@ export async function rotasTomadas(app) {
     lista = lista.slice(0, LIMITE);
     if (q) {
       const dig = q.replace(/[^0-9a-z]/g, '');
-      lista = lista.filter((t) => semAcento(t.emitente?.nome).includes(q) || (dig.length >= 3 && ((t.emitente?.documento || '').toLowerCase().includes(dig) || (t.nNfse || '').includes(dig) || (t.chaveAcesso || '').includes(dig))));
+      lista = lista.filter((t) => semAcento(t.emitente?.nome).includes(q) || (/^\d+$/.test(q) && String(t.nNfse || '') === q) || (dig.length >= 3 && ((t.emitente?.documento || '').toLowerCase().includes(dig) || (t.nNfse || '').includes(dig) || (t.chaveAcesso || '').includes(dig))));
     }
     const validas = lista.filter((t) => t.situacao !== 'cancelada');
     const soma = (k) => validas.reduce((s, t) => s + Number(t[k] || 0), 0).toFixed(2);

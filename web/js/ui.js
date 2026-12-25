@@ -38,6 +38,9 @@ export const data = (iso) => {
   const [a, m, d] = String(iso).slice(0, 10).split('-');
   return `${d}/${m}/${a}`;
 };
+// Data de um instante (ex.: validade do certificado) no horário de Brasília. data() corta o texto e serve a datas
+// puras (competência); num instante em UTC, ela mostraria um dia a mais à noite.
+export const dataDeInstante = (iso) => (iso ? new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—');
 // Formatos do Emissor Nacional: código de tributação 01.07.01 e CEP 01001-000.
 export const codigoServico = (c) => (/^\d{6}$/.test(String(c || '')) ? String(c).replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3') : (c || ''));
 export const cep = (c) => (/^\d{8}$/.test(String(c || '')) ? String(c).replace(/^(\d{5})(\d{3})$/, '$1-$2') : (c || ''));

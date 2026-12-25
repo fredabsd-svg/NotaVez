@@ -1,6 +1,6 @@
 // Certificado do escritório (procurador): um A1 para emitir e baixar notas
 // tomadas de todas as empresas que concederam procuração eletrônica NFS-e.
-import { h, anexar, aviso, data, dataHora, copiarTexto, plural, recarregarTela } from '../ui.js';
+import { h, anexar, aviso, dataDeInstante, dataHora, copiarTexto, plural, recarregarTela } from '../ui.js';
 import { api } from '../api.js';
 import { formularioCertificado, situacaoValidade } from './perfil.js';
 import { guardarBusca } from './empresas.js';
@@ -71,7 +71,7 @@ export async function tela() {
         h('strong', {}, 'o próprio certificado'), ' para emitir notas e baixar as notas tomadas das empresas clientes, sem precisar do certificado de cada uma.'),
       c ? h('section', { class: `cartao ${validade.classe}` },
         h('strong', {}, `Certificado do escritório ${validade.palavra}`), h('p', {}, c.titular),
-        h('p', { class: 'suave' }, `${c.documentoFormatado} · válido até ${data(c.validoAte)} · ${c.emissor}`),
+        h('p', { class: 'suave' }, `${c.documentoFormatado} · válido até ${dataDeInstante(c.validoAte)} · ${c.emissor}`),
         validade.vencido ? h('p', {}, 'As empresas por procuração não emitem até você enviar o certificado novo, logo abaixo em "Trocar o certificado".') : null,
         h('p', { class: 'suave' }, `${empresasPorProcuracao} de ${plural(empresas, 'empresa usa', 'empresas usam')} este certificado.`),
         h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {

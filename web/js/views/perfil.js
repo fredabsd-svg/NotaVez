@@ -1,4 +1,4 @@
-import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, data, dataHora, buscaComSugestoes, plural, recarregarTela } from '../ui.js';
+import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, dataHora, buscaComSugestoes, plural, recarregarTela, dataDeInstante } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { buscarMunicipio } from '../store.js';
 import { estado, carregarConta, ir } from '../app.js';
@@ -238,7 +238,7 @@ function cartaoProcuracao(dados) {
   const validade = pr ? situacaoValidade(pr.validoAte) : null;
   return h('section', { class: `cartao ${pr ? validade.classe : 'cartao-alerta'}` },
     pr ? h('div', {}, validade.vencido ? h('p', {}, h('strong', {}, 'Certificado do escritório vencido. '), 'Envie o novo em Certificado do escritório para voltar a emitir.') : null,
-      h('strong', {}, 'Assina pelo escritório: '), pr.titular, h('p', { class: 'suave' }, `${pr.documentoFormatado} · válido até ${data(pr.validoAte)}`))
+      h('strong', {}, 'Assina pelo escritório: '), pr.titular, h('p', { class: 'suave' }, `${pr.documentoFormatado} · válido até ${dataDeInstante(pr.validoAte)}`))
       : h('p', {}, h('strong', {}, 'Falta o certificado do escritório. '), 'Envie em Certificado do escritório.'),
     situacaoNaReceita(dados),
     h('p', {}, 'A empresa precisa conceder a procuração no ', h('strong', {}, 'Portal de Serviços da Receita'), ' (servicos.receitafederal.gov.br) › "Nova Autorização": informar o ',
@@ -342,7 +342,7 @@ export async function tela(_params, query = {}) {
 
   const validade = cert ? situacaoValidade(cert.validoAte) : null;
   const statusCert = cert
-    ? h('div', { class: `cartao ${validade.classe}` }, h('strong', {}, `Certificado ${validade.palavra}`), h('p', {}, cert.titular), h('p', { class: 'suave' }, `Válido até ${data(cert.validoAte)} · ${cert.emissor}`),
+    ? h('div', { class: `cartao ${validade.classe}` }, h('strong', {}, `Certificado ${validade.palavra}`), h('p', {}, cert.titular), h('p', { class: 'suave' }, `Válido até ${dataDeInstante(cert.validoAte)} · ${cert.emissor}`),
       h('button', {
         class: 'btn btn-texto btn-perigo', type: 'button',
         onclick: async () => {

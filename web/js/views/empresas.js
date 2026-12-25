@@ -1,5 +1,5 @@
 // Lista de empresas da conta (escritórios cuidam de dezenas) e cadastro de nova empresa.
-import { h, campo, aviso, data, dataHora, icone, ICONES, plural } from '../ui.js';
+import { h, campo, aviso, dataHora, icone, ICONES, plural, dataDeInstante } from '../ui.js';
 import { avatarEmpresa, sinalDaEmpresa, precisaAtencao, filtrarEmpresas, lembrarLista } from '../trocar-empresa.js';
 import { api } from '../api.js';
 import { comCache } from '../store.js';
@@ -130,7 +130,7 @@ export async function lista(_, query) {
       h('div', { class: 'item-corpo' },
         h('div', { class: 'item-titulo' }, 'Certificado do escritório (procuração)'),
         h('div', { class: 'item-sub' }, [
-          vencimento <= 0 ? `Venceu em ${data(procurador.validoAte)}: envie o novo` : `Válido até ${data(procurador.validoAte)}`,
+          vencimento <= 0 ? `Venceu em ${dataDeInstante(procurador.validoAte)}: envie o novo` : `Válido até ${dataDeInstante(procurador.validoAte)}`,
           empresas.length ? `${porProcuracao} de ${plural(empresas.length, 'empresa', 'empresas')} por procuração` : null,
         ].filter(Boolean).join(' · '))))
     : h('a', { class: 'item item-seta cartao-escritorio', href: '#/procurador' },
@@ -171,7 +171,7 @@ export async function lista(_, query) {
       : h('section', { class: 'cartao' }, h('h2', { style: 'margin-top:0' }, 'Comece por aqui'),
         h('ol', { class: 'passos' },
           h('li', {}, h('strong', {}, 'Certificado do escritório. '), procurador
-            ? `Enviado: válido até ${data(procurador.validoAte)}.`
+            ? `Enviado: válido até ${dataDeInstante(procurador.validoAte)}.`
             : 'Envie uma única vez o certificado do escritório (ou do contador): ele emite e busca as notas de todas as empresas que concederam a procuração eletrônica NFS-e na Receita. ',
           procurador ? null : h('a', { class: 'btn btn-pequeno', href: '#/procurador' }, 'Enviar certificado do escritório')),
           h('li', {}, h('strong', {}, 'Empresas. '), 'Digite o CNPJ de cada empresa (ou cole a lista toda em "Cadastrar em lote"): buscamos razão social, município e enquadramento (MEI, Simples, Presumido ou Real) na Receita para você. ',

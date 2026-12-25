@@ -1,10 +1,10 @@
 // Notas tomadas: NFS-e que fornecedores emitiram para a empresa ativa,
 // baixadas do Ambiente de Dados Nacional com o certificado da empresa.
-import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro } from '../ui.js';
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro, dataDeInstante } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { comCache } from '../store.js';
 import { ir, estado } from '../app.js';
-import { partesDaLinha, resumoDaBusca } from './historico.js';
+import { partesDaLinha, resumoDaBusca, pastaDaNota } from './historico.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
 import { trocaRecebidas } from './nfe-recebidas.js';
@@ -48,10 +48,12 @@ export async function lista(_, query) {
       valor: moeda(t.valor) })));
 
   let visiveisAgora = [];
+  // Lista cortada: o nome do arquivo também diz que não é o período inteiro.
+  const sufixoCorte = dados.limitado ? '_mais-recentes' : '';
   // A lista mostrada, em planilha, para o contador conferir retenções e serviços tomados.
   const exportar = h('button', { class: 'btn btn-pequeno', type: 'button', title: 'Baixa a lista mostrada em planilha (CSV)', onclick: () => {
-    baixarCsv(`notas-tomadas-${periodoNoArquivo(periodo)}.csv`, CSV_TOMADAS, linhasCsv(visiveisAgora));
-    aviso(`${plural(visiveisAgora.length, 'nota exportada', 'notas exportadas')}.${dados.limitado ? ' A planilha traz só as mais recentes: escolha um período menor para exportar tudo.' : ''}`, dados.limitado ? 9000 : 4000);
+    baixarCsv(`notas-tomadas-${periodoNoArquivo(periodo)}${sufixoCorte}.csv`, CSV_TOMADAS, linhasCsv(visiveisAgora));
+    aviso(`${plural(visiveisAgora.length, 'nota exportada', 'notas exportadas')}.${dados.limitado ? ' A planilha traz só as mais recentes: escolha um período menor para exportar tudo.' : ''}`, dados.limitado ? 8000 : 4000);
   } }, icone(ICONES.baixar), 'Exportar CSV');
   // XML e PDF (DANFSe) de todas as notas mostradas, num ZIP.
   const lote = baixarEmLote({
@@ -59,14 +61,17 @@ export async function lista(_, query) {
     url: (t, tipo) => `/api/tomadas/${encodeURIComponent(t.id)}/${tipo === 'xml' ? 'xml' : 'danfse?baixar=1'}`,
     nomePadrao: (t, tipo) => (tipo === 'xml' ? `NFSe-${t.chaveAcesso}.xml` : `DANFSe-${t.chaveAcesso}.pdf`),
     rotulo: (t) => `NFS-e nº ${t.nNfse || '?'} — ${t.emitente?.nome || 'fornecedor'} — chave ${t.chaveAcesso}`,
-    nomeZip: () => `notas-tomadas_${String(estado.conta?.empresaDocumentoFormatado || '').replace(/\D/g, '') || 'empresa'}_${periodoNoArquivo(periodo)}.zip`,
+    nomeZip: () => `notas-tomadas_${String(estado.conta?.empresaDocumentoFormatado || '').replace(/\D/g, '') || 'empresa'}_${periodoNoArquivo(periodo)}${sufixoCorte}.zip`,
     planilha: () => ({ cabecalho: CSV_TOMADAS, linhas: linhasCsv(visiveisAgora.filter((t) => t.chaveAcesso)) }),
-    observacao: dados.limitado ? 'A lista traz só as 2.000 mais recentes: escolha um período menor para baixar tudo.' : '',
+    pasta: pastaDaNota,
+    observacao: `Canceladas e notas de teste vão em pastas separadas.${dados.limitado ? ' A lista traz só as 2.000 mais recentes: escolha um período menor para baixar tudo.' : ''}`,
   });
   function mostrar(q = '') {
     const s = semAcento(q).trim();
     const dig = s.replace(/[^0-9a-z]/g, '');
     const visiveis = dados.tomadas.filter((t) => !s || semAcento(t.emitente?.nome).includes(s)
+      // O número da nota vale com qualquer tamanho (igual, não "contém"); documento e chave pedem 3 dígitos.
+      || (/^\d+$/.test(s) && String(t.nNfse || '') === s)
       || (dig.length >= 3 && [t.emitente?.documentoFormatado, t.nNfse, t.chaveAcesso].some((x) => semAcento(x).replace(/[^0-9a-z]/g, '').includes(dig))));
     visiveisAgora = visiveis;
     exportar.hidden = !visiveis.length;
@@ -120,7 +125,7 @@ export async function lista(_, query) {
       dados.temCertificado
         ? h('div', { class: temNotas ? 'busca-receita' : null }, buscar, s.recusadaEm ? h('p', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a busca de ${dataHora(s.recusadaEm)}${s.recusaMotivo ? `: ${s.recusaMotivo}` : '.'}${dados.porProcuracao ? ' Confira a procuração desta empresa.' : ''}`) : null,
           dados.certificadoVencidoEm
-            ? h('p', { class: 'erro-campo', role: 'alert' }, `A busca automática parou porque o certificado ${dados.porProcuracao ? 'do escritório ' : ''}venceu em ${data(dados.certificadoVencidoEm)}. Envie o novo. `,
+            ? h('p', { class: 'erro-campo', role: 'alert' }, `A busca automática parou porque o certificado ${dados.porProcuracao ? 'do escritório ' : ''}venceu em ${dataDeInstante(dados.certificadoVencidoEm)}. Envie o novo. `,
               h('a', { href: dados.porProcuracao ? '#/procurador' : '#/perfil' }, 'Enviar certificado'),
               s.sincronizadoEm ? ` Última busca: ${dataHora(s.sincronizadoEm)}.` : null)
             : h('p', { class: 'suave' }, s.sincronizadoEm ? `Última busca: ${dataHora(s.sincronizadoEm)}${dados.porProcuracao && s.certificadoAtual ? ', por procuração' : ''}. O app busca sozinho de hora em hora.`
@@ -144,8 +149,8 @@ export async function lista(_, query) {
           h('div', { class: 'secao-titulo' }, h('h2', { class: 'secao titulo-mes' }, rotuloPeriodo(periodo)),
             h('span', { class: 'secao-extra' }, plural(dados.totais.quantidade, 'nota válida', 'notas válidas'))),
           h('div', { class: `painel${moeda(dados.totais.valor).length > 13 ? ' uma-coluna' : ''}` },
-            h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, 'Valor dos serviços'), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valor))),
-            h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, 'Valor líquido'), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valorLiquido))))),
+            h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, `Valor dos serviços${dados.limitado ? ' (parcial)' : ''}`), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valor))),
+            h('div', { class: 'cartao kpi' }, h('div', { class: 'kpi-rotulo' }, `Valor líquido${dados.limitado ? ' (parcial)' : ''}`), h('div', { class: 'kpi-valor' }, moeda(dados.totais.valorLiquido))))),
         temNotas && busca ? contador : null] : []),
       cabecalho, ul, semItens),
   };
@@ -155,6 +160,26 @@ export async function detalhe({ id }) {
   const { tomada: t } = await api('GET', `/api/tomadas/${id}`);
   const linha = (rotulo, valor, classe) => (valor ? h('div', {}, h('dt', {}, rotulo), h('dd', { class: classe }, valor)) : null);
   const acao = (rotulo, ic, fn) => h('button', { class: 'btn', type: 'button', onclick: async () => { try { await fn(); } catch (e) { aviso(e.message); } } }, icone(ic), rotulo);
+  // O compartilhar precisa sair logo depois do toque: o PDF é preparado ao abrir a tela, onde o aparelho aceita arquivos.
+  // Só o PDF vai junto: o Chrome recusa XML na folha de compartilhamento (e derrubaria o envio inteiro).
+  const comArquivo = (() => { try { return !!navigator.canShare?.({ files: [new File([''], 'nota.pdf', { type: 'application/pdf' })] }); } catch { return false; } })();
+  let pdfPronto = null;
+  const prepararPdf = () => {
+    pdfPronto ||= baixar(t, 'danfse', { abrir: true }).catch((e) => { pdfPronto = null; throw e; });
+    return pdfPronto;
+  };
+  if (comArquivo) prepararPdf().catch(() => {});
+  const compartilhar = async () => {
+    const texto = `NFS-e nº ${t.nNfse || ''} de ${t.emitente?.nome || ''} — ${moeda(t.valor)}\nChave de acesso: ${t.chaveAcesso}`;
+    try {
+      const files = comArquivo ? [await prepararPdf()] : null;
+      await navigator.share({ title: 'NFS-e tomada', text: texto, ...(files ? { files } : {}) });
+    } catch (e) {
+      if (e?.name === 'AbortError') return; // a pessoa fechou a janela de compartilhar
+      aviso(e?.name === 'NotAllowedError' ? 'O arquivo ficou pronto. Toque de novo em "Compartilhar".'
+        : 'Não foi possível compartilhar agora. Use "Ver DANFSe" ou "Baixar XML".', 7000);
+    }
+  };
   return {
     titulo: t.nNfse ? `Nota recebida nº ${t.nNfse}` : 'Nota recebida', aba: 'tomadas', voltar: true,
     node: h('div', {},
@@ -182,11 +207,7 @@ export async function detalhe({ id }) {
         } catch (e) { aba?.close(); throw e; }
       }),
       acao('Baixar XML', ICONES.baixar, () => baixar(t, 'xml')),
-      navigator.share ? acao('Compartilhar', ICONES.compartilhar, async () => {
-        const arquivos = [await baixar(t, 'danfse', { abrir: true }), await baixar(t, 'xml', { abrir: true })];
-        const texto = `NFS-e nº ${t.nNfse || ''} de ${t.emitente?.nome || ''} — ${moeda(t.valor)}\nChave de acesso: ${t.chaveAcesso}`;
-        if (navigator.canShare?.({ files: arquivos })) await navigator.share({ title: 'NFS-e tomada', text: texto, files: arquivos });
-        else await navigator.share({ title: 'NFS-e tomada', text: texto });
-      }) : null),
+      navigator.share ? acao('Compartilhar', ICONES.compartilhar, compartilhar) : null,
+      comArquivo ? h('p', { class: 'suave' }, '"Compartilhar" envia o PDF. Para mandar o XML, use "Baixar XML" e anexe o arquivo.') : null),
   };
 }

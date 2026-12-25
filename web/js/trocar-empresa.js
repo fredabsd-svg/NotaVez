@@ -1,7 +1,7 @@
 // Troca rápida de empresa: um painel sobre a tela atual (clique na empresa aberta ou Ctrl/⌘ + K).
 // A lista abre na hora com a última cópia em memória e se atualiza por trás. A pessoa continua na
 // mesma área (e no mesmo período) em que estava: Notas de novembro de uma → Notas de novembro da outra.
-import { h, aviso, data, icone, iniciais, plural, semAcento } from './ui.js';
+import { h, aviso, icone, iniciais, plural, semAcento, dataDeInstante } from './ui.js';
 import { api } from './api.js';
 import { comCache } from './store.js';
 import { estado, entrarNaEmpresa, cancelarTroca, empresasRecentes, destinoDaTroca } from './app.js';
@@ -24,9 +24,9 @@ export function sinalDaEmpresa(e) {
   // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
   if (!e.certificadoValidoAte) return [e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'marcador-alerta'];
   if (e.rejeitadas) return [plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas'), 'marcador-erro'];
-  if (venceEmBreve(e)) return [`Certificado vence ${data(e.certificadoValidoAte)}`, 'marcador-alerta'];
+  if (venceEmBreve(e)) return [`Certificado vence ${dataDeInstante(e.certificadoValidoAte)}`, 'marcador-alerta'];
   if (e.certificadoNfeVencido) return ['Certificado da NF-e vencido', 'marcador-erro'];
-  if (nfeVencendo(e)) return [`Certificado da NF-e vence ${data(e.certificadoNfeValidoAte)}`, 'marcador-alerta'];
+  if (nfeVencendo(e)) return [`Certificado da NF-e vence ${dataDeInstante(e.certificadoNfeValidoAte)}`, 'marcador-alerta'];
   return null;
 }
 

@@ -558,7 +558,7 @@ export async function rotasNotas(app) {
     // No modo demonstração a Receita é simulada: o PDF leva a marca "SIMULAÇÃO".
     // XML que o app não conseguiu conferir com a Receita não vira DANFSe "limpo".
     const pdf = await gerarDanfse(xml, { marcaDagua: marcaDaguaDanfse(n) });
-    await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'nota.danfse_baixado', entidade: 'nota', entidadeId: n.id, ip: req.ip });
+    await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: req.query?.preparo === '1' ? 'nota.danfse_preparado' : 'nota.danfse_baixado', entidade: 'nota', entidadeId: n.id, ip: req.ip });
     return reply.header('Content-Type', 'application/pdf')
       .header('Content-Disposition', `${req.query?.baixar === '1' ? 'attachment' : 'inline'}; filename="DANFSe-${n.chaveAcesso}.pdf"`).send(pdf);
   });

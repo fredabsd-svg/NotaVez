@@ -1,4 +1,4 @@
-import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro } from '../ui.js';
+import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro, dataDeInstante } from '../ui.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, dentroDoPeriodo, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
 import { api } from '../api.js';
@@ -58,6 +58,8 @@ function exportarCsv(lista, nomeArquivo) {
   baixarCsv(nomeArquivo, CSV_NOTAS, linhasCsv(lista));
 }
 const soDigitos = (s) => String(s || '').replace(/\D/g, '');
+// Pasta dentro do ZIP do download em lote (serve às emitidas e às tomadas).
+export const pastaDaNota = (n) => `${n.homologacao ? 'testes/' : ''}${n.situacao === 'cancelada' ? 'canceladas/' : ''}`;
 
 export async function tela(_, query) {
   const filtro = query.situacao || '';
@@ -87,6 +89,7 @@ export async function tela(_, query) {
     return { qtd: emitidas.length, total: emitidas.reduce((soma, n) => soma + Math.round(Number(n.valor || 0) * 100), 0) / 100 };
   };
   const mostrar = () => {
+    // Sem acento e em minúsculas nos dois lados: "joao" acha "João", e a chave com letras (CNPJ alfanumérico) também casa.
     const t = semAcento(termo).trim();
     visiveis = notas.filter((n) => (!t || semAcento(n.clienteNome).includes(t) || (n.nNfse || '').includes(t) || semAcento(n.chaveAcesso).includes(t.replace(/\s/g, ''))));
     // A busca vale também para os rascunhos só do aparelho.
@@ -118,8 +121,9 @@ export async function tela(_, query) {
     }
     const e = totalEmitido(visiveis);
     resumo.replaceChildren(); anexar(resumo, h('span', {}, h('strong', {}, String(visiveis.length)), visiveis.length === 1 ? ' nota' : ' notas'),
-      e.qtd ? h('span', {}, mes ? 'Emitidas no mês: ' : comPeriodo ? 'Emitidas no período: ' : 'Emitidas: ', h('strong', {}, moeda(e.total))) : null,
-      limitado ? h('span', {}, `Mostrando as ${notas.length} mais recentes: escolha o mês ou o período para ver as demais.`) : null);
+      // Lista cortada: a soma seria só de parte das notas e poderia ir para a apuração. Melhor não mostrar.
+      e.qtd && !limitado ? h('span', {}, mes ? 'Emitidas no mês: ' : comPeriodo ? 'Emitidas no período: ' : 'Emitidas: ', h('strong', {}, moeda(e.total))) : null,
+      limitado ? h('span', {}, `Mostrando as ${notas.length} mais recentes, por isso sem o total: escolha o mês ou um período menor.`) : null);
     exportar.hidden = !visiveis.length;
     lote?.atualizar();
   };
@@ -137,7 +141,9 @@ export async function tela(_, query) {
     rotulo: (n) => `NFS-e nº ${n.nNfse || '?'} — ${n.clienteNome || 'sem cliente'} — chave ${n.chaveAcesso}`,
     nomeZip: () => `notas-emitidas_${soDigitos(estado.conta?.empresaDocumentoFormatado) || 'empresa'}_${periodoNoArquivo(periodo)}${limitado ? '_mais-recentes' : ''}.zip`,
     planilha: () => ({ cabecalho: CSV_NOTAS, linhas: linhasCsv(comXml()) }),
-    observacao: `Só emitidas e canceladas têm XML: rascunhos, pendentes e rejeitadas ficam de fora.${limitado ? ' A lista traz só as mais recentes: escolha o mês ou o período para baixar tudo.' : ''}`,
+    // Canceladas e de teste não podem ser importadas junto com as válidas: o XML sozinho não diz que foi cancelada.
+    pasta: pastaDaNota,
+    observacao: `Só emitidas e canceladas têm XML: rascunhos, pendentes e rejeitadas ficam de fora. Canceladas e notas de teste vão em pastas separadas.${limitado ? ' A lista traz só as mais recentes: escolha o mês ou o período para baixar tudo.' : ''}`,
   }) : null;
   mostrar();
   // Mês, atalho (últimos 3 meses, este ano, ano passado) ou datas digitadas.
@@ -191,7 +197,7 @@ export async function tela(_, query) {
       corpo,
       // Notas emitidas direto no Emissor Nacional também entram no histórico pelo XML.
       h('div', { class: 'cartao' }, h('p', { class: 'suave' }, certificadoVencidoEm
-        ? `A busca automática parou porque o certificado venceu em ${data(certificadoVencidoEm)}. Envie o novo. Enquanto isso, traga o XML das notas emitidas fora do app.`
+        ? `A busca automática parou porque o certificado venceu em ${dataDeInstante(certificadoVencidoEm)}. Envie o novo. Enquanto isso, traga o XML das notas emitidas fora do app.`
         : temCertificado
         ? 'Notas emitidas fora do app (no Emissor Nacional, por exemplo) entram aqui sozinhas: o app consulta a Receita sozinho, de hora em hora, e também quando você toca em "Buscar na Receita agora". Se preferir, traga o XML.'
         : 'Emitiu uma nota direto no Emissor Nacional? Traga o XML para ter o histórico, o PDF e poder clonar. Com o certificado enviado, essas notas passam a entrar sozinhas.'),

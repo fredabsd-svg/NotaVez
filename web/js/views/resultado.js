@@ -49,7 +49,8 @@ function botaoWhatsapp(n) {
   const comPdf = compartilhaArquivo();
   let pdf = null;
   if (comPdf) {
-    pdf = fetch(`/api/notas/${n.id}/danfse`, { credentials: 'same-origin', headers: cabecalhosIdentidade() })
+    // preparo=1: a auditoria não registra como download o que foi só preparado.
+    pdf = fetch(`/api/notas/${n.id}/danfse?preparo=1`, { credentials: 'same-origin', headers: cabecalhosIdentidade() })
       .then((r) => (r.ok ? r.blob() : null)).catch(() => null);
   }
   const porLink = () => window.open(`https://wa.me/${celular || ''}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
@@ -134,6 +135,21 @@ function arquivosDoApp(n) {
   return links.length ? h('div', { class: 'acoes-par' }, links) : null;
 }
 
+function botaoClonar(n) {
+  return h('button', {
+    class: 'btn', type: 'button',
+    onclick: async (ev) => {
+      const botao = ev.currentTarget;
+      botao.disabled = true; // dois toques criariam dois rascunhos
+      try {
+        const { nota } = await api('POST', `/api/notas/${n.id}/clonar`, {});
+        aviso('Nova nota criada. Confira os campos destacados.');
+        ir(`/nota/${nota.id}`);
+      } catch (e) { aviso(e.message); botao.disabled = false; }
+    },
+  }, icone(ICONES.clonar), 'Clonar esta nota');
+}
+
 // Depois de emitir, a próxima ação vem primeiro: enviar ao cliente; PDF e XML ao lado; dados depois.
 function blocoEmitida(n, detalhe) {
   return [
@@ -145,6 +161,8 @@ function blocoEmitida(n, detalhe) {
     h('div', { class: 'acoes-par' },
       n.documentos?.danfse ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe') : null,
       n.documentos?.xml !== undefined ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML') : null),
+    // Repetir a nota do mês é rotina: fica à vista, sem rolar até o fim do detalhe.
+    detalhe ? botaoClonar(n) : null,
     h('p', { class: 'suave' }, compartilhaArquivo()
       ? '"WhatsApp" envia o DANFSe (PDF) com uma mensagem curta: escolha a conversa do cliente. "E-mail" manda o PDF e o XML.'
       : 'Neste aparelho, o WhatsApp leva uma mensagem curta com o link para conferir a nota; o PDF não vai junto (use "Ver DANFSe" para anexar). "E-mail" manda o PDF e o XML.'),
@@ -253,20 +271,8 @@ function montar(n, { detalhe = false } = {}) {
         h('ul', { class: 'lista-simples' }, n.historicoEnvio.map((c) => h('li', { class: 'suave', style: 'margin:6px 0' },
           `${dataHora(c.criado_em)} · ${nomes[c.operacao] || c.operacao}: ${c.resultado}${c.codigos ? ` (${c.codigos})` : ''}`)))));
     }
-    if (n.situacao !== 'pendente' && n.situacao !== 'enviando') {
-      extras.push(h('button', {
-        class: 'btn', type: 'button',
-        onclick: async (ev) => {
-          const botao = ev.currentTarget;
-          botao.disabled = true; // dois toques criariam dois rascunhos
-          try {
-            const { nota } = await api('POST', `/api/notas/${n.id}/clonar`, {});
-            aviso('Nova nota criada. Confira os campos destacados.');
-            ir(`/nota/${nota.id}`);
-          } catch (e) { aviso(e.message); botao.disabled = false; }
-        },
-      }, icone(ICONES.clonar), 'Clonar esta nota'));
-    }
+    // Na emitida o botão já está no alto, junto do PDF e do XML.
+    if (!['emitida', 'pendente', 'enviando'].includes(n.situacao)) extras.push(botaoClonar(n));
   }
 
   const raiz = h('div', { class: `form-estreito r-${n.situacao === 'enviando' ? 'pendente' : n.situacao}` },

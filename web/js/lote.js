@@ -1,7 +1,7 @@
 // Baixar em lote: XML, PDF (DANFSe) ou os dois, de todas as notas da lista, num único ZIP.
 // O ZIP é montado no aparelho, nota a nota (poucas por vez), com barra de progresso e opção de
 // cancelar. Assim não há limite de tamanho no servidor e uma nota com problema não derruba as outras.
-import { h, plural, icone, ICONES, baixarArquivo, textoCsv } from './ui.js';
+import { h, plural, icone, ICONES, baixarArquivo, textoCsv, aviso } from './ui.js';
 import { cabecalhosIdentidade } from './api.js';
 import { criarZip } from './zip.js';
 
@@ -15,8 +15,9 @@ function nomeDoServidor(r) {
 }
 
 // notas(): itens que têm XML (a tela já filtra); url(n, 'xml'|'pdf'); nomePadrao(n, tipo); rotulo(n) para a lista de erros;
-// nomeZip(); planilha() → { cabecalho, linhas } da relação; observacao: o que fica de fora, quando for o caso.
-export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha, observacao = '' }) {
+// nomeZip(); planilha() → { cabecalho, linhas } da relação; observacao: o que fica de fora, quando for o caso;
+// pasta(n): pasta separada dentro do ZIP (ex.: "canceladas/").
+export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha, observacao = '', pasta = () => '' }) {
   const grupo = `lote-formato-${++seq}`;
   const radio = (valor, texto, marcado = false) => h('label', { class: 'lote-opcao' },
     h('input', { type: 'radio', name: grupo, value: valor, checked: marcado }), h('span', {}, texto));
@@ -66,15 +67,26 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
     // Empresa e nome do arquivo são os do início: trocar de empresa no meio cancela, nunca mistura.
     const identidade = cabecalhosIdentidade();
     const nome = nomeZip();
+    // A relação também é a do início: a busca na tela continua funcionando durante o download.
+    const relacao = comPlanilha.checked ? planilha() : null;
     const falhas = [];
     const ctrl = new AbortController();
     let feitos = 0;
     let proxima = 0;
     let cancelado = false;
     rodando = { cancelar: () => { cancelado = true; ctrl.abort(); } };
-    const aoSair = () => rodando?.cancelar();
-    window.addEventListener('hashchange', aoSair, { once: true });
-    window.addEventListener('notavez:empresa-trocada', aoSair, { once: true });
+    // Sair da tela cancela: o painel some junto, então a notícia vai no aviso geral.
+    const pararDeVigiar = () => {
+      window.removeEventListener('hashchange', aoSair);
+      window.removeEventListener('notavez:empresa-trocada', aoSair);
+    };
+    const aoSair = () => {
+      pararDeVigiar();
+      rodando?.cancelar();
+      aviso('O download em lote foi cancelado porque você saiu da tela. Nenhum arquivo foi salvo.', 8000);
+    };
+    window.addEventListener('hashchange', aoSair);
+    window.addEventListener('notavez:empresa-trocada', aoSair);
     iniciar.disabled = true;
     cancelar.hidden = false;
     progresso.hidden = false;
@@ -90,8 +102,8 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
           const r = await fetch(url(n, tipo), { credentials: 'same-origin', headers: identidade, signal: ctrl.signal });
           if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || `erro ${r.status}`);
           const arquivo = nomeDoServidor(r) || nomePadrao(n, tipo);
-          const pasta = tipos.length > 1 ? `${tipo.toUpperCase()}/` : '';
-          await zip.adicionar(`${pasta}${arquivo}`, new Uint8Array(await r.arrayBuffer()), { comprimir: tipo === 'xml' });
+          const caminho = `${pasta(n)}${tipos.length > 1 ? `${tipo.toUpperCase()}/` : ''}${arquivo}`;
+          await zip.adicionar(caminho, new Uint8Array(await r.arrayBuffer()), { comprimir: tipo === 'xml' });
         } catch (e) {
           if (cancelado) return;
           falhas.push(`${rotulo(n)} — ${tipo === 'xml' ? 'XML' : 'PDF'}: ${e.message}`);
@@ -103,10 +115,9 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
     try {
       await Promise.all(Array.from({ length: Math.min(SIMULTANEOS, tarefas.length) }, trabalhar));
       if (cancelado) { estado.textContent = 'Download cancelado. Nenhum arquivo foi salvo.'; return; }
-      if (comPlanilha.checked) {
-        const p = planilha();
-        await zip.adicionar('relacao-das-notas.csv', textoCsv(p.cabecalho, p.linhas));
-      }
+      // Daqui em diante o ZIP será salvo: sair da tela não pode mais dizer que foi cancelado.
+      pararDeVigiar();
+      if (relacao) await zip.adicionar('relacao-das-notas.csv', textoCsv(relacao.cabecalho, relacao.linhas));
       if (falhas.length) await zip.adicionar('ERROS.txt', `Arquivos que não puderam ser baixados agora (tente de novo mais tarde):\r\n\r\n${falhas.join('\r\n')}\r\n`);
       const ok = tarefas.length - falhas.length;
       if (!ok) { estado.textContent = `Nenhum arquivo pôde ser baixado agora. ${falhas[0] || ''}`; return; }
@@ -115,8 +126,7 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
         ? `ZIP salvo (${nome}) com ${plural(ok, 'arquivo', 'arquivos')}. ${plural(falhas.length, 'arquivo não veio', 'arquivos não vieram')}: veja ERROS.txt dentro do ZIP.`
         : `Pronto: ${plural(ok, 'arquivo', 'arquivos')} em ${nome}.`;
     } finally {
-      window.removeEventListener('hashchange', aoSair);
-      window.removeEventListener('notavez:empresa-trocada', aoSair);
+      pararDeVigiar();
       rodando = null;
       iniciar.disabled = false;
       cancelar.hidden = true;

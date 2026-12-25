@@ -1,4 +1,4 @@
-import { h, moeda, data, icone, ICONES, plural, nomeMes } from '../ui.js';
+import { h, moeda, icone, ICONES, plural, nomeMes, dataDeInstante } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, rascunhosLocais } from '../store.js';
 import { estado, atualizarSelo, sair } from '../app.js';
@@ -142,7 +142,7 @@ export async function tela() {
     guardadoEm.set(empresa, Date.now());
     for (const [k, url] of [['clientes', '/api/clientes'], ['servicos', '/api/servicos'], ['perfil', '/api/perfil?leve=1']]) comCache(k, () => api('GET', url)).catch(() => {});
   }
-  const locais = (await rascunhosLocais()).filter((r) => !r.sincronizado && !(!r.noServidor && rascunhoEmBranco(r))).length;
+  const locais = (await rascunhosLocais()).filter((r) => !r.noServidor && !rascunhoEmBranco(r)).length; // o que já está na conta vem em dados.rascunhos
 
   // O resumo não chegou (sem internet e sem cópia guardada, ou servidor fora): a ação principal continua à mão.
   if (falha && estado.conta?.prestadorId) {
@@ -182,15 +182,15 @@ export async function tela() {
   const alertaCertificado = diasCertificado === null || diasCertificado > 30 ? null
     : h('a', { class: 'alerta-linha', href: doEscritorio ? '#/procurador' : '#/perfil' },
       h('span', {}, diasCertificado < 0
-        ? `${qualCertificado} venceu em ${data(dados.certificadoValidoAte)}. Envie o novo para voltar a emitir pelo app.`
-        : `${qualCertificado} vence ${diasCertificado === 0 ? 'em menos de 24 horas' : `em ${plural(diasCertificado, 'dia', 'dias')}`} (${data(dados.certificadoValidoAte)}). Sem ele, o app não emite: envie o novo antes.`),
+        ? `${qualCertificado} venceu em ${dataDeInstante(dados.certificadoValidoAte)}. Envie o novo para voltar a emitir pelo app.`
+        : `${qualCertificado} vence ${diasCertificado === 0 ? 'em menos de 24 horas' : `em ${plural(diasCertificado, 'dia', 'dias')}`} (${dataDeInstante(dados.certificadoValidoAte)}). Sem ele, o app não emite: envie o novo antes.`),
       h('b', { class: 'alerta-acao' }, 'Trocar ›'));
 
   // Certificado próprio de quem emite por procuração: serve à NF-e e também vence.
   const diasNfe = dados.certificadoNfeValidoAte ? Math.floor((new Date(dados.certificadoNfeValidoAte) - Date.now()) / 86400_000) : null;
   const alertaNfe = diasNfe === null || diasNfe > 30 ? null
     : h('a', { class: 'alerta-linha', href: '#/perfil' },
-      h('span', {}, `O certificado desta empresa, usado na NF-e, ${diasNfe < 0 ? 'venceu' : 'vence'} em ${data(dados.certificadoNfeValidoAte)}. Envie o novo para continuar recebendo as NF-e.`),
+      h('span', {}, `O certificado desta empresa, usado na NF-e, ${diasNfe < 0 ? 'venceu' : 'vence'} em ${dataDeInstante(dados.certificadoNfeValidoAte)}. Envie o novo para continuar recebendo as NF-e.`),
       h('b', { class: 'alerta-acao' }, 'Trocar ›'));
 
   // A Receita recusou a última consulta das notas: por procuração, é o sinal de que ela não está vigente
