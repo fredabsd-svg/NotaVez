@@ -28,7 +28,7 @@ export async function tela(_, query) {
     h('p', { class: 'suave' }, 'Em cada pasta do mês ficam o XML e o PDF de cada nota (DANFSe na NFS-e; DANFE na NF-e completa).'),
     h('ul', { class: 'suave' },
       h('li', {}, 'Só notas de produção (as de teste não têm validade e ficam fora).'),
-      h('li', {}, 'Mês: competência da NFS-e ou data de emissão da NF-e. Nota cancelada depois é copiada de novo, com a marca CANCELADA no PDF.'),
+      h('li', {}, 'Mês: competência da NFS-e ou data de emissão da NF-e. NFS-e cancelada depois é copiada de novo, com a marca CANCELADA no PDF. NF-e de entrada cancelada pelo fornecedor ganha um arquivo com CANCELADA no nome.'),
       h('li', {}, 'Copiar de novo substitui o mesmo arquivo: nada fica duplicado. O app só grava nesta pasta; não lê nem apaga nada do seu OneDrive.'),
       h('li', {}, `"${e.pastas.nfe_saida}" começa a ser preenchida quando a emissão de NF-e estiver no app.`)));
 

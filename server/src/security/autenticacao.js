@@ -25,6 +25,7 @@ export function opcoesCookie(lembrar, seguro) {
   return { httpOnly: true, secure: seguro, sameSite: 'strict', path: '/', ...(lembrar ? { maxAge: DURACAO_MS / 1000 } : {}) };
 }
 const JANELA_MS = 15 * 60_000;
+const LIBERACAO_BACKUP_MS = 30 * 60_000; // tempo para baixar o arquivo depois de confirmar a senha
 const normalizarEmail = (email) => String(email || '').trim().toLowerCase();
 // Usuário do login: e-mail ou CPF/CNPJ (como no Portal da NFS-e). Índices cegos separados por uso.
 const indiceDocumento = (numero) => indiceCego(`usuario:${numero}`);
@@ -292,6 +293,26 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
       }
       return encerradas;
     },
+    // Conta criada pelo gov.br nasce com uma senha aleatória que ninguém sabe: só ela fica sem a confirmação.
+    async temSenha(usuarioId) {
+      const u = await db.get('SELECT documento_origem, govbr_indice FROM usuarios WHERE id = ?', usuarioId);
+      return !(u?.documento_origem === 'govbr_conta' && u.govbr_indice);
+    },
+    // Confirmação da senha da conta antes de levar ou trocar os dados (backup). Só tentativas erradas contam.
+    // 403 (e não 401): o app trata 401 como sessão encerrada.
+    async confirmarSenha(usuarioId, senha, ip) {
+      await conferirLimite('confirmar-senha', usuarioId, false, 10);
+      const u = await db.get('SELECT senha_hash FROM usuarios WHERE id = ?', usuarioId);
+      if (typeof senha !== 'string' || !senha) throw new ErroApp(403, 'Informe a senha da sua conta.', { codigo: 'BACKUP_SENHA_CONTA' });
+      if (!u || senha.length > 256 || !conferirSenha(senha, u.senha_hash)) {
+        await contarLimite('confirmar-senha', usuarioId, false);
+        throw new ErroApp(403, 'A senha da sua conta está incorreta. Nada foi feito.', { codigo: 'BACKUP_SENHA_CONTA' });
+      }
+    },
+    async liberarBackup(token, backupId) {
+      await db.run('UPDATE sessoes SET backup_liberado = ?, backup_liberado_ate = ? WHERE token_hash = ?', backupId, new Date(Date.now() + LIBERACAO_BACKUP_MS).toISOString(), hashToken(token));
+    },
+    backupLiberado: async (token, backupId) => !!await db.get('SELECT 1 FROM sessoes WHERE token_hash = ? AND backup_liberado = ? AND backup_liberado_ate > ?', hashToken(token), backupId, agora()),
     async recuperar(identificador, ip) {
       exigirTexto(identificador);
       const alvo = await usuarioPorIdentificador(identificador);

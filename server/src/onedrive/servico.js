@@ -7,7 +7,8 @@
 // - Mês: competência (NFS-e) ou data de emissão escrita no XML (NF-e).
 // - NF-e em que a empresa não é a destinatária (transportadora, autXML) não é entrada dela: fica fora.
 // - Cada arquivo é gravado com "substituir": reenviar nunca duplica. Uma nota cancelada depois do envio é enviada de
-//   novo (o PDF passa a ter a marca CANCELADA). O arquivo que falha é tentado de novo com espera cada vez maior.
+//   novo (o PDF passa a ter a marca CANCELADA). Na NF-e cancelada pelo emitente, vai junto um arquivo com CANCELADA no
+//   nome (o evento). O arquivo que falha é tentado de novo com espera cada vez maior.
 // - O app só GRAVA nas pastas dele; não lê nem apaga nada do OneDrive.
 import { agora } from '../db/banco.js';
 import { cifrar, decifrar, decifrarJson } from '../security/cripto.js';
@@ -39,6 +40,8 @@ const caminhoUrl = (partes) => partes.map((p) => encodeURIComponent(p)).join('/'
 // DANFE seguidos sem resposta da ACBr até deixar os demais para a próxima rodada (um só pode ser problema daquela nota).
 const DANFES_SEM_RESPOSTA = 3;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+// Erro do banco (código SQLSTATE) não vai cru para a tela.
+const mensagemDaFalha = (e) => (/^[0-9A-Z]{5}$/.test(e?.code || '') ? 'A cópia parou por um problema no servidor. Ela continua na próxima rodada.' : e?.message || 'Falha ao copiar para o OneDrive.');
 
 export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (...a) => globalThis.fetch(...a) }) {
   const disponivel = () => oauth.disponivel('onedrive');
@@ -186,13 +189,20 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
   async function pendentesDaEmpresa(p) {
     const itens = [];
     const hora = agora();
+    let sobrou = false; // há mais do que cabe no lote: a tela precisa dizer que a cópia não terminou
+    // Pede um a mais que o lote, só para saber se sobrou.
+    const lote = async (sql, limite, ...args) => {
+      const linhas = await db.all(`${sql} LIMIT ${limite + 1}`, ...args);
+      if (linhas.length > limite) sobrou = true;
+      return linhas.slice(0, limite);
+    };
     // NFS-e prestadas (emitidas pelo app ou trazidas da Receita). A importada que depois foi conferida com a Receita é outra versão.
     const versaoNota = "(x.situacao || CASE WHEN x.canal = 'emissor_nacional' AND x.importada_conferida = 1 THEN '-conferida' ELSE '' END)";
-    for (const n of await db.all(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada, x.canal, x.importada_conferida, x.cancelamento_cifrado, ${versaoNota} AS versao,
+    for (const n of await lote(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada, x.canal, x.importada_conferida, x.cancelamento_cifrado, ${versaoNota} AS versao,
           ${falta('xml', versaoNota)} AS falta_xml, ${falta('pdf', versaoNota)} AS falta_pdf, ${JA_FALHOU}
         FROM notas x ${juntarEnvios('nfse_prestada', 'x.id')}
         WHERE x.prestador_id = ? AND x.ambiente = 'producao' AND x.situacao IN ('emitida', 'cancelada') AND x.nfse_xml_cifrado IS NOT NULL) y
-      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, competencia LIMIT ${LOTE_POR_EMPRESA}`, hora, hora, p.id)) {
+      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, competencia`, LOTE_POR_EMPRESA, hora, hora, p.id)) {
       const chave = decifrar(n.chave_cifrada);
       itens.push({ origem: 'nfse_prestada', refId: n.id, versao: n.versao, faltaXml: n.falta_xml, faltaPdf: n.falta_pdf, jaFalhou: n.ja_falhou, mes: () => mesDe(n.competencia),
         base: nomeSeguro(`NFS-e ${n.n_nfse || 's-n'} - ${chave || n.id}`),
@@ -201,10 +211,10 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
           cancelamento: n.cancelamento_cifrado ? decifrarJson(n.cancelamento_cifrado) : null }) }) });
     }
     // NFS-e tomadas.
-    for (const t of await db.all(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada,
+    for (const t of await lote(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada,
           ${falta('xml', 'x.situacao')} AS falta_xml, ${falta('pdf', 'x.situacao')} AS falta_pdf, ${JA_FALHOU}
         FROM notas_tomadas x ${juntarEnvios('nfse_tomada', 'x.id')} WHERE x.prestador_id = ? AND x.ambiente = 'producao') y
-      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, competencia LIMIT ${LOTE_POR_EMPRESA}`, hora, hora, p.id)) {
+      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, competencia`, LOTE_POR_EMPRESA, hora, hora, p.id)) {
       itens.push({ origem: 'nfse_tomada', refId: t.id, versao: t.situacao, faltaXml: t.falta_xml, faltaPdf: t.falta_pdf, jaFalhou: t.ja_falhou, mes: () => mesDe(t.competencia),
         base: nomeSeguro(`NFS-e ${t.n_nfse || 's-n'} - ${decifrar(t.chave_cifrada)}`),
         xml: async () => await repo.xmlTomada(p.id, t.id),
@@ -212,13 +222,15 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
     }
     // NF-e de entrada (recebidas): uma por chave, a completa quando existir; o DANFE só da completa (gerado pela ACBr).
     // A chave identifica a nota pelo índice cego (a chave em si não fica em claro no banco).
-    for (const d of await db.all(`SELECT * FROM (SELECT x.*, ${falta('xml', 'x.versao')} AS falta_xml, (x.esquema ILIKE 'procNFe%' AND ${falta('pdf', 'x.versao')}) AS falta_pdf, ${JA_FALHOU}
+    for (const d of await lote(`SELECT * FROM (SELECT x.*, ${falta('xml', 'x.versao')} AS falta_xml, (x.esquema ILIKE 'procNFe%' AND ${falta('pdf', 'x.versao')}) AS falta_pdf, ${JA_FALHOU}
         FROM (SELECT DISTINCT ON (d.chave_indice) d.id, d.prestador_id, d.esquema, d.data_emissao, d.data_autorizacao, d.chave_cifrada, d.chave_indice, d.terceiro,
-            CASE WHEN d.resumo = 1 THEN 'resumo' ELSE 'completa' END AS versao
+            CASE WHEN d.resumo = 1 THEN 'resumo' ELSE 'completa' END
+              || CASE WHEN EXISTS (SELECT 1 FROM nfe_documentos ev WHERE ev.prestador_id = d.prestador_id AND ev.ambiente = d.ambiente AND ev.chave_indice = d.chave_indice
+                AND ev.tipo_documento = 'evento' AND ev.tipo_evento IN ('110111', '110112')) THEN '-cancelada' ELSE '' END AS versao
           FROM nfe_documentos d WHERE d.prestador_id = ? AND d.ambiente = 'producao' AND d.tipo_documento = 'nota' AND d.chave_indice IS NOT NULL AND d.xml_cifrado IS NOT NULL
           ORDER BY d.chave_indice, d.resumo ASC) x ${juntarEnvios('nfe_entrada', 'x.chave_indice')}
         WHERE COALESCE(x.terceiro, 0) = 0) y
-      WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, data_emissao LIMIT ${LOTE_POR_EMPRESA * 3}`, hora, hora, p.id)) {
+      WHERE falta_xml OR falta_pdf ORDER BY falta_xml DESC, ja_falhou, data_emissao`, LOTE_POR_EMPRESA * 3, hora, hora, p.id)) {
       const chave = decifrar(d.chave_cifrada);
       const numero = chave?.length === 44 ? String(Number(chave.slice(25, 34))) : 's-n';
       itens.push({ origem: 'nfe_entrada', refId: d.chave_indice, versao: d.versao, faltaXml: d.falta_xml, faltaPdf: d.falta_pdf, jaFalhou: d.ja_falhou,
@@ -226,9 +238,18 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
         base: nomeSeguro(`NF-e ${numero} - ${chave}${/^procNFe/i.test(d.esquema) ? '' : ' - resumo'}`),
         // Nota completa que ainda não tinha o destinatário conferido: se for de terceiros, não é copiada.
         xml: async () => { const r = await nfeRecebidas.xml(p, d.id); return r.terceiro ? null : r.xml; },
-        pdf: async () => (await nfeRecebidas.pdf(p, d.id, { tentativas: 1, timeoutMs: 20_000 })).pdf });
+        pdf: async () => (await nfeRecebidas.pdf(p, d.id, { tentativas: 1, timeoutMs: 20_000 })).pdf,
+        // Cancelada pelo emitente: o aviso vai no NOME de um arquivo ao lado (o XML e o DANFE continuam dizendo "autorizada").
+        aviso: d.versao.endsWith('-cancelada') ? () => avisoCancelamento(p.id, d.chave_indice) : null });
     }
-    return itens;
+    return { itens, sobrou };
+  }
+
+  async function avisoCancelamento(prestadorId, chaveIndice) {
+    const ev = await db.get(`SELECT xml_cifrado FROM nfe_documentos WHERE prestador_id = ? AND chave_indice = ? AND ambiente = 'producao' AND tipo_documento = 'evento'
+      AND tipo_evento IN ('110111', '110112') ORDER BY xml_cifrado IS NULL, criado_em LIMIT 1`, prestadorId, chaveIndice);
+    return ev?.xml_cifrado ? { nome: 'CANCELADA (evento).xml', corpo: decifrar(ev.xml_cifrado), tipo: 'application/xml' }
+      : { nome: 'CANCELADA.txt', corpo: 'Esta NF-e foi cancelada pelo emitente. Não lance esta entrada nem o crédito dela.\n', tipo: 'text/plain' };
   }
 
   // Só registra se a conexão ainda for a da rodada: o que foi para o OneDrive anterior não vale para o novo.
@@ -265,8 +286,11 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
       const raiz = l.pasta_raiz || 'Nota Sem Stress';
       const pastasCriadas = new Set();
       // Copia o que falta de uma nota.
+      const removidas = new Set(); // empresas apagadas durante a rodada
       const copiar = async (p, item) => {
+        if (removidas.has(p.id)) return;
         const danfeAcbr = item.faltaPdf && item.origem === 'nfe_entrada';
+        if (danfeAcbr && semDanfe) r.restantes = true;
         if (danfeAcbr && semDanfe && !item.faltaXml) return;
         let arquivo = item.faltaXml ? 'xml' : 'pdf';
         try {
@@ -275,6 +299,12 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
           const partes = [raiz, pastaDaEmpresa(p.nome, p.documento), PASTAS_TIPO[item.origem], item.mes(xml)];
           // O XML (o documento fiscal) primeiro: sem o PDF agora (ex.: ACBr fora do ar), só o PDF fica para depois.
           if (item.faltaXml) {
+            // Antes de registrar o XML: se o aviso falhar, os dois são tentados de novo.
+            if (item.aviso) {
+              const a = await item.aviso();
+              await gravar(sessao, [...partes, `${item.base} - ${a.nome}`], Buffer.from(a.corpo, 'utf8'), a.tipo, pastasCriadas);
+              r.arquivos++;
+            }
             const corpo = Buffer.from(xml, 'utf8');
             await gravar(sessao, [...partes, `${item.base}.xml`], corpo, 'application/xml', pastasCriadas);
             await registrar(l, p, item, 'xml', corpo.length);
@@ -290,8 +320,10 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
           }
         } catch (e) {
           if (e.parar) throw e;
+          // Empresa removida enquanto a cópia rodava: nada a registrar; as outras seguem.
+          if (!await db.get('SELECT 1 AS x FROM prestadores WHERE id = ?', p.id)) { removidas.add(p.id); return; }
           r.falhas++;
-          erroFinal = e.message;
+          erroFinal = mensagemDaFalha(e);
           await adiar(p, item, arquivo);
           // 403 antes de qualquer gravação: pode ser a permissão da conta inteira. Depois de uma, é só deste arquivo.
           if (e.status === 403 && !r.arquivos) throw e;
@@ -306,7 +338,8 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
         if (Date.now() > ateMs) { r.restantes = true; break; }
         const p = await repo.prestador(id);
         if (!p?.documento) continue;
-        const itens = await pendentesDaEmpresa(p);
+        const { itens, sobrou } = await pendentesDaEmpresa(p);
+        if (sobrou) r.restantes = true;
         if (!itens.length) continue;
         r.empresas++;
         // Sem os DANFE, a empresa não foi atendida por inteiro: a próxima rodada começa por ela.
@@ -321,7 +354,7 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
         await copiar(p, item);
       }
     } catch (e) {
-      erroFinal = e.message || 'Falha ao copiar para o OneDrive.';
+      erroFinal = mensagemDaFalha(e);
       if (e.reconectar || e.extra?.codigo === 'ONEDRIVE_RECONECTAR') erroFinal = 'A conexão com o OneDrive expirou ou foi desfeita. Conecte de novo em Conta › Salvar no OneDrive.';
       r.parou = true;
     } finally {

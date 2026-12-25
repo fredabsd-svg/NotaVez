@@ -46,7 +46,10 @@ async function baixarBackup(b, prog) {
   for (let i = 0; i < b.partes; i++) {
     prog?.etapa(`Baixando o arquivo: parte ${i + 1} de ${b.partes}…`, { feito: i, total: b.partes });
     const r = await fetch(`/api/backup/${encodeURIComponent(b.id)}/partes/${i}`, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
-    if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || 'Não foi possível baixar o backup agora.');
+    if (!r.ok) {
+      const d = await r.json().catch(() => null);
+      throw Object.assign(new Error(d?.erro || 'Não foi possível baixar o backup agora.'), { codigo: d?.codigo });
+    }
     texto += await r.text();
   }
   prog?.etapa('Conferindo o arquivo baixado (SHA-256)…');
@@ -61,6 +64,12 @@ export async function tela() {
   const dados = await api('GET', '/api/backup');
   const PARTE = dados.limites?.parte || 1_900_000;
   const node = h('div', { class: 'bk' });
+  // Conta com senha: ela é pedida para criar, baixar e restaurar (o arquivo leva os certificados digitais).
+  const pedeSenha = !!dados.pedeSenhaConta;
+  const campoConta = () => campo({ rotulo: 'Senha da sua conta', tipo: 'password', ajuda: 'A mesma que você usa para entrar no app.', atributos: { autocomplete: 'current-password' } });
+  // Falta a senha da conta? Marca o campo e devolve true.
+  const faltaSenha = (c) => { if (!pedeSenha) return false; c.erro(''); if (c.entrada.value) return false; c.erro('Informe a senha da sua conta.'); c.entrada.focus(); return true; };
+  const senhaConta = (c) => (pedeSenha ? c.entrada.value : undefined);
 
   // ---------------------------------------------------------- situação
   const situacao = h('section', { class: 'cartao bk-situacao' });
@@ -79,6 +88,7 @@ export async function tela() {
   // ---------------------------------------------------------- criar
   const cSenha = campo({ rotulo: 'Senha do backup', tipo: 'password', ajuda: `Pelo menos ${SENHA_MINIMA} caracteres. Sem ela ninguém abre o arquivo, nem o suporte: guarde num lugar seguro.`, atributos: { autocomplete: 'new-password', minlength: SENHA_MINIMA } });
   const cConfirma = campo({ rotulo: 'Repita a senha', tipo: 'password', atributos: { autocomplete: 'new-password' } });
+  const cContaC = campoConta();
   const botaoCriar = h('button', { class: 'btn btn-primario', type: 'submit' }, icone(ICONES.baixar), 'Criar backup agora');
   const progCriar = andamento();
   const resultadoCriar = h('div', { 'aria-live': 'polite' });
@@ -86,21 +96,24 @@ export async function tela() {
     h('h2', {}, 'Criar backup agora'),
     h('p', {}, 'Leva tudo desta conta: empresas e parâmetros fiscais, certificados digitais (das empresas e do escritório), clientes, serviços, notas emitidas e rascunhos, notas tomadas, os XML oficiais, a posição da busca na Receita, a configuração e as conversas do assistente e o histórico de auditoria.'),
     h('p', { class: 'suave' }, 'O arquivo sai cifrado (AES-256) com a senha que você escolher. O servidor confere o backup antes de entregá-lo, e o aparelho confere de novo o arquivo baixado.'),
-    cSenha, cConfirma, botaoCriar, progCriar.node, resultadoCriar);
+    cSenha, cConfirma, pedeSenha ? cContaC : null, botaoCriar, progCriar.node, resultadoCriar);
   formCriar.addEventListener('submit', async (e) => {
     e.preventDefault();
     cSenha.erro(''); cConfirma.erro('');
     const senha = cSenha.entrada.value;
     if ([...senha].length < SENHA_MINIMA) { cSenha.erro(`Use pelo menos ${SENHA_MINIMA} caracteres.`); cSenha.entrada.focus(); return; }
     if (senha !== cConfirma.entrada.value) { cConfirma.erro('As senhas não são iguais.'); cConfirma.entrada.focus(); return; }
+    if (faltaSenha(cContaC)) return;
     botaoCriar.disabled = true;
     resultadoCriar.replaceChildren();
+    let criado = null; // o backup já está guardado no servidor, mesmo que o download falhe
     try {
       progCriar.etapa('Gerando e conferindo o backup no servidor…');
-      const { backup } = await api('POST', '/api/backup', { senha });
+      const { backup } = await api('POST', '/api/backup', { senha, senhaConta: senhaConta(cContaC) });
+      criado = backup;
       const codigo = await baixarBackup(backup, progCriar);
       progCriar.fim();
-      cSenha.entrada.value = ''; cConfirma.entrada.value = '';
+      cSenha.entrada.value = ''; cConfirma.entrada.value = ''; cContaC.entrada.value = '';
       resultadoCriar.replaceChildren(h('div', { class: 'cartao cartao-ok' },
         h('strong', {}, 'Backup criado, conferido e entregue ao navegador para salvar.'),
         h('p', {}, `${backup.nomeArquivo} · ${tamanho(backup.bytes)}`),
@@ -109,7 +122,10 @@ export async function tela() {
       await recarregarHistorico();
     } catch (err) {
       progCriar.fim();
-      resultadoCriar.replaceChildren(h('p', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'O backup não foi concluído. '), mensagemDe(err)));
+      resultadoCriar.replaceChildren(h('p', { class: 'cartao cartao-erro', role: 'alert' }, ...(criado
+        ? [h('strong', {}, 'O backup foi criado, mas não foi baixado. '), 'Toque em "Baixar" no histórico abaixo.']
+        : [h('strong', {}, 'O backup não foi concluído. '), mensagemDe(err)])));
+      if (criado) await recarregarHistorico();
     } finally { botaoCriar.disabled = false; }
   });
 
@@ -173,20 +189,27 @@ export async function tela() {
     const confirma = h('input', { type: 'checkbox', id: 'bk-confirma' });
     const cPalavra = campo({ rotulo: 'Digite RESTAURAR para confirmar', atributos: { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' } });
     const botao = h('button', { class: 'btn btn-perigo', type: 'button', disabled: true }, 'Restaurar agora');
+    const cContaR = campoConta();
     const habilitar = () => { botao.disabled = !(confirma.checked && cPalavra.entrada.value.trim().toUpperCase() === 'RESTAURAR' && c.podeRestaurar); };
     confirma.addEventListener('change', habilitar);
     cPalavra.entrada.addEventListener('input', habilitar);
     const resultado = h('div', { 'aria-live': 'polite' });
     botao.addEventListener('click', async () => {
+      if (faltaSenha(cContaR)) return;
+      // Sem conexão agora, nada sai do aparelho: aí dá para afirmar que não foi feita.
+      if (!navigator.onLine) { resultado.replaceChildren(h('p', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'Sem internet. '), 'Nada foi enviado e nada mudou. Tente de novo quando a conexão voltar.')); return; }
       botao.disabled = true; confirma.disabled = true;
+      const pedidoEm = Date.now();
       try {
         progR.etapa('Criando o backup de segurança e restaurando… Não feche esta tela.');
-        const r = await api('POST', `/api/backup/${encodeURIComponent(id)}/restaurar`, { senha, confirmacao: 'RESTAURAR' });
+        const r = await api('POST', `/api/backup/${encodeURIComponent(id)}/restaurar`, { senha, senhaConta: senhaConta(cContaR), confirmacao: 'RESTAURAR' });
         progR.fim();
+        cContaR.entrada.value = '';
         cSenhaR.entrada.value = '';
         resultado.replaceChildren(h('div', { class: 'cartao cartao-ok' },
           h('strong', {}, 'Restauração concluída e conferida.'),
           h('p', {}, `${plural(r.contagens.prestadores, 'empresa', 'empresas')}, ${plural(r.contagens.notas, 'nota', 'notas')}, ${plural(r.contagens.notas_tomadas, 'nota tomada', 'notas tomadas')} e ${plural(r.contagens.clientes, 'cliente', 'clientes')}, idênticos ao backup.`),
+          r.avisos?.length ? h('ul', {}, r.avisos.slice(0, 8).map((a) => h('li', {}, a))) : null,
           h('p', { class: 'suave' }, `O estado anterior ficou guardado no backup de segurança de ${dataHora(r.seguranca.geradoEm)} (mesma senha).`),
           h('div', { class: 'bk-acoes' },
             h('button', { class: 'btn', type: 'button', onclick: (ev) => baixarSeguranca(r.seguranca, ev.currentTarget) }, icone(ICONES.baixar), 'Baixar o backup de segurança'),
@@ -195,6 +218,9 @@ export async function tela() {
         await recarregarHistorico();
       } catch (err) {
         progR.fim();
+        // Conexão caiu ou o servidor não respondeu direito depois do envio: ele pode ter trocado os dados assim mesmo.
+        const incerto = !(err instanceof ErroApi) || err.status === 0 || (err.status >= 500 && !err.dados?.codigo) || (err.status === 401 && !err.dados?.codigo);
+        if (incerto) { await conferirDesfecho(id, pedidoEm, resultado); return; }
         const seg = err instanceof ErroApi ? err.dados?.seguranca : null;
         resultado.replaceChildren(h('div', { class: 'cartao cartao-erro', role: 'alert' },
           h('strong', {}, 'A restauração não foi feita. '), mensagemDe(err),
@@ -211,13 +237,71 @@ export async function tela() {
       c.conflitos.total ? h('p', { class: 'cartao cartao-erro' }, h('strong', {}, 'Não dá para restaurar nesta conta: '), 'parte destes dados já existe em outra conta deste servidor (por exemplo, a conta de onde o backup saiu). Restaure na conta de origem.') : null,
       alertas.length ? h('div', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Atenção'), h('ul', {}, alertas)) : null,
       h('label', { class: 'caixa', for: 'bk-confirma' }, confirma, h('span', {}, 'Entendo que os dados atuais desta conta serão substituídos pelos deste backup.')),
-      cPalavra, botao, resultado));
+      cPalavra, pedeSenha ? cContaR : null, botao, resultado));
     previa.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // Resposta perdida: pergunta ao servidor o que aconteceu. O botão de restaurar continua desligado.
+  async function conferirDesfecho(id, pedidoEm, destino) {
+    const mostrar = (classe, titulo, texto) => destino.replaceChildren(h('div', { class: `cartao ${classe}`, role: 'alert' }, h('strong', {}, titulo), ' ', texto));
+    const naoSei = () => mostrar('cartao-alerta', 'Não sabemos se a restauração terminou.', 'Não repita nem emita notas agora. Quando a conexão voltar, abra esta tela de novo e veja o histórico: se terminou, o arquivo aparece como "Restaurado".');
+    naoSei();
+    try {
+      const d = await api('GET', '/api/backup');
+      mostrarHistorico(d.backups); mostrarSituacao(d.ultimo);
+      const b = d.backups.find((x) => x.id === id);
+      // Folga de 5 minutos para o relógio do aparelho.
+      if (b?.restauradoEm && Date.parse(b.restauradoEm) >= pedidoEm - 300_000) {
+        mostrar('cartao-ok', 'A restauração terminou.', 'A resposta se perdeu no caminho, mas os dados foram trocados. Confira as empresas.');
+        await carregarConta({ permitirOffline: false }).catch(() => {});
+      } else if (d.emAndamento === 'restaurar') {
+        mostrar('cartao-alerta', 'A restauração ainda está em andamento.', 'Aguarde alguns minutos e abra esta tela de novo. Não repita nem emita notas agora.');
+      }
+    } catch { /* sem conexão: fica o aviso de incerteza */ }
   }
 
   async function baixarSeguranca(b, botao) {
     if (botao) botao.disabled = true;
-    try { await baixarBackup(b); aviso('Backup de segurança conferido e entregue ao navegador.'); } catch (err) { aviso(mensagemDe(err), 7000); } finally { if (botao) botao.disabled = false; }
+    try {
+      await baixarBackup(b);
+      aviso('Backup de segurança conferido e entregue ao navegador.');
+    } catch (err) {
+      // A confirmação da senha vale por pouco tempo: depois disso, baixa pelo histórico, que pede de novo.
+      aviso(err.codigo === 'BACKUP_SENHA_CONTA' ? 'Use "Baixar" no histórico abaixo e informe a senha da conta.' : mensagemDe(err), 7000);
+    } finally {
+      if (botao) botao.disabled = false;
+      await recarregarHistorico();
+    }
+  }
+
+  // Senha num campo mascarado, ali mesmo no item (nunca numa janela que mostra o que é digitado).
+  function formNoItem(botao, classe, rotuloBotao, c, aoEnviar) {
+    const li = botao.closest('li');
+    const aberto = li.querySelector(`.${classe}`);
+    li.querySelectorAll('.bk-senha-item').forEach((f) => f.remove());
+    li.querySelectorAll('[aria-expanded]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+    if (aberto) return;
+    botao.setAttribute('aria-expanded', 'true');
+    const ir = h('button', { class: 'btn btn-primario btn-pequeno', type: 'submit' }, rotuloBotao);
+    const f = h('form', { class: `bk-senha-item ${classe}`, novalidate: true }, c, ir);
+    f.addEventListener('submit', async (e) => { e.preventDefault(); await aoEnviar(ir, f); });
+    li.append(f);
+    c.entrada.focus();
+  }
+  function baixarDoHistorico(b, botao) {
+    if (!pedeSenha) return baixarSeguranca(b, botao);
+    const c = campoConta();
+    return formNoItem(botao, 'bk-baixar', 'Baixar', c, async (ir, f) => {
+      if (faltaSenha(c)) return;
+      ir.disabled = true;
+      try {
+        await api('POST', `/api/backup/${encodeURIComponent(b.id)}/liberar`, { senhaConta: c.entrada.value });
+        await baixarBackup(b);
+        f.remove();
+        aviso('Backup conferido e entregue ao navegador.');
+        await recarregarHistorico();
+      } catch (err) { c.erro(mensagemDe(err)); } finally { ir.disabled = false; }
+    });
   }
 
   // ---------------------------------------------------------- histórico
@@ -230,18 +314,10 @@ export async function tela() {
       b.situacao === 'removido' ? h('span', { class: 'marcador' }, 'Arquivo não guardado mais no servidor') : null,
     ].filter(Boolean);
     const acoes = b.disponivel ? h('div', { class: 'bk-acoes' },
-      h('button', { class: 'btn btn-pequeno', type: 'button', onclick: (ev) => baixarSeguranca(b, ev.currentTarget) }, icone(ICONES.baixar), 'Baixar'),
+      h('button', { class: 'btn btn-pequeno', type: 'button', onclick: (ev) => baixarDoHistorico(b, ev.currentTarget) }, icone(ICONES.baixar), 'Baixar'),
       h('button', { class: 'btn btn-pequeno', type: 'button', 'aria-expanded': 'false', onclick: (ev) => {
-        // Senha num campo mascarado, ali mesmo no item (nunca numa janela que mostra o que é digitado).
-        const li = ev.currentTarget.closest('li');
-        const aberto = li.querySelector('.bk-senha-item');
-        if (aberto) { aberto.remove(); ev.currentTarget.setAttribute('aria-expanded', 'false'); return; }
-        ev.currentTarget.setAttribute('aria-expanded', 'true');
         const cS = campo({ rotulo: 'Senha deste backup', tipo: 'password', atributos: { autocomplete: 'current-password' } });
-        const ir = h('button', { class: 'btn btn-primario btn-pequeno', type: 'submit' }, 'Conferir para restaurar');
-        const f = h('form', { class: 'bk-senha-item', novalidate: true }, cS, ir);
-        f.addEventListener('submit', async (e) => {
-          e.preventDefault();
+        formNoItem(ev.currentTarget, 'bk-restaurar', 'Conferir para restaurar', cS, async (ir, f) => {
           if (!cS.entrada.value) { cS.erro('Informe a senha do backup.'); return; }
           ir.disabled = true;
           formR.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -250,11 +326,12 @@ export async function tela() {
             previa.replaceChildren(h('p', { class: 'cartao cartao-erro', role: 'alert' }, mensagemDe(err), ' Nada foi mudado nos seus dados.'));
           } finally { ir.disabled = false; }
         });
-        li.append(f);
-        cS.entrada.focus();
       } }, 'Restaurar'),
       h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: async () => {
-        if (!window.confirm('Excluir este backup do servidor? O arquivo que você já baixou continua com você.')) return;
+        const pergunta = b.tipo === 'enviado' ? 'Excluir este arquivo do servidor? O arquivo que você enviou continua com você.'
+          : b.baixadoEm ? 'Excluir este backup do servidor? A cópia que você baixou continua com você.'
+            : 'Este backup nunca foi baixado. Excluir apaga a cópia guardada no servidor e não há como recuperar. Excluir mesmo assim?';
+        if (!window.confirm(pergunta)) return;
         try { await api('DELETE', `/api/backup/${encodeURIComponent(b.id)}`); await recarregarHistorico(); } catch (err) { aviso(mensagemDe(err)); }
       } }, 'Excluir')) : null;
     return h('li', { class: 'bk-item' },

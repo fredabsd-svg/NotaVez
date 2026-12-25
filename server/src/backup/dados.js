@@ -401,9 +401,6 @@ export async function conflitosComOutrasContas(db, usuarioId, plano) {
   for (const t of ['certificados_procurador', 'ia_conversas']) {
     await emPartes(tb[t].map((l) => l.id), (q) => `SELECT '${t}' AS t, id FROM ${t} WHERE id IN (${q}) AND usuario_id <> ?`);
   }
-  // Id da DPS é único por ambiente no servidor inteiro.
-  const dps = tb.notas.filter((l) => texto(l.id_dps_cifrado)).map((l) => indiceCego(texto(l.id_dps_cifrado)));
-  await emPartes(dps, (q) => `SELECT 'notas (DPS)' AS t, n.id FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE n.id_dps_indice IN (${q}) AND p.usuario_id <> ?`);
   const porTabela = {};
   for (const a of achados) porTabela[a.t] = (porTabela[a.t] || 0) + 1;
   return { total: achados.length, porTabela };
@@ -507,6 +504,8 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   // 3) Numeração das DPS: só sobe (GREATEST), nunca reaproveita número já usado. A que já existe neste servidor (talvez
   // usada por outra conta com o mesmo CNPJ) avança no máximo SALTO_NUMERO_DPS; num servidor novo, vale a do arquivo.
   for (const c of tb.contadores_dps) {
+    // Sem numeração aqui (servidor novo): as notas emitidas depois do backup já usaram números que ele não conhece.
+    c.novo = !await db.get('SELECT 1 AS x FROM contadores_dps WHERE emitente_indice = ? AND ambiente = ? AND serie = ?', indiceCego(`emitente:${c.documento}`), c.ambiente, c.serie);
     c.aplicado = Number((await db.get(`INSERT INTO contadores_dps (emitente_indice, ambiente, serie, ultimo) VALUES (?,?,?,?)
       ON CONFLICT (emitente_indice, ambiente, serie) DO UPDATE SET ultimo = GREATEST(contadores_dps.ultimo, LEAST(excluded.ultimo, contadores_dps.ultimo::bigint + ${SALTO_NUMERO_DPS}))
       RETURNING ultimo`, indiceCego(`emitente:${c.documento}`), c.ambiente, c.serie, c.ultimo)).ultimo);
@@ -552,6 +551,8 @@ export async function verificarRestauracao(db, usuarioId, plano, { app } = {}) {
   return {
     contagens: Object.fromEntries(Object.entries(depois.manifesto).map(([n, m]) => [n, m.linhas])),
     avisos: plano.tabelas.contadores_dps.filter((c) => c.aplicado < c.ultimo).map((c) => `Numeração das DPS (série ${c.serie}): o backup traz o número ${c.ultimo}, muito acima do usado neste servidor. `
-      + `Ela avançou só até ${c.aplicado}: confira o número da última nota antes de emitir.`),
+      + `Ela avançou só até ${c.aplicado}: confira o número da última nota antes de emitir.`)
+      .concat(plano.tabelas.contadores_dps.filter((c) => c.novo && c.ultimo > 0 && c.aplicado >= c.ultimo).map((c) => `Numeração das DPS (série ${c.serie}): este servidor continua do número ${c.ultimo}, o do backup. `
+        + 'Se alguma nota foi emitida depois desse backup, troque a "Série da DPS" em Dados da empresa › Opções avançadas antes de emitir.')),
   };
 }

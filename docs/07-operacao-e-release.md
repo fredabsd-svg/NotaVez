@@ -19,7 +19,13 @@ O banco é PostgreSQL (`DATABASE_URL`; na Vercel, o Neon). Sem `DATABASE_URL`, o
 
 No banco embutido (PGlite), pare o serviço antes: `systemctl stop notavez && NOTAVEZ_DB=/pasta-do-banco npm run backup -- /destino/backup-NOVO; systemctl start notavez`. Ele aceita um processo por vez, e abrir a mesma pasta duas vezes estraga o banco; o servidor e o backup agora se recusam a fazer isso. O comando termina com erro (saída 1) quando não há o que copiar.
 
-A rotina grava cada tabela em JSON (campos sensíveis continuam cifrados) e um manifesto com SHA-256 de cada arquivo; `restaurarBackup` (em `scripts/backup.mjs`) confere os hashes e carrega a cópia num banco vazio. Pela linha de comando: `cd server && DATABASE_URL=<banco NOVO> npm run backup -- --restaurar /destino/backup` (ou `NOTAVEZ_DB=<pasta nova>` no PGlite). O comando recusa um banco que já tenha dados. A cópia exige uma pasta de destino nova. No Neon, prefira também a restauração no tempo do próprio painel. O backup contém dados pessoais/metadados e precisa de armazenamento cifrado e controle de acesso. A chave mestra não acompanha o arquivo: preserve-a separadamente com recuperação controlada.
+A rotina grava cada tabela em um arquivo `.jsonl` (um registro por linha; campos sensíveis continuam cifrados) e um manifesto com SHA-256 de cada arquivo. Exige uma pasta de destino nova.
+
+Para restaurar, com o serviço parado e a mesma chave mestra, num banco **vazio**:
+
+`cd server && NOTAVEZ_DB=/pasta-nova-do-banco node scripts/backup.mjs --restaurar /destino/backup` (ou `DATABASE_URL=...`)
+
+O comando cria as tabelas, confere os hashes e recusa um banco que já tenha qualquer dado. Cópias antigas (`.json`) continuam valendo. No Neon, prefira também a restauração no tempo do próprio painel. O backup contém dados pessoais/metadados e precisa de armazenamento cifrado e controle de acesso. A chave mestra não acompanha o arquivo: preserve-a separadamente com recuperação controlada.
 
 Antes de liberar produção: restaurar uma cópia num banco novo e isolado (os hashes são conferidos na restauração), carregar a mesma chave e validar leitura de amostras cifradas. Nunca testar restauração substituindo o banco ativo. Definir frequência, retenção, RPO/RTO e expiração das cópias conforme a operação; não há prazo fictício configurado.
 

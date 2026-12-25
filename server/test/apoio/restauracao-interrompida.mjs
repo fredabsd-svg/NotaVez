@@ -21,6 +21,6 @@ const api = async (method, url, payload) => {
 };
 const entrou = await api('POST', '/api/conta/entrar', { usuario: email, senha: senhaConta });
 if (entrou.statusCode !== 200) { process.stdout.write(`FALHA_LOGIN ${entrou.statusCode} ${entrou.body}\n`); process.exit(2); }
-const r = await api('POST', `/api/backup/${backupId}/restaurar`, { senha: senhaBackup, confirmacao: 'RESTAURAR' });
+const r = await api('POST', `/api/backup/${backupId}/restaurar`, { senha: senhaBackup, senhaConta, confirmacao: 'RESTAURAR' });
 process.stdout.write(`TERMINOU ${r.statusCode} ${r.body}\n`); // não deveria chegar aqui
 process.exit(3);

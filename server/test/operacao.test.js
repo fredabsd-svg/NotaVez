@@ -38,7 +38,7 @@ test('backup lógico restaura dados cifrados num banco novo sem incluir a chave'
     const manifesto = await criarBackup(db, destino);
     assert.equal(manifesto.chaveIncluida, false);
     assert.doesNotMatch(await readFile(join(destino, 'manifesto.json'), 'utf8'), /MASTER_KEY/);
-    assert.doesNotMatch(await readFile(join(destino, 'prestadores.json'), 'utf8'), /11222333000181/);
+    assert.doesNotMatch(await readFile(join(destino, 'prestadores.jsonl'), 'utf8'), /11222333000181/);
     await assert.rejects(criarBackup(db, destino), { code: 'EEXIST' });
     restaurado = await abrirBanco(':memory:');
     await restaurarBackup(restaurado, destino);

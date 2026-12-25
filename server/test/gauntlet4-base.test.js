@@ -93,7 +93,7 @@ async function restaurarArquivo(c, conteudo) {
   const partes = Math.ceil(arq.texto.length / PARTE);
   const envio = certo(await c.api('POST', '/api/backup/envios', { nome: 'x.nsbackup', bytes: arq.bytes, sha256: arq.sha256, partes })).backup;
   for (let i = 0; i < partes; i++) certo(await c.api('PUT', `/api/backup/${envio.id}/partes/${i}`, { dados: arq.texto.slice(i * PARTE, (i + 1) * PARTE) }));
-  return await c.api('POST', `/api/backup/${envio.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  return await c.api('POST', `/api/backup/${envio.id}/restaurar`, { senha: SENHA, senhaConta: 'senha-segura-1', confirmacao: 'RESTAURAR' });
 }
 
 // Modelo roteirizado: cada passo recebe o pedido montado pelo servidor.
@@ -159,7 +159,9 @@ test('2) backup não esgota a numeração de um CNPJ que outra conta também usa
   try {
     await novo.run("INSERT INTO usuarios (id, email, senha_hash, criado_em) VALUES ('u-novo', 'novo@exemplo.com', 'h', '2026-01-01')");
     const v = await novo.transacao(async () => { await aplicarPlano(novo, 'u-novo', plano); return await verificarRestauracao(novo, 'u-novo', plano); });
-    assert.deepEqual(v.avisos, []);
+    // Servidor novo não sabe o que foi emitido depois do backup: avisa para conferir a numeração.
+    assert.equal(v.avisos.length, 1);
+    assert.match(v.avisos[0], /este servidor continua do número 1234567/);
     assert.equal((await novo.get('SELECT ultimo FROM contadores_dps WHERE serie = ?', serie)).ultimo, 1_234_567);
   } finally { await novo.fechar(); }
 });
@@ -220,7 +222,7 @@ test('5) backup bruto do servidor volta inteiro: com backup de conta guardado e 
     const api = sessao(a);
     certo(await api('POST', '/api/conta/cadastrar', { email: 'bruto@exemplo.com', senha: 'senha-segura-1' }));
     const { empresaId } = certo(await api('POST', '/api/empresas', { documento: CNPJ, nome: 'Bruta', municipioIbge: '3550308', opSimpNac: '2' }));
-    const { backup } = certo(await api('POST', '/api/backup', { senha: SENHA }));
+    const { backup } = certo(await api('POST', '/api/backup', { senha: SENHA, senhaConta: 'senha-segura-1' }));
     await a.ctx.db.run("INSERT INTO nfe_documentos (id, prestador_id, ambiente, acbr_id, esquema, tipo_documento, xml_sha256, criado_em) VALUES ('d1', ?, 'producao', 'a1', 'procNFe', 'nota', 'abc123', '2026-01-01')", empresaId);
     const nota = certo(await api('POST', '/api/notas', { rascunho: { valor: '10.00' } })).nota;
     await a.ctx.repo.registrarEnvioEmail(empresaId, nota.id, { para: ['x@exemplo.com'] });
@@ -236,7 +238,7 @@ test('5) backup bruto do servidor volta inteiro: com backup de conta guardado e 
 // ------------------------------------------------------------------ 6. restauração com o app em uso
 test('6) envio que começa durante a restauração a cancela: a nota emitida não some do app', async () => {
   const c = await conta('restaura-envio@exemplo.com');
-  const { backup } = certo(await c.api('POST', '/api/backup', { senha: SENHA }));
+  const { backup } = certo(await c.api('POST', '/api/backup', { senha: SENHA, senhaConta: 'senha-segura-1' }));
   const { nota } = certo(await c.api('POST', '/api/notas', { rascunho: rascunhoPronto(c) }));
   const v = certo(await c.api('POST', `/api/notas/${nota.id}/validar`, {}));
   let emissao;
@@ -247,7 +249,7 @@ test('6) envio que começa durante a restauração a cancela: a nota emitida nã
     await enviando;
   };
   try {
-    const r = await c.api('POST', `/api/backup/${backup.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+    const r = await c.api('POST', `/api/backup/${backup.id}/restaurar`, { senha: SENHA, senhaConta: 'senha-segura-1', confirmacao: 'RESTAURAR' });
     assert.equal(r.status, 409, JSON.stringify(r.body).slice(0, 200));
     assert.equal(r.body.codigo, 'BACKUP_NOTA_EM_ENVIO');
     assert.equal(certo(await emissao).nota.situacao, 'emitida');
@@ -263,13 +265,13 @@ for (const [caso, depoisDoBackup] of [['com posição mais nova que a do backup'
     const p = await repo.prestador(c.empresaId);
     const tomar = (n) => { for (let i = 0; i < n; i++) sefin.adicionarTomada({ tomador: CNPJ }); };
     tomar(3); await tomadas.sincronizar(p);
-    const { backup } = certo(await c.api('POST', '/api/backup', { senha: SENHA }));
+    const { backup } = certo(await c.api('POST', '/api/backup', { senha: SENHA, senhaConta: 'senha-segura-1' }));
     if (depoisDoBackup) { tomar(depoisDoBackup); await tomadas.sincronizar(p); }
     tomar(2);
     // A busca já guardou as notas novas e ainda não avançou a posição quando a restauração acontece.
     const original = repo.gravarDistribuicao; let vez = 0;
     repo.gravarDistribuicao = async (...a) => {
-      if (vez++ === 0) certo(await c.api('POST', `/api/backup/${backup.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' }));
+      if (vez++ === 0) certo(await c.api('POST', `/api/backup/${backup.id}/restaurar`, { senha: SENHA, senhaConta: 'senha-segura-1', confirmacao: 'RESTAURAR' }));
       return original(...a);
     };
     try { await tomadas.sincronizar(p); } finally { repo.gravarDistribuicao = original; }

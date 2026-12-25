@@ -115,7 +115,10 @@ CREATE TABLE IF NOT EXISTS notas (
 CREATE INDEX IF NOT EXISTS ix_notas_prestador ON notas(prestador_id, atualizado_em);
 -- Contagens por situação e totais por competência (Início e lista de notas) sem varrer a tabela.
 CREATE INDEX IF NOT EXISTS ix_notas_prestador_situacao ON notas(prestador_id, situacao, competencia);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_notas_id_dps ON notas(ambiente, id_dps_indice) WHERE id_dps_indice IS NOT NULL;
+-- O Id da DPS é único por EMPRESA. Único no servidor inteiro, uma conta que restaurasse um backup editado reservaria os
+-- Ids futuros de outra (eles são previsíveis) e a impediria de emitir. A numeração compartilhada é a de contadores_dps.
+DROP INDEX IF EXISTS ux_notas_id_dps;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_notas_id_dps_empresa ON notas(prestador_id, ambiente, id_dps_indice) WHERE id_dps_indice IS NOT NULL;
 -- A mesma NFS-e pode estar em mais de uma conta (dono e contador): única por empresa.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_notas_chave ON notas(prestador_id, chave_indice) WHERE chave_indice IS NOT NULL;
 
@@ -260,6 +263,9 @@ ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS lembrar INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS ultimo_uso_em TEXT;       -- lista de sessões abertas em Conta
 ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS cookie_novo INTEGER NOT NULL DEFAULT 0; -- 0 = criada antes do cookie __Host-
 CREATE INDEX IF NOT EXISTS ix_auditoria_entidade ON auditoria(entidade_id);
+-- Backup que esta sessão pode baixar, porque a senha da conta foi confirmada há pouco, e até quando.
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS backup_liberado TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS backup_liberado_ate TEXT;
 CREATE INDEX IF NOT EXISTS ix_notas_verificacao ON notas(situacao, proxima_verificacao_em);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_documento ON usuarios(documento_indice) WHERE documento_indice IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_govbr ON usuarios(govbr_indice) WHERE govbr_indice IS NOT NULL;

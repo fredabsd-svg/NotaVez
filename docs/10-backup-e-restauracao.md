@@ -42,9 +42,11 @@ Um JSON com cabeçalho legível e conteúdo cifrado:
   3. O manifesto interno traz quantidade de linhas e SHA-256 de cada tabela.
   4. O SHA-256 do arquivo inteiro é guardado no servidor e conferido no aparelho a cada download e envio.
 - **Senha errada × arquivo corrompido:** o verificador (HMAC da chave derivada) distingue os dois casos sem decifrar nada.
-- **Limites defensivos:** arquivo de até 150 MB e conteúdo descompactado de até 400 MB (proteção contra bomba de descompressão). Parâmetros de custo fora da faixa são recusados antes de derivar a chave (proteção contra negação de serviço).
+- **Limites defensivos:** arquivo de até 150 MB, conteúdo descompactado de até 128 MB (`NOTAVEZ_BACKUP_MAX_MB`) e até 4 milhões de itens no JSON (`NOTAVEZ_BACKUP_MAX_ITENS`), contra arquivo pequeno que ocupa gigabytes na memória. Parâmetros de custo fora da faixa são recusados antes de derivar a chave (proteção contra negação de serviço).
 
 ## 4. Criar backup
+
+Criar, baixar e restaurar pedem a **senha da conta** (`senhaConta`): o arquivo leva os certificados digitais. Conta que só entra pelo gov.br não tem senha e segue sem ela.
 
 1. Trava da conta: um backup ou uma restauração por vez. Se o processo cair, a trava se libera sozinha em 15 min.
 2. Retrato **consistente**: a conta inteira é lida numa única transação SERIALIZABLE. Cada índice cego gravado é comparado com o recalculado, e divergências viram aviso.
@@ -69,7 +71,7 @@ Gerar backup não altera nenhum dado. Isso é provado em teste: a fotografia da 
 6. Numa **única transação**:
    - apaga só os dados desta conta;
    - insere o backup (cifrando de novo com a chave do servidor e recalculando os índices);
-   - leva a numeração das DPS só para cima (`GREATEST`). A numeração é compartilhada por todas as contas do servidor com o mesmo CNPJ: a que já existe avança no máximo 100.000 (acima disso, a restauração avisa); num servidor novo, vale a do arquivo;
+   - leva a numeração das DPS só para cima (`GREATEST`). A numeração é compartilhada por todas as contas do servidor com o mesmo CNPJ: a que já existe avança no máximo 100.000 (acima disso, a restauração avisa); num servidor novo, vale a do arquivo (e o resultado avisa para trocar a série se houve emissão depois do backup);
    - **soma** a auditoria do backup à atual, sem apagar histórico;
    - **relê a conta e compara, tabela por tabela, com o backup**;
    - só então faz o COMMIT.
@@ -81,7 +83,7 @@ Regra obrigatória atendida: **nada é apagado antes de o arquivo ser validado e
 
 ## 6. Histórico e retenção
 
-O servidor guarda o **arquivo** dos 5 backups manuais mais recentes (configurável em `NOTAVEZ_BACKUPS_GUARDADOS`) e dos 3 últimos backups de segurança. Arquivos enviados para restaurar ficam guardados por 24 h. Os registros mais antigos continuam no histórico, sem o arquivo. A tela mostra data, versão, tamanho, SHA-256 e as marcas "conferido", "baixado" e "restaurado". Cada item do histórico pode ser baixado, restaurado ou excluído.
+O servidor guarda o **arquivo** dos 5 backups manuais mais recentes (configurável em `NOTAVEZ_BACKUPS_GUARDADOS`) e dos 3 últimos backups de segurança. Os de segurança só são podados depois de uma restauração que deu certo. Arquivos enviados para restaurar ficam guardados por até 24 h, um por conta. Os registros mais antigos continuam no histórico, sem o arquivo. A tela mostra data, versão, tamanho, SHA-256 e as marcas "conferido", "baixado" e "restaurado". Cada item do histórico pode ser baixado, restaurado ou excluído.
 
 ## 7. Segurança e confiabilidade
 
