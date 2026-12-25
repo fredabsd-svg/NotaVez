@@ -82,9 +82,9 @@ export async function lista(_, query) {
   const botaoLote = h('button', { class: 'btn btn-pequeno', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas de todas na Receita');
   function mostrarResultado(s) {
     if (!s.terminadaEm) return;
-    andamento.textContent = `Última busca em todas as empresas (${dataHora(s.terminadaEm)}): ${resumoDaBusca({ novas: s.tomadas, emitidas: s.emitidas, canceladas: s.canceladas })}${s.faltaram ? ` ${plural(s.faltaram, 'empresa ficou', 'empresas ficaram')} para a busca automática (de hora em hora), por causa do tempo.` : ''}`;
+    andamento.textContent = `Última busca em todas as empresas (${dataHora(s.terminadaEm)}): ${resumoDaBusca({ novas: s.tomadas, emitidas: s.emitidas, canceladas: s.canceladas, ilegiveis: s.ilegiveis, incompletas: s.incompletas })}${s.faltaram ? ` ${plural(s.faltaram, 'empresa ficou', 'empresas ficaram')} para a busca automática (de hora em hora), por causa do tempo.` : ''}`;
     falhas.replaceChildren(...(s.falhas.length ? [h('div', { class: 'cartao cartao-alerta' },
-      h('strong', {}, `${plural(s.falhas.length, 'empresa não pôde ser consultada', 'empresas não puderam ser consultadas')}:`),
+      h('strong', {}, `${plural(s.falharam ?? s.falhas.length, 'empresa não pôde ser consultada', 'empresas não puderam ser consultadas')}${s.falharam > s.falhas.length ? ` (a lista mostra as ${s.falhas.length} primeiras)` : ''}:`),
       h('ul', {}, s.falhas.map((f) => h('li', {}, h('strong', {}, f.empresa), ': ', f.motivo))))] : []));
   }
   let acompanhando = false;

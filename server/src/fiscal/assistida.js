@@ -278,7 +278,7 @@ export async function lerNfseImportada(xml, { exigirAssinatura = true, fonteOfic
   }
   const assinatura = assinaturaNfse(xml, chave);
   if (!fonteOficial && assinatura.presente && !assinatura.valida) throw new ErroApp(422, 'A assinatura deste XML não confere: o arquivo foi alterado depois de emitido. Baixe de novo no Emissor Nacional.');
-  if (!fonteOficial && !assinatura.presente && exigirAssinatura) throw new ErroApp(422, 'Este XML não tem a assinatura da Receita. Baixe o XML da nota emitida no Emissor Nacional (não o da DPS).');
+  if (!fonteOficial && !assinatura.presente && exigirAssinatura) throw new ErroApp(422, 'Este XML não está assinado. Baixe o XML da nota emitida no Emissor Nacional (não o da DPS).');
 
   const toma = dps.toma || {};
   const tomDoc = docDe(toma);

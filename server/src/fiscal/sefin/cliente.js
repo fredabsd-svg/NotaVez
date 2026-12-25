@@ -19,6 +19,14 @@ export function lerArquivoXml(valor) {
   return txt.startsWith('<') ? txt : null;
 }
 
+// Evento só vale com o XML dele: desta chave, do tipo pedido e inteiro. Um 2xx qualquer (página de
+// manutenção, corpo vazio) não prova que o evento existe. Aceita os nomes de campo e o formato do ADN.
+function xmlEventoValido(corpo, chave, tipo) {
+  const xml = lerArquivoXml(pegar(corpo, 'eventoXmlGZipB64', 'EventoXmlGZipB64', 'arquivoXml', 'ArquivoXml'));
+  return xml && new RegExp(`<(\\w+:)?chNFSe>${chave}<`).test(xml) && new RegExp(`<(\\w+:)?e${tipo}[\\s>/]`).test(xml)
+    && /<\/(\w+:)?(evento|pedRegEvento)\s*>\s*$/.test(xml) ? xml : null;
+}
+
 const PRAZO_CONVENIO_MS = 6_000;
 
 // Erros de rede que garantem que a requisição não foi processada.
@@ -137,11 +145,9 @@ export function criarClienteSefin({ baseUrl, baseParametros, baseAdn, rotasParam
         const certo = !r.conectado && (ANTES_DO_ENVIO.has(r.erroRede.code) || /SSL|TLS|CERT|EPROTO/i.test(`${r.erroRede.code} ${r.erroRede.message}`));
         return { ...base, tipo: certo ? 'nao_enviado' : 'incerto', motivo: certo ? 'conexao' : 'rede', detalhe: r.erroRede.code || r.erroRede.message };
       }
-      const xmlB64 = pegar(r.json, 'eventoXmlGZipB64', 'EventoXmlGZipB64');
       if (r.status >= 200 && r.status < 300) {
-        let eventoXml = null;
-        try { eventoXml = xmlB64 ? gunzipSync(Buffer.from(String(xmlB64), 'base64')).toString('utf8') : null; } catch { eventoXml = null; }
-        return { ...base, tipo: 'registrado', eventoXml };
+        const eventoXml = xmlEventoValido(r.json, chaveAcesso, '101101');
+        return eventoXml ? { ...base, tipo: 'registrado', eventoXml } : { ...base, tipo: 'incerto', motivo: 'resposta_incompleta' };
       }
       if (r.status === 401 || r.status === 403) return { ...base, tipo: 'nao_enviado', motivo: 'autorizacao' };
       if (r.status === 429) return { ...base, tipo: 'nao_enviado', motivo: 'limite' };
@@ -158,10 +164,8 @@ export function criarClienteSefin({ baseUrl, baseParametros, baseAdn, rotasParam
       const base = { http: r.status ?? null, ms: r.ms };
       if (r.erroRede) return { ...base, tipo: 'falha', detalhe: r.erroRede.code || r.erroRede.message };
       if (r.status === 200) {
-        let eventoXml = null;
-        const xmlB64 = pegar(r.json, 'eventoXmlGZipB64', 'EventoXmlGZipB64');
-        try { eventoXml = xmlB64 ? gunzipSync(Buffer.from(String(xmlB64), 'base64')).toString('utf8') : null; } catch { eventoXml = null; }
-        return { ...base, tipo: 'encontrado', eventoXml };
+        const eventoXml = xmlEventoValido(r.json, chaveAcesso, tipoEvento);
+        return eventoXml ? { ...base, tipo: 'encontrado', eventoXml } : { ...base, tipo: 'falha', detalhe: 'resposta_incompleta' };
       }
       if (r.status === 404) return { ...base, tipo: 'nao_encontrado' };
       return { ...base, tipo: 'falha', detalhe: `http_${r.status}` };
@@ -243,7 +247,10 @@ export function criarClienteSefin({ baseUrl, baseParametros, baseAdn, rotasParam
       if (r.erroRede) return { ...base, tipo: 'falha', detalhe: r.erroRede.code || r.erroRede.message };
       const status = String(pegar(r.json, 'StatusProcessamento', 'statusProcessamento') ?? '');
       const lote = pegar(r.json, 'LoteDFe', 'loteDFe', 'loteDfe');
-      if (/NENHUM_DOCUMENTO/i.test(status) || (r.status === 404 && !lerMensagens(r.json).length)) return { ...base, tipo: 'ok', documentos: [] };
+      // "Nada a entregar" precisa vir no formato do ADN: um 404 de rota errada (HTML, vazio) é falha, não fila vazia.
+      const vazioDoAdn = r.status === 404 && !lerMensagens(r.json).length
+        && pegar(r.json, 'StatusProcessamento', 'statusProcessamento', 'LoteDFe', 'loteDFe', 'loteDfe', 'TipoAmbiente', 'tipoAmbiente', 'DataHoraProcessamento', 'dataHoraProcessamento') !== undefined;
+      if (/NENHUM_DOCUMENTO/i.test(status) || vazioDoAdn) return { ...base, tipo: 'ok', documentos: [] };
       if (r.status === 200 && Array.isArray(lote)) {
         return {
           ...base, tipo: 'ok',

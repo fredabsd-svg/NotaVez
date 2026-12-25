@@ -106,7 +106,7 @@ export const DEFINICOES = [
   { nome: 'alterar_rascunho', descricao: 'Altera campos de um rascunho ou de uma nota rejeitada (só os campos enviados mudam) e devolve a nova validação. Em nota clonada, use confirmarRevisao para marcar como conferidos os campos que o usuário confirmou sem mudar.', parametros: obj({ empresaId, notaId, ...camposNota, confirmarRevisao: { type: 'array', items: { type: 'string', enum: ['competencia', 'valor', 'descricao', 'tributacao'] } } }, ['notaId']) },
   { nome: 'validar_nota', descricao: 'Confere um rascunho com as regras oficiais (Anexo I da NFS-e e convênio do município) sem enviar nada.', parametros: obj({ empresaId, notaId }, ['notaId']) },
   { nome: 'emitir_nota', descricao: 'Emite a NFS-e de um rascunho válido na Receita (Sefin Nacional). Em produção é nota fiscal real. Se o modo de confirmação estiver ligado, o app mostra ao usuário um botão para confirmar e a nota só sai quando ele tocar.', parametros: obj({ empresaId, notaId }, ['notaId']) },
-  { nome: 'verificar_nota', descricao: 'Consulta na Receita a situação de uma nota pendente de confirmação (NUNCA reenvie: verifique).', parametros: obj({ empresaId, notaId }, ['notaId']) },
+  { nome: 'verificar_nota', descricao: 'Consulta na Receita a situação de uma nota pendente de confirmação. Só consulta, nunca envia.', parametros: obj({ empresaId, notaId }, ['notaId']) },
   { nome: 'clonar_nota', descricao: 'Cria um rascunho a partir de uma nota (padrão: a última emitida), com novos identificadores. Competência, valor, descrição e tributação precisam ser conferidos.', parametros: obj({ empresaId, notaId: { type: 'string', description: 'Nota de origem. Omita para clonar a última emitida.' } }) },
   { nome: 'descartar_rascunho', descricao: 'Apaga um rascunho ou nota rejeitada (nunca uma nota emitida).', parametros: obj({ empresaId, notaId }, ['notaId']) },
   { nome: 'resumo_faturamento', descricao: 'Total emitido por mês (últimos 6) e no ano, quantidade de notas por situação e, para MEI, o uso do limite anual.', parametros: obj({ empresaId }) },
@@ -450,9 +450,13 @@ export function criarFerramentas(ctx) {
     async verificar_nota(a) {
       const p = await empresa(a);
       await nota(p, a.notaId);
-      const r = await emissao.verificar(p, String(a.notaId));
+      // Só consulta: reenviar a DPS emitiria a nota sem a confirmação da pessoa.
+      const r = await emissao.verificar(p, String(a.notaId), { reenviar: false });
       await reg(p, 'emissao.verificada', { entidade: 'nota', entidadeId: a.notaId, detalhes: { situacao: r.situacao } });
-      return await notaCurta(repo, p, r);
+      const curta = await notaCurta(repo, p, r);
+      return ['pendente', 'enviando'].includes(r.situacao)
+        ? { ...curta, mensagem: 'A Receita ainda não confirmou a nota. Esta consulta não envia nada: para tentar de novo, a pessoa toca em "Verificar situação" na tela da nota.' }
+        : curta;
     },
 
     async clonar_nota(a) {

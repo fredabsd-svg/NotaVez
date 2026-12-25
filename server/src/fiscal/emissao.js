@@ -281,17 +281,24 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
 
       let r = await cliente.registrarEvento(nota.chaveAcesso, assinado);
       await repo.registrarChamada(nota.id, 'cancelamento', r);
+      let semConferencia = false;
       if (r.tipo === 'incerto' || r.tipo === 'recusado') {
         // Resposta perdida, ou recusa por evento repetido: se o cancelamento já está na Receita, ele vale.
         const c = await cliente.consultarEvento(nota.chaveAcesso, '101101', 1);
         await repo.registrarChamada(nota.id, 'consulta_cancelamento', c);
         if (c.tipo === 'encontrado') r = { tipo: 'registrado', eventoXml: c.eventoXml };
+        else if (c.tipo === 'falha') semConferencia = true;
       }
       if (r.tipo === 'registrado') {
         await repo.transicionar(nota.id, 'emitida', 'cancelada', { cancelamento: { tipo: 'cancelamento', em: new Date().toISOString(), cMotivo: String(cMotivo), xMotivo: motivo, eventoXml: r.eventoXml || null } });
         return await repo.notaPorId(nota.id);
       }
       const porProcuracao = !!prestador.usaProcuracao;
+      // Recusa sem conseguir consultar o evento: ela pode ser "já cancelada". Não dá para afirmar que a nota vale.
+      if (r.tipo === 'recusado' && semConferencia) {
+        throw new ErroApp(503, 'A Receita recusou o pedido, mas não deu para conferir se a NFS-e já está cancelada. Tente de novo em instantes ou confira no Emissor Nacional antes de considerar a nota válida.',
+          { codigo: 'CANCELAMENTO_INCERTO', erros: r.erros.map(porProcuracao ? explicarPorProcuracao : explicar) });
+      }
       if (r.tipo === 'recusado') throw new ErroApp(422, 'A Receita recusou o cancelamento. A NFS-e continua válida.', { erros: r.erros.map(porProcuracao ? explicarPorProcuracao : explicar) });
       if (r.tipo === 'nao_enviado') throw new ErroApp(503, `${(MOTIVOS_NAO_ENVIADA[r.motivo] || 'Nada foi enviado.').replace('Nada foi emitido.', 'Nada foi cancelado.')} A NFS-e continua válida.`);
       throw new ErroApp(503, 'A Receita não confirmou o cancelamento a tempo. Tente de novo em instantes: se ele já tiver sido registrado, o app reconhece e não cancela duas vezes.', { codigo: 'CANCELAMENTO_INCERTO' });
@@ -454,13 +461,14 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     }
   }
 
-  async function verificar(prestador, notaId) {
+  // `reenviar: false`: só consulta (assistente de IA, que não envia nada sem a confirmação da pessoa).
+  async function verificar(prestador, notaId, { reenviar = true } = {}) {
     return comTrava(notaId, async () => {
       const nota = await repo.nota(prestador.id, notaId);
       if (!nota) throw new ErroApp(404, 'Nota não encontrada.');
       if (!['pendente', 'enviando'].includes(nota.situacao)) return nota;
       const certificado = await repo.certificadoEmissao(prestador);
-      return reconciliar(notaId, prestador, certificado);
+      return reconciliar(notaId, prestador, certificado, { reenviar });
     });
   }
 

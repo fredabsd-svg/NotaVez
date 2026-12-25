@@ -37,7 +37,14 @@ export function resumoDaBusca(r) {
     r.novas ? plural(r.novas, 'nota tomada nova', 'notas tomadas novas') : null,
     cancelamentos ? plural(cancelamentos, 'cancelamento', 'cancelamentos') : null,
   ].filter(Boolean);
-  return partes.length ? `${partes.join(' · ')}.` : 'Nada de novo na Receita desde a última busca.';
+  // Busca incompleta ou documento ilegível nunca aparecem como "nada de novo": a pessoa pode fechar o mês em cima disso.
+  const ressalvas = [
+    r.incompleta ? 'A busca não terminou: pode haver mais notas na Receita. Busque de novo em um minuto.' : null,
+    r.incompletas ? `A busca não terminou em ${plural(r.incompletas, 'empresa', 'empresas')}. Busque de novo em um minuto.` : null,
+    r.ilegiveis ? `Não foi possível ler ${plural(r.ilegiveis, 'documento', 'documentos')} da Receita. Confira no Emissor Nacional.` : null,
+  ].filter(Boolean);
+  const achados = partes.length ? `${partes.join(' · ')}.` : ressalvas.length ? '' : 'Nada de novo na Receita desde a última busca.';
+  return [achados, ...ressalvas].filter(Boolean).join(' ');
 }
 
 // Cabeçalho das colunas (só no computador; cada linha já se lê sozinha, por isso fica fora da leitura de tela).
