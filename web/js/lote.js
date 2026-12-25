@@ -75,7 +75,7 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
     let proxima = 0;
     let cancelado = false;
     rodando = { cancelar: () => { cancelado = true; ctrl.abort(); } };
-    // Sair da tela cancela: o painel some junto, então a notícia vai no aviso geral.
+    // Sair da tela (ou ela ser redesenhada) cancela: o painel some junto, então a notícia vai no aviso geral.
     const pararDeVigiar = () => {
       window.removeEventListener('hashchange', aoSair);
       window.removeEventListener('notavez:empresa-trocada', aoSair);
@@ -83,7 +83,7 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
     const aoSair = () => {
       pararDeVigiar();
       rodando?.cancelar();
-      aviso('O download em lote foi cancelado porque você saiu da tela. Nenhum arquivo foi salvo.', 8000);
+      aviso('O download em lote foi cancelado porque a tela mudou. Nenhum arquivo foi salvo.', 8000);
     };
     window.addEventListener('hashchange', aoSair);
     window.addEventListener('notavez:empresa-trocada', aoSair);

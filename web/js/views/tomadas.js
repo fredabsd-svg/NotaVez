@@ -176,7 +176,8 @@ export async function detalhe({ id }) {
       await navigator.share({ title: 'NFS-e tomada', text: texto, ...(files ? { files } : {}) });
     } catch (e) {
       if (e?.name === 'AbortError') return; // a pessoa fechou a janela de compartilhar
-      aviso(e?.name === 'NotAllowedError' ? 'O arquivo ficou pronto. Toque de novo em "Compartilhar".'
+      // "Toque de novo" só faz sentido quando havia um arquivo a preparar.
+      aviso(comArquivo && e?.name === 'NotAllowedError' ? 'O arquivo ficou pronto. Toque de novo em "Compartilhar".'
         : 'Não foi possível compartilhar agora. Use "Ver DANFSe" ou "Baixar XML".', 7000);
     }
   };
