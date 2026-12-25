@@ -57,6 +57,14 @@ test('A022: negação e nome da empresa não viram regime', async () => {
   }
 });
 
+test('A022: planilha colada sem títulos mantém o regime da célula; "não cumulativo" não é negação', async () => {
+  for (const [t, esperado] of [[`${fmt(UM)}\tPadaria Vila Real\tSimples Nacional`, 'simples'], [`${fmt(UM)};ACME LTDA;Lucro Real`, 'real'],
+    [`${fmt(UM)};Supermercado Real;Rio Simples`, null], [`${fmt(UM)};MEI;Simples`, null]]) {
+    assert.equal((await lerLista({ texto: t })).linhas[0].regimeDeclarado, esperado, t);
+  }
+  assert.equal(regimeDoTexto('Lucro Real (não cumulativo)'), 'real');
+});
+
 test('A102: só a ECF, sem informação do Simples, sugere o regime e pede confirmação', async () => {
   const chamadas = [];
   const base = { razao_social: 'ACME', codigo_municipio_ibge: 3550308, opcao_pelo_simples: null, opcao_pelo_mei: null };
@@ -99,6 +107,11 @@ test('A104: CNPJ com travessão ou espaços é reconhecido', async () => {
   for (const t of [p.replace('-', '–'), p.replace('-', ' - ').replace('/', ' / '), p.replace('-', '\u00a0—\u00a0'), p.replace('/', '/ ')]) {
     assert.equal((await lerLista({ texto: `ACME – ${t} MEI` })).linhas[0].cnpj, UM, t);
   }
+});
+
+test('A104: nome com número depois de travessão não vira CNPJ inválido', async () => {
+  const u = await lerLista({ texto: `Distribuidor - 24 horas ${fmt(UM)} MEI` });
+  assert.deepEqual([u.invalidos, u.linhas[0].regimeDeclarado], [[], 'mei']);
 });
 
 test('A105: título solto que menciona CNPJ não apaga o regime escrito depois', async () => {
