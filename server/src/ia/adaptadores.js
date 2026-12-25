@@ -39,6 +39,7 @@ const idAnthropic = (id) => String(id || 'chamada').replace(/[^a-zA-Z0-9_-]/g, '
 
 function mensagemDeErro(status, corpo, nomeProvedor) {
   const detalhe = String(corpo?.error?.message || corpo?.message || corpo?.error || '').slice(0, 300);
+  if (status >= 300 && status < 400) return `O provedor ${nomeProvedor} mandou o pedido para outro endereço (${status}), e o app não segue. Em Assistente › Configurar, informe o endereço final da API.`;
   if (status === 401 || status === 403) return `O provedor ${nomeProvedor} recusou a chave de API (${status}). Confira a chave em Assistente › Configurar.`;
   if (status === 404) return `O provedor ${nomeProvedor} não encontrou o modelo informado. Confira o nome do modelo em Assistente › Configurar.${detalhe ? ` Detalhe: ${detalhe}` : ''}`;
   if (status === 402) return `O provedor ${nomeProvedor} informou falta de créditos na conta da chave de API.`;
@@ -47,6 +48,10 @@ function mensagemDeErro(status, corpo, nomeProvedor) {
   if (status >= 500) return `O provedor ${nomeProvedor} está com instabilidade (${status}). Tente de novo em instantes.`;
   return `Não foi possível falar com o provedor ${nomeProvedor}.${detalhe ? ` Detalhe: ${detalhe}` : ''}`;
 }
+
+// Nenhuma chamada segue redirecionamento: o endereço é conferido antes (provedores.js), e um servidor público
+// poderia mandar o app para a rede interna e devolver a resposta à pessoa (SSRF).
+const semRedirecionar = (buscar) => (url, opcoes) => (buscar || globalThis.fetch)(url, { ...opcoes, redirect: 'manual' });
 
 // ---------------------------------------------------------------- Anthropic (SDK oficial)
 // Modelos que aceitam o fallback do servidor quando uma recusa de segurança acontece.
@@ -99,7 +104,7 @@ function historicoAnthropic(historico, { contextoNasMensagens = false, removerRa
 
 async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, sistemaVariavel, historico, ferramentas, contextoNasMensagens = false, prazoMs = PRAZO_MS, fetch, log, aoEvento = null, sinal = null }) {
   const prazo = AbortSignal.any([AbortSignal.timeout(prazoMs), ...(sinal ? [sinal] : [])]);
-  const client = new Anthropic({ apiKey: chave, ...(baseUrl ? { baseURL: baseUrl } : {}), timeout: TEMPO_MS, maxRetries: 2, ...(fetch ? { fetch } : {}) });
+  const client = new Anthropic({ apiKey: chave, ...(baseUrl ? { baseURL: baseUrl } : {}), timeout: TEMPO_MS, maxRetries: 2, fetch: semRedirecionar(fetch) });
   const fallback = COM_FALLBACK.test(modelo);
   const vinculo = RACIOCINIO_PADRAO.test(modelo);
   const betas = [...(fallback ? ['server-side-fallback-2026-07-01'] : []), ...(vinculo ? [BETA_VINCULO] : [])];
@@ -159,8 +164,12 @@ async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, s
   // Monitoramento: blocos de raciocínio que a API descartou (só contagem e motivo, nunca conteúdo).
   const descartes = (r.input_transformations || []).filter((t) => t?.type === 'thinking_dropped');
   if (descartes.length) log?.info?.({ modelo, descartados: descartes.length, motivos: [...new Set(descartes.map((t) => t.reason))] }, 'IA: raciocínio anterior descartado pela API');
+  // Recusa no meio da resposta com modelo de reserva: o raciocínio e os pedidos de ferramenta de antes do último
+  // bloco "fallback" são do modelo que desistiu. A documentação manda não devolvê-los, e eles não são executados.
+  const troca = r.content.findLastIndex((b) => b.type === 'fallback');
+  const conteudo = r.content.filter((b, i) => i > troca || !['tool_use', 'thinking', 'redacted_thinking', 'connector_text'].includes(b.type));
   const texto = r.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-  const chamadas = r.content.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, nome: b.name, args: b.input && typeof b.input === 'object' ? b.input : {} }));
+  const chamadas = conteudo.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, nome: b.name, args: b.input && typeof b.input === 'object' ? b.input : {} }));
   const fim = r.stop_reason === 'tool_use' && chamadas.length ? 'ferramentas'
     : r.stop_reason === 'refusal' ? 'recusa' : ['end_turn', 'stop_sequence'].includes(r.stop_reason) ? 'fim' : 'limite'; // max_tokens, janela cheia…
   // Cortada no meio de um pedido de ferramenta: ele não é executado nem volta ao modelo (exigiria um resultado).
@@ -168,7 +177,7 @@ async function chamarAnthropic({ modelo, chave, baseUrl, esforco, sistemaFixo, s
   return {
     texto, chamadas: cortada ? [] : chamadas, fim,
     // A resposta inteira volta na próxima chamada (inclusive blocos de raciocínio e de fallback).
-    nativo: cortada ? null : { dialeto: 'anthropic', modelo: r.model, conteudo: r.content },
+    nativo: cortada ? null : { dialeto: 'anthropic', modelo: r.model, conteudo },
     uso: { entrada: r.usage?.input_tokens ?? null, saida: r.usage?.output_tokens ?? null, cache: r.usage?.cache_read_input_tokens ?? null },
     modeloUsado: r.model,
   };
@@ -305,7 +314,7 @@ async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, sistema
   let resp; let dados;
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     try {
-      resp = await fetch(`${base}/chat/completions`, {
+      resp = await semRedirecionar(fetch)(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: aoEvento ? 'text/event-stream' : 'application/json', Authorization: `Bearer ${chave}` },
         body: JSON.stringify(corpo), signal: aoEvento ? prazo : AbortSignal.any([prazo, AbortSignal.timeout(TEMPO_MS)]),
@@ -347,7 +356,9 @@ async function chamarOpenAI({ provedor, modelo, chave, baseUrl, esforco, sistema
   if (aoEvento && !dados.transmitida) { if (raciocinio) aoEvento({ tipo: 'pensamento', texto: raciocinio }); if (texto) aoEvento({ tipo: 'texto', texto }); }
   const chamadas = (m.tool_calls || []).filter((c) => c?.function?.name).map((c, i) => {
     let args = {}; let invalidos = false;
-    try { args = c.function.arguments ? JSON.parse(c.function.arguments) : {}; if (!args || typeof args !== 'object' || Array.isArray(args)) { args = {}; invalidos = true; } } catch { invalidos = true; }
+    // Há provedor que manda os argumentos já como objeto, não como texto.
+    const bruto = c.function.arguments;
+    try { args = typeof bruto === 'string' ? (bruto ? JSON.parse(bruto) : {}) : bruto ?? {}; if (!args || typeof args !== 'object' || Array.isArray(args)) { args = {}; invalidos = true; } } catch { invalidos = true; }
     return { id: c.id || `chamada_${Date.now()}_${i}`, nome: c.function.name, args, ...(invalidos ? { argsInvalidos: true } : {}) };
   });
   const motivo = escolha.finish_reason;
@@ -372,12 +383,19 @@ export async function chamarModelo(opcoes) {
 // Modelos que não servem para conversar com ferramentas (embeddings, áudio, imagem, moderação…).
 const FORA_DO_CHAT = /embed|whisper|tts|dall-?e|moderation|davinci|babbage|audio|realtime|transcribe|image|vision-preview|search|rerank|speech|ocr|sora|-instruct$/i;
 
+// `created` costuma ser o número de segundos; há provedor que manda uma data em texto.
+function criadoEm(m) {
+  const d = m.created ? new Date(Number(m.created) * 1000) : null;
+  if (d && !Number.isNaN(d.getTime())) return d.toISOString();
+  return [m.created_at, m.created].find((x) => typeof x === 'string') || null;
+}
+
 export async function listarModelos({ provedor, chave, baseUrl, fetch: buscar }) {
   const def = PROVEDORES[provedor];
   if (!def) throw new ErroApp(422, 'Provedor de IA desconhecido.');
   if (!chave) throw new ErroApp(422, 'Informe a chave de API para carregar os modelos.');
   if (def.dialeto === 'anthropic') {
-    const client = new Anthropic({ apiKey: chave, ...(baseUrl ? { baseURL: baseUrl } : {}), timeout: 20_000, maxRetries: 1, ...(buscar ? { fetch: buscar } : {}) });
+    const client = new Anthropic({ apiKey: chave, ...(baseUrl ? { baseURL: baseUrl } : {}), timeout: 20_000, maxRetries: 1, fetch: semRedirecionar(buscar) });
     const modelos = [];
     try {
       for await (const m of client.models.list({ limit: 100 })) {
@@ -394,7 +412,7 @@ export async function listarModelos({ provedor, chave, baseUrl, fetch: buscar })
   const base = (baseUrl || def.baseUrl).replace(/\/+$/, '');
   let resp;
   try {
-    resp = await (buscar || globalThis.fetch)(`${base}/models`, { headers: { Accept: 'application/json', Authorization: `Bearer ${chave}` }, signal: AbortSignal.timeout(20_000) });
+    resp = await semRedirecionar(buscar)(`${base}/models`, { headers: { Accept: 'application/json', Authorization: `Bearer ${chave}` }, signal: AbortSignal.timeout(20_000) });
   } catch { throw new ErroIA(`Sem resposta do provedor ${def.nome} ao listar os modelos. Tente de novo.`); }
   const dados = await resp.json().catch(() => null);
   if (!resp.ok) throw new ErroIA(mensagemDeErro(resp.status, dados, def.nome));
@@ -404,7 +422,7 @@ export async function listarModelos({ provedor, chave, baseUrl, fetch: buscar })
     .filter((m) => m && typeof m.id === 'string' && !FORA_DO_CHAT.test(m.id))
     // OpenRouter informa os parâmetros aceitos: só entram os modelos que usam ferramentas (o assistente precisa delas).
     .filter((m) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes('tools'))
-    .map((m) => ({ id: m.id, nome: m.name || m.display_name || m.id, criadoEm: m.created ? new Date(m.created * 1000).toISOString() : (m.created_at || null), obsoleto: false }))
+    .map((m) => ({ id: m.id, nome: m.name || m.display_name || m.id, criadoEm: criadoEm(m), obsoleto: false }))
     .sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')) || a.id.localeCompare(b.id))
     .slice(0, 400);
 }

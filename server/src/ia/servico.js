@@ -6,7 +6,7 @@ import { cifrar, decifrar, decifrarJson } from '../security/cripto.js';
 import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
 import { config } from '../config.js';
-import { PROVEDORES, validarBaseUrl } from './provedores.js';
+import { PROVEDORES, validarBaseUrl, apontaParaDentro } from './provedores.js';
 import { chamarModelo, listarModelos, aceitaNivel, ErroParada } from './adaptadores.js';
 import { lerAnexos } from './anexos.js';
 import { DEFINICOES, criarFerramentas, emitirConfirmada } from './ferramentas.js';
@@ -33,6 +33,16 @@ const CONVERSAS_POR_CONTA = 2000;
 const VIGIA_MS = 1_200;              // de quanto em quanto tempo confere se a pessoa tocou em "Parar"
 const PARAR = '#parar';              // acrescentado ao prazo da reserva: continua valendo como prazo na comparação
 
+// Endereço que a conta pode usar: texto válido e, na internet, sem apontar para a rede interna. null = não vale.
+async function enderecoDaConta(texto) {
+  const local = config.dev || config.demo;
+  const url = validarBaseUrl(texto, { permitirLocal: local });
+  return url && !local && await apontaParaDentro(url) ? null : url;
+}
+// Só ASCII visível: caractere invisível colado junto vira um cabeçalho inválido e o erro parecia ser de rede.
+const chaveLegivel = (c) => /^[\x21-\x7E]+$/.test(c);
+const CHAVE_COM_INVISIVEL = 'A chave tem um caractere inválido, que pode ter vindo junto na cópia. Copie de novo no painel do provedor.';
+
 export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarModelos, prazoMs = PRAZO_MS, vigiaMs = VIGIA_MS, log = null } = {}) {
   const { db, repo } = appCtx;
 
@@ -41,7 +51,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const r = await db.get('SELECT * FROM ia_config WHERE usuario_id = ?', usuarioId);
     // O endereço é conferido também aqui: um backup restaurado não passa pela tela, e o servidor não pode ser apontado
     // para a rede interna. Endereço que não vale = assistente a configurar de novo.
-    const baseUrl = r?.base_url ? validarBaseUrl(r.base_url, { permitirLocal: config.dev || config.demo }) : '';
+    const baseUrl = r?.base_url ? await enderecoDaConta(r.base_url) : '';
     if (r) return { origem: 'conta', provedor: r.provedor, modelo: r.modelo, chave: baseUrl === null ? null : decifrar(r.chave_cifrada), baseUrl: baseUrl || '', esforco: r.esforco || '', emissaoAutonoma: !!r.emissao_autonoma };
     if (config.ia.chave && PROVEDORES[config.ia.provedor]) {
       return { origem: 'servidor', provedor: config.ia.provedor, modelo: config.ia.modelo || PROVEDORES[config.ia.provedor].modeloPadrao, chave: config.ia.chave, baseUrl: config.ia.baseUrl, esforco: '', emissaoAutonoma: false };
@@ -67,13 +77,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!/^[\w.:/@-]{2,120}$/.test(modelo)) erros.modelo = 'Informe o nome do modelo (ex.: claude-opus-5-6).';
     let baseUrl = '';
     if (String(b.baseUrl || '').trim()) {
-      baseUrl = validarBaseUrl(b.baseUrl, { permitirLocal: config.dev || config.demo });
+      baseUrl = await enderecoDaConta(b.baseUrl);
       if (!baseUrl) erros.baseUrl = 'Endereço inválido: use https:// e um servidor público.';
     } else if (def?.exigeBaseUrl) erros.baseUrl = 'Informe o endereço da API do provedor.';
     const esforco = ESFORCOS.includes(b.esforco) ? b.esforco : '';
     const atual = await db.get('SELECT * FROM ia_config WHERE usuario_id = ?', usuarioId);
     const chaveNova = String(b.chave || '').trim();
     if (chaveNova && (chaveNova.length < 8 || chaveNova.length > 400 || /\s/.test(chaveNova))) erros.chave = 'Chave de API em formato inválido.';
+    else if (chaveNova && !chaveLegivel(chaveNova)) erros.chave = CHAVE_COM_INVISIVEL;
     // A chave guardada só serve para o mesmo provedor (e o mesmo endereço): trocou, precisa de outra.
     const manterChave = !chaveNova && atual?.chave_cifrada && atual.provedor === provedor && (atual.base_url || '') === baseUrl;
     if (!chaveNova && !manterChave) erros.chave = 'Informe a chave de API do provedor.';
@@ -111,10 +122,11 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!def) throw invalido('Escolha um provedor.', { provedor: 'Escolha um provedor.' });
     let baseUrl = '';
     if (String(b.baseUrl || '').trim()) {
-      baseUrl = validarBaseUrl(b.baseUrl, { permitirLocal: config.dev || config.demo });
+      baseUrl = await enderecoDaConta(b.baseUrl);
       if (!baseUrl) throw invalido('Endereço inválido: use https:// e um servidor público.', { baseUrl: 'Endereço inválido: use https:// e um servidor público.' });
     } else if (def.exigeBaseUrl) throw invalido('Informe o endereço da API do provedor.', { baseUrl: 'Informe o endereço da API do provedor.' });
     let chave = String(b.chave || '').trim();
+    if (chave && !chaveLegivel(chave)) throw invalido(CHAVE_COM_INVISIVEL, { chave: CHAVE_COM_INVISIVEL });
     if (!chave) {
       const c = await configBruta(usuarioId);
       if (c?.chave && c.provedor === provedor && (c.baseUrl || '') === baseUrl) chave = c.chave;

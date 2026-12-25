@@ -1,13 +1,18 @@
 // Arquivos que a pessoa manda no chat do assistente: planilhas (xlsx/csv), PDF, Word (docx), texto e XML.
 // O conteúdo vira texto aqui no servidor e entra na conversa como DADO (nunca como instrução).
 import { unzipSync, strFromU8 } from 'fflate';
-import { invalido } from '../util/erros.js';
+import { ErroApp, invalido } from '../util/erros.js';
 
 export const LIMITE_BYTES = 3 * 1024 * 1024;        // por arquivo (a Vercel aceita até 4,5 MB por requisição)
 export const LIMITE_TOTAL_BYTES = 3 * 1024 * 1024;  // por mensagem
 export const MAX_ARQUIVOS = 5;
 const MAX_CARACTERES = 80_000;                      // por arquivo, depois de extraído
 const MAX_LINHAS_ABA = 3000;
+const MAX_COLUNAS = 16384;                          // o limite do próprio Excel (coluna XFD)
+const MAX_XML_PLANILHA = 30 * 1024 * 1024;          // XML descompactado, somando tudo que é lido
+const MAX_XML_WORD = 20 * 1024 * 1024;
+const MAX_PAGINAS_PDF = 300;
+const PRAZO_PDF_MS = 20_000;
 
 const TIPOS = {
   xlsx: 'planilha', xlsm: 'planilha', csv: 'planilha', tsv: 'planilha',
@@ -16,20 +21,77 @@ const TIPOS = {
 const extensao = (nome) => String(nome || '').toLowerCase().match(/\.([a-z0-9]{2,5})$/)?.[1] || '';
 
 const entidades = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+// Número fora da faixa do Unicode (arquivo malformado) fica como veio, em vez de derrubar a leitura.
+const caractere = (n, original) => (n >= 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : original);
 const desfazer = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e) => (e[0] === '#'
-  ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : entidades[e.toLowerCase()]));
+  ? caractere(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1)), `&${e};`) : entidades[e.toLowerCase()]));
 
 function texto(buf) {
   // Arquivos salvos pelo Excel em português costumam vir em Windows-1252: se não for UTF-8 válido, é ele.
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, ''); } catch { return new TextDecoder('windows-1252').decode(buf); }
 }
-function zip(buf) {
-  try { return unzipSync(new Uint8Array(buf)); } catch { throw invalido('Não foi possível abrir o arquivo: ele parece corrompido ou não é do tipo indicado.'); }
+// Descompacta só o XML que vai ser lido, com teto no tamanho declarado (o fflate não passa dele): um arquivo de
+// poucos KB pode se expandir em gigabytes e derrubar o servidor de todos.
+function zip(buf, querido, teto) {
+  let total = 0;
+  try {
+    return unzipSync(new Uint8Array(buf), {
+      filter: (f) => {
+        if (!querido(f.name)) return false;
+        total += f.originalSize;
+        if (total > teto) throw invalido('O arquivo é grande demais por dentro para ser lido. Apague abas ou conteúdo que não precisa e envie de novo, ou exporte em CSV.');
+        return true;
+      },
+    });
+  } catch (e) {
+    if (e instanceof ErroApp) throw e;
+    throw invalido('Não foi possível abrir o arquivo: ele parece corrompido ou não é do tipo indicado.');
+  }
 }
 const lerXml = (arquivos, caminho) => (arquivos[caminho] ? strFromU8(arquivos[caminho]) : '');
 
+// Leitura do XML em uma passada só. Expressões regulares do tipo <x>…</x> voltam ao começo a cada abertura sem
+// fechamento (tempo quadrático): um arquivo minúsculo travava o servidor por minutos.
+function fimDaTag(xml, de) { // o ">" que fecha a tag, fora de aspas
+  for (let i = de; i < xml.length; i++) {
+    if (xml[i] === '>') return i;
+    if (xml[i] === '"') { i = xml.indexOf('"', i + 1); if (i < 0) return -1; }
+  }
+  return -1;
+}
+function* elementos(xml, nome) {
+  const abre = `<${nome}`;
+  const fecha = `</${nome}>`;
+  let i = 0;
+  while ((i = xml.indexOf(abre, i)) >= 0) {
+    const depois = i + abre.length;
+    if (!/[\s/>]/.test(xml.charAt(depois))) { i = depois; continue; } // <c> não é <col>
+    const f = fimDaTag(xml, depois);
+    if (f < 0) return;
+    if (xml[f - 1] === '/') { yield { attrs: xml.slice(depois, f - 1), corpo: '' }; i = f + 1; continue; }
+    const fim = xml.indexOf(fecha, f + 1);
+    if (fim < 0) return;
+    yield { attrs: xml.slice(depois, f), corpo: xml.slice(f + 1, fim) };
+    i = fim + fecha.length;
+  }
+}
+const textosT = (xml) => Array.from(elementos(xml, 't'), (t) => t.corpo).join('');
+
 // Atributos de cada <tag …>, em qualquer ordem: o Excel escreve Id antes de Target, e outros programas o contrário.
-const tags = (xml, nome) => [...xml.matchAll(new RegExp(`<${nome}\\s((?:[^>"]|"[^"]*")*)>`, 'g'))].map((m) => Object.fromEntries([...m[1].matchAll(/([\w:]+)="([^"]*)"/g)].map((a) => [a[1], a[2]])));
+function tags(xml, nome) {
+  const abre = `<${nome}`;
+  const r = [];
+  let i = 0;
+  while ((i = xml.indexOf(abre, i)) >= 0) {
+    const depois = i + abre.length;
+    if (!/\s/.test(xml.charAt(depois))) { i = depois; continue; }
+    const f = fimDaTag(xml, depois);
+    if (f < 0) break;
+    r.push(Object.fromEntries(Array.from(xml.slice(depois, f).matchAll(/(?<![\w:])([\w:]+)="([^"]*)"/g), (a) => [a[1], a[2]])));
+    i = f + 1;
+  }
+  return r;
+}
 
 // ---------------------------------------------------------------- Excel (.xlsx)
 function colunaParaIndice(ref) {
@@ -38,96 +100,159 @@ function colunaParaIndice(ref) {
   for (const c of letras) n = n * 26 + (c.charCodeAt(0) - 64);
   return n - 1;
 }
-function dataExcel(serial) {
-  const ms = Math.round((Number(serial) - 25569) * 86400_000); // 25569 = dias entre 30/12/1899 e 01/01/1970
+function dataExcel(serial, base1904 = 0) {
+  const ms = Math.round((Number(serial) + base1904 - 25569) * 86400_000); // 25569 = dias entre 30/12/1899 e 01/01/1970
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return String(serial);
   const iso = d.toISOString();
   return iso.endsWith('T00:00:00.000Z') ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)} ${iso.slice(11, 16)}`;
 }
 
-function planilhaXlsx(buf, maxLinhas) {
-  const a = zip(buf);
-  const compartilhadas = [...lerXml(a, 'xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)]
-    .map((m) => desfazer([...m[1].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join('')));
+const limpar = (valor) => String(valor).replace(/[\t\r\n]+/g, ' ').trim().slice(0, MAX_CARACTERES);
+
+function planilhaXlsx(buf, { maxCaracteres, maxLinhas }) {
+  const a = zip(buf, (n) => n.startsWith('xl/') && /\.(xml|rels)$/i.test(n), MAX_XML_PLANILHA);
+  const compartilhadas = Array.from(elementos(lerXml(a, 'xl/sharedStrings.xml'), 'si'), (si) => limpar(desfazer(textosT(si.corpo))));
   // Estilos de data: formatos internos 14–22 e 45–47, ou formatos próprios com dia/mês/ano.
   const estilos = lerXml(a, 'xl/styles.xml');
-  const formatosProprios = new Map(tags(estilos, 'numFmt').map((f) => [Number(f.numFmtId), desfazer(f.formatCode || '')]));
-  const xfs = estilos.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] || '';
-  const ehData = [...xfs.matchAll(/<xf\b[^>]*?numFmtId="(\d+)"/g)].map((m) => {
-    const id = Number(m[1]);
-    const f = formatosProprios.get(id);
-    return (id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (!!f && /[dy]/i.test(f.replace(/"[^"]*"|\[[^\]]*\]/g, '')));
+  // (um formato do Excel tem até 255 caracteres)
+  const proprios = new Set(tags(estilos, 'numFmt')
+    .filter((f) => /[dy]/i.test(desfazer(f.formatCode || '').slice(0, 255).replace(/"[^"]*"|\[[^\]]*\]/g, '')))
+    .map((f) => Number(f.numFmtId)));
+  const xfs = elementos(estilos, 'cellXfs').next().value?.corpo || '';
+  const ehData = tags(xfs, 'xf').map((x) => {
+    const id = Number(x.numFmtId);
+    return (id >= 14 && id <= 22) || (id >= 45 && id <= 47) || proprios.has(id);
   });
   const rels = new Map(tags(lerXml(a, 'xl/_rels/workbook.xml.rels'), 'Relationship').map((r) => [r.Id, r.Target]));
-  const abas = tags(lerXml(a, 'xl/workbook.xml'), 'sheet')
+  const livro = lerXml(a, 'xl/workbook.xml');
+  // Planilhas do Excel antigo para Mac contam os dias a partir de 1904 (1462 dias depois).
+  const base1904 = ['1', 'true'].includes(tags(livro, 'workbookPr')[0]?.date1904) ? 1462 : 0;
+  const abas = tags(livro, 'sheet')
     .map((f) => ({ nome: desfazer(f.name || ''), caminho: `xl/${String(rels.get(f['r:id']) || '').replace(/^\/?xl\//, '').replace(/^\//, '')}` }));
   const saida = [];
   let cortado = false;
+  const lidas = new Set(); // várias abas apontando para o mesmo XML não o relêem
+  let total = 0;           // passou do limite de quem pediu a leitura, para de montar
   for (const aba of abas) {
+    if (total > maxCaracteres) break;
+    if (lidas.has(aba.caminho)) continue;
+    lidas.add(aba.caminho);
     const xml = lerXml(a, aba.caminho);
     if (!xml) continue;
     const linhas = [];
-    for (const r of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    for (const r of elementos(xml, 'row')) {
+      if (total > maxCaracteres) break;
       if (linhas.length >= maxLinhas) { cortado = true; linhas.push(`… (aba com mais de ${maxLinhas} linhas: o restante foi omitido)`); break; }
       const celulas = [];
-      for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-        const attrs = c[1];
+      let proxima = 0;
+      let tamanho = 0;
+      for (const { attrs, corpo } of elementos(r.corpo, 'c')) {
+        if (tamanho > MAX_CARACTERES) break;
         const ref = attrs.match(/\br="([A-Z]+\d+)"/)?.[1];
+        const i = ref ? colunaParaIndice(ref) : proxima;
+        if (!(i < MAX_COLUNAS)) continue; // referência absurda criaria um vetor gigante
+        proxima = i + 1;
         const t = attrs.match(/\bt="(\w+)"/)?.[1];
         const s = Number(attrs.match(/\bs="(\d+)"/)?.[1] ?? -1);
-        const corpo = c[2] || '';
-        const v = corpo.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+        const v = elementos(corpo, 'v').next().value?.corpo;
         let valor = '';
         if (t === 's') valor = compartilhadas[Number(v)] ?? '';
-        else if (t === 'inlineStr') valor = desfazer([...corpo.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((x) => x[1]).join(''));
+        else if (t === 'inlineStr') valor = limpar(desfazer(textosT(corpo)));
         else if (t === 'b') valor = v === '1' ? 'VERDADEIRO' : 'FALSO';
-        else if (v !== undefined) valor = t !== 'str' && t !== 'e' && ehData[s] ? dataExcel(v) : desfazer(v);
-        const i = ref ? colunaParaIndice(ref) : celulas.length;
-        celulas[i] = String(valor).replace(/[\t\r\n]+/g, ' ').trim();
+        else if (v !== undefined) valor = limpar(t !== 'str' && t !== 'e' && ehData[s] ? dataExcel(v, base1904) : desfazer(v));
+        if (!valor) continue;
+        celulas[i] = valor;
+        tamanho += valor.length;
       }
-      if (celulas.some((x) => x)) linhas.push(Array.from(celulas, (x) => x ?? '').join('\t'));
+      if (celulas.length) {
+        const linha = Array.from(celulas, (x) => x ?? '').join('\t');
+        linhas.push(linha);
+        total += linha.length + 1;
+      }
     }
     saida.push(`### Aba "${aba.nome}" (${linhas.length} linhas; colunas separadas por tabulação)\n${linhas.join('\n')}`);
   }
+  if (total > maxCaracteres) cortado = true;
   if (!saida.length) throw invalido('A planilha não tem abas com dados legíveis.');
   return { texto: saida.join('\n\n'), detalhe: `${abas.length} aba(s)`, cortado };
 }
 
 // ---------------------------------------------------------------- Word (.docx)
+// Só o texto que o Word mostra (<w:t> e o de fórmulas, <m:t>): o que foi excluído com controle de alterações
+// (<w:delText>), o trecho movido (<w:moveFrom>) e os códigos de campo (<w:instrText>) ficam de fora. Sem isso,
+// "de 1.000,00 para 2.500,00" chegava à IA como "1.000,002.500,00". Uma passada só pelo XML.
+function textoDoWord(xml) {
+  const partes = [];
+  let i = 0;
+  let emTexto = false;
+  let movido = 0;
+  let celula = 0; // dentro de uma célula de tabela, parágrafo vira espaço (a célula fica numa linha só)
+  while (i < xml.length) {
+    const abre = xml.indexOf('<', i);
+    if (abre < 0) break;
+    if (emTexto && !movido) partes.push(xml.slice(i, abre));
+    const fecha = xml.indexOf('>', abre + 1);
+    if (fecha < 0) break;
+    const tag = xml.slice(abre + 1, fecha);
+    i = fecha + 1;
+    const fim = tag.startsWith('/');
+    const sozinha = tag.endsWith('/');
+    const nome = tag.match(/^\/?([^\s/>]+)/)?.[1];
+    if (nome === 'w:t' || nome === 'm:t') emTexto = !fim && !sozinha;
+    else if (nome === 'w:moveFrom' && !sozinha) movido += fim ? -1 : 1;
+    else if (movido) continue;
+    else if (tag === 'w:tab/') partes.push('\t');
+    else if (tag === 'w:br/' || tag === 'w:cr/') partes.push('\n');
+    else if (nome === 'w:tc') { if (fim) { celula -= 1; partes.push(' | '); } else if (!sozinha) celula += 1; }
+    else if (nome === 'w:p' && fim) partes.push(celula > 0 ? ' ' : '\n');
+    else if (nome === 'w:tr' && fim) partes.push('\n');
+  }
+  return partes.join('');
+}
+
 function documentoDocx(buf) {
-  const a = zip(buf);
+  const a = zip(buf, (n) => n === 'word/document.xml', MAX_XML_WORD);
   const xml = lerXml(a, 'word/document.xml');
   if (!xml) throw invalido('O arquivo Word não tem conteúdo legível (use .docx; o formato antigo .doc não é aceito).');
-  const corpo = xml
-    // Dentro de uma célula de tabela, parágrafos viram espaço (a célula fica numa linha só).
-    .replace(/<w:tc\b[\s\S]*?<\/w:tc>/g, (tc) => tc.replace(/<\/w:p>/g, ' '))
-    .replace(/<w:tab\/>/g, '\t').replace(/<w:br\/>|<w:cr\/>/g, '\n')
-    .replace(/<\/w:tc>/g, ' | ').replace(/<\/w:tr>/g, '\n').replace(/<\/w:p>/g, '\n')
-    .replace(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g, (_, t) => `\u0000${t}\u0001`)
-    .replace(/<[^>]+>/g, '')
-    .replace(/\u0000([\s\S]*?)\u0001/g, (_, t) => t);
-  const textoFinal = desfazer(corpo).replace(/ \| *\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // Linha a linha: "[ \t]+\n" numa expressão só é quadrática num documento cheio de espaços.
+  const textoFinal = desfazer(textoDoWord(xml)).split('\n').map((l) => l.replace(/ \| *$/, '').trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
   return { texto: textoFinal, detalhe: `${textoFinal.split(/\s+/).filter(Boolean).length} palavras` };
 }
 
 // ---------------------------------------------------------------- PDF
-async function documentoPdf(buf) {
-  const { extractText, getDocumentProxy } = await import('unpdf');
+// Página a página, parando no que vai ao modelo, no teto de páginas ou no prazo: um PDF pequeno pode ter milhares
+// de páginas e segurar o processador por minutos.
+async function documentoPdf(buf, { maxCaracteres }) {
+  const { getDocumentProxy } = await import('unpdf');
   let pdf;
   try { pdf = await getDocumentProxy(new Uint8Array(buf)); } catch { throw invalido('Não foi possível abrir o PDF (corrompido ou protegido por senha).'); }
-  const { totalPages, text } = await extractText(pdf, { mergePages: false });
-  const paginas = (Array.isArray(text) ? text : [text]).map((t, i) => `--- página ${i + 1} ---\n${String(t || '').trim()}`);
-  const textoFinal = paginas.join('\n\n').trim();
-  const semTexto = !String(Array.isArray(text) ? text.join('') : text).replace(/\s/g, '');
-  return { texto: semTexto ? '' : textoFinal, detalhe: `${totalPages} página(s)${semTexto ? ', sem texto (PDF digitalizado: a IA não lê imagens nesta versão)' : ''}` };
+  const paginas = [];
+  let tamanho = 0;
+  let temTexto = false;
+  const prazo = Date.now() + PRAZO_PDF_MS;
+  try {
+    for (let n = 1; n <= pdf.numPages && n <= MAX_PAGINAS_PDF && tamanho <= maxCaracteres && Date.now() < prazo; n++) {
+      const pagina = await pdf.getPage(n);
+      const t = (await pagina.getTextContent()).items.filter((x) => x.str != null).map((x) => x.str + (x.hasEOL ? '\n' : '')).join('');
+      pagina.cleanup();
+      temTexto ||= /\S/.test(t);
+      paginas.push(`--- página ${n} ---\n${t.trim()}`);
+      tamanho += t.length;
+    }
+  } catch { throw invalido('Não foi possível ler o PDF: ele parece corrompido.'); }
+  const semTexto = !temTexto;
+  const parcial = paginas.length < pdf.numPages ? `só as ${paginas.length} primeiras páginas foram lidas` : '';
+  const textoFinal = `${paginas.join('\n\n').trim()}${parcial ? `\n… [${parcial}]` : ''}`;
+  return { texto: semTexto ? '' : textoFinal, detalhe: `${pdf.numPages} página(s)${parcial ? `, ${parcial}` : ''}${semTexto ? ', sem texto (PDF digitalizado: a IA não lê imagens nesta versão)' : ''}`, cortado: !!parcial };
 }
 
 // ---------------------------------------------------------------- entrada
 // Os limites de texto e de linhas existem para o chat (o que cabe na conversa com a IA). Quem lê o
 // arquivo para outra coisa (cadastro em lote) passa limites maiores e confere `cortado`.
 export async function extrairAnexo({ nome, base64 }, { maxCaracteres = MAX_CARACTERES, maxLinhas = MAX_LINHAS_ABA } = {}) {
-  const nomeLimpo = String(nome || 'arquivo').replace(/[\\/\0-\x1f]/g, '_').slice(0, 120);
+  // "<" e ">" saem do nome: ele aparece no texto da conversa, ao lado da marca de arquivo anexado.
+  const nomeLimpo = String(nome || 'arquivo').replace(/[\\/\0-\x1f<>]/g, '_').slice(0, 120);
   const ext = extensao(nomeLimpo);
   const tipo = TIPOS[ext];
   if (!tipo) {
@@ -139,9 +264,9 @@ export async function extrairAnexo({ nome, base64 }, { maxCaracteres = MAX_CARAC
   if (!buf.length) throw invalido(`O arquivo ${nomeLimpo} está vazio.`);
   if (buf.length > LIMITE_BYTES) throw invalido(`O arquivo ${nomeLimpo} passa de 3 MB.`);
   let r;
-  if (ext === 'xlsx' || ext === 'xlsm') r = planilhaXlsx(buf, maxLinhas);
+  if (ext === 'xlsx' || ext === 'xlsm') r = planilhaXlsx(buf, { maxCaracteres, maxLinhas });
   else if (ext === 'docx') r = documentoDocx(buf);
-  else if (ext === 'pdf') r = await documentoPdf(buf);
+  else if (ext === 'pdf') r = await documentoPdf(buf, { maxCaracteres });
   else { const t = texto(buf); r = { texto: t, detalhe: `${t.split('\n').length} linha(s)` }; }
   let conteudo = r.texto || '';
   const longo = conteudo.length > maxCaracteres;
@@ -160,5 +285,7 @@ export async function lerAnexos(lista) {
   return r;
 }
 
-// Como o anexo aparece para o modelo: delimitado e marcado como dado.
-export const anexoParaModelo = (a) => `\n\n<arquivo_anexado nome="${a.nome.replace(/"/g, "'")}" tipo="${a.tipo}" detalhe="${a.detalhe}">\n${a.texto || '(nenhum texto encontrado no arquivo)'}\n</arquivo_anexado>`;
+// Como o anexo aparece para o modelo: delimitado e marcado como dado. O conteúdo (arquivo de terceiro) não pode
+// fechar a marca e escrever fora dela como se fosse a pessoa: a "<" da marca vira "‹".
+const semMarca = (s) => String(s).replace(/<(?=[\s/]*arquivo_anexado)/gi, '‹');
+export const anexoParaModelo = (a) => `\n\n<arquivo_anexado nome="${a.nome.replace(/"/g, "'").replace(/[<>]/g, '_')}" tipo="${a.tipo}" detalhe="${a.detalhe}">\n${semMarca(a.texto || '(nenhum texto encontrado no arquivo)')}\n</arquivo_anexado>`;

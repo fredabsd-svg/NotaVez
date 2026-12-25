@@ -174,7 +174,8 @@ export async function lerLista({ texto, arquivo, cadastradas = new Set() } = {})
       vistos.set(a.cnpj, {
         cnpj: a.cnpj, cnpjFormatado: formatarDocumento('CNPJ', a.cnpj), regimeDeclarado,
         inscricaoMunicipal: somenteDigitos(coluna('inscricaoMunicipal')).slice(0, 15) || null,
-        email: EMAIL.test(email) ? email.slice(0, 80) : null,
+        // Tamanho antes da expressão: numa célula enorme cheia de pontos ela leva tempo quadrático.
+        email: email.length <= 254 && EMAIL.test(email) ? email.slice(0, 80) : null,
         nome: coluna('nome').slice(0, 300) || null,
       });
     }
