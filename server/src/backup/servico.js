@@ -13,7 +13,7 @@ import { cifrar, decifrar } from '../security/cripto.js';
 import { auditar } from '../security/auditoria.js';
 import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { abrirArquivo, conferirSenha, criarArquivo, lerCabecalho, sha256, EXTENSAO, FORMATO, MAX_ARQUIVO, CORROMPIDO } from './formato.js';
-import { ESQUEMA, aplicarPlano, conflitosComOutrasContas, estadoAtual, exportarConta, resumoDoPlano, validarConteudo, verificarRestauracao } from './dados.js';
+import { ESQUEMA, aplicarPlano, conflitosComOutrasContas, estadoAtual, exportarConta, resumoDoPlano, validarConteudo, verificarRestauracao, segurarReenvios } from './dados.js';
 
 export const PARTE = 1_900_000;                 // caracteres por parte (abaixo dos 4,5 MB por requisição da Vercel)
 const TRAVA_MS = 15 * 60_000;                   // operação que cair no meio libera a conta sozinha depois disso
@@ -257,13 +257,21 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
         }
         await sondas.antesDaTransacao?.();
         // 3) Restauração atômica: apaga, insere, relê e confere; só então COMMIT.
+        const marco = seguranca.gerado_em;
         const empresasAntes = (await db.all('SELECT id FROM prestadores WHERE usuario_id = ?', usuarioId)).map((p) => p.id);
         const verificacao = await db.transacao(async () => {
           // De novo aqui dentro: um envio pode ter começado enquanto o backup de segurança era feito.
           await semNotaEmEnvio(usuarioId);
+          // Rascunho, cliente ou serviço gravado depois do backup de segurança (outra aba, outra pessoa) sumiria sem ficar em lugar nenhum.
+          const mudou = await db.get(`SELECT (SELECT count(*) FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ? AND n.situacao IN ('rascunho','rejeitada') AND n.atualizado_em > ?)
+            + (SELECT count(*) FROM clientes c JOIN prestadores p ON p.id = c.prestador_id WHERE p.usuario_id = ? AND c.atualizado_em > ?)
+            + (SELECT count(*) FROM servicos s JOIN prestadores p ON p.id = s.prestador_id WHERE p.usuario_id = ? AND s.atualizado_em > ?) AS n`, usuarioId, marco, usuarioId, marco, usuarioId, marco);
+          if (Number(mudou?.n)) throw conflito('Alguém gravou dados nesta conta enquanto a restauração era preparada. Nada foi alterado: feche as outras abas e tente de novo.', 'BACKUP_CONTA_EM_USO');
           await aplicarPlano(db, usuarioId, plano, { sondas });
           await sondas.antesDaVerificacao?.(db);
-          return await verificarRestauracao(db, usuarioId, plano, { app });
+          const conferida = await verificarRestauracao(db, usuarioId, plano, { app });
+          await segurarReenvios(db, usuarioId, plano);
+          return conferida;
         });
         // COMMIT feito: daqui para baixo nada pode mudar o resultado informado (falhas aqui só ficam no log).
         concluida = true;

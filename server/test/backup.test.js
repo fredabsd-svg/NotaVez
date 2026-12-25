@@ -241,6 +241,71 @@ test('2) restauração no mesmo servidor depois de perder dados: tudo volta e o 
   for (const a of ['backup.criado', 'backup.restaurado', 'emissao.emitida', 'empresa.criada', 'tomadas.sincronizadas']) assert.ok(acoes.includes(a), a);
 });
 
+test('2b) nota que já foi à Receita depois do backup não volta a rascunho: a restauração nunca leva a uma segunda NFS-e', async () => {
+  const { api, h1, notaId } = await contaRepresentativa('nao-regride@exemplo.test');
+  const u = await usuarioId('nao-regride@exemplo.test');
+  const cli = (await api('GET', '/api/clientes', undefined, h1)).body.clientes.find((c) => c.nome === 'Maria da Silva');
+  const serv = (await api('GET', '/api/servicos', undefined, h1)).body.servicos[0];
+  const nova = async (valor) => (await api('POST', '/api/notas', { rascunho: { clienteId: cli.id, servicoId: serv.id, valor } }, h1)).body.nota.id;
+  const [seraEmitida, seraPendente, continuaRascunho] = [await nova('10.00'), await nova('20.00'), await nova('30.00')];
+  const b = await criarBackup(api);
+
+  // Depois do backup: uma sai, outra fica sem resposta, a antiga é cancelada, e nasce uma nota que o backup não tem.
+  assert.equal((await api('POST', `/api/notas/${seraEmitida}/emitir`, undefined, h1)).body.nota.situacao, 'emitida');
+  sefin.estado.cenario.push('timeout_apos_processar');
+  await api('POST', `/api/notas/${seraPendente}/emitir`, undefined, h1);
+  await app.ctx.db.run("UPDATE notas SET situacao = 'cancelada' WHERE id = ?", notaId);
+  const posterior = await nova('40.00');
+  assert.equal((await api('POST', `/api/notas/${posterior}/emitir`, undefined, h1)).body.nota.situacao, 'emitida');
+  const depoisDoBackup = await nova('50.00');
+  const linha = async (id) => app.ctx.db.get('SELECT situacao, valor, n_dps, chave_indice, nfse_xml_cifrado IS NOT NULL AS xml FROM notas WHERE id = ?', id);
+  const antes = await Promise.all([seraEmitida, seraPendente, notaId, posterior].map(linha));
+  assert.equal(antes[1].situacao, 'pendente');
+
+  const conf = (await api('POST', `/api/backup/${b.id}/conferir`, { senha: SENHA })).body.atual.foraDoBackup;
+  assert.equal(conf.mantidas, 4, 'a tela diz quantas continuam como estão');
+  assert.equal(conf.notas, 1, 'só o rascunho novo sai');
+  assert.equal(conf.emAberto, 0);
+  const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(await Promise.all([seraEmitida, seraPendente, notaId, posterior].map(linha)), antes, 'mesma situação, número e XML');
+  assert.equal((await linha(continuaRascunho)).situacao, 'rascunho');
+  assert.equal(await linha(depoisDoBackup), undefined);
+  assert.deepEqual(await conferirIndices(app.ctx.db, u), []);
+  // Emitir de novo é recusado, e a pendente se resolve sem um segundo envio.
+  const enviadas = sefin.estado.geradas.size;
+  assert.equal((await api('POST', `/api/notas/${seraEmitida}/emitir`, {}, h1)).status, 409);
+  assert.equal((await api('POST', `/api/notas/${seraPendente}/verificar`, {}, h1)).body.nota.situacao, 'emitida');
+  assert.equal(sefin.estado.geradas.size, enviadas, 'nenhuma NFS-e nova');
+});
+
+test('2c) pendente que só o backup tem: o app consulta a Receita, mas não reenvia sozinho', async () => {
+  const { api, h1 } = await contaRepresentativa('pendente-antigo@exemplo.test');
+  const cli = (await api('GET', '/api/clientes', undefined, h1)).body.clientes[0]; const serv = (await api('GET', '/api/servicos', undefined, h1)).body.servicos[0];
+  const id = (await api('POST', '/api/notas', { rascunho: { clienteId: cli.id, servicoId: serv.id, valor: '10.00' } }, h1)).body.nota.id;
+  sefin.estado.cenario.push('timeout_sem_processar');
+  await api('POST', `/api/notas/${id}/emitir`, undefined, h1);
+  assert.equal((await api('GET', `/api/notas/${id}`, undefined, h1)).body.nota.situacao, 'pendente');
+  const b = await criarBackup(api);
+  await app.ctx.db.run('DELETE FROM notas WHERE id = ?', id); // resolvida e refeita com outro número, noutro servidor
+  assert.equal((await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' })).status, 200);
+  await app.ctx.db.run('UPDATE notas SET proxima_verificacao_em = NULL, processamento_ate = NULL WHERE id = ?', id);
+  const antes = sefin.estado.recebidas.length;
+  await app.ctx.emissao.verificarPendentes();
+  assert.equal(sefin.estado.recebidas.length, antes, 'nada foi reenviado');
+  assert.equal((await api('GET', `/api/notas/${id}`, undefined, h1)).body.nota.situacao, 'pendente');
+});
+
+test('2d) alguém grava na conta enquanto a restauração é preparada: nada é alterado', async () => {
+  const { api, h1 } = await contaRepresentativa('conta-em-uso@exemplo.test');
+  const b = await criarBackup(api);
+  sondas.antesDaTransacao = async () => { delete sondas.antesDaTransacao; assert.equal((await api('POST', '/api/clientes', { documento: '390.533.447-05', nome: 'Gravado no meio' }, h1)).status, 200); };
+  const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.codigo, 'BACKUP_CONTA_EM_USO');
+  assert.ok((await api('GET', '/api/clientes', undefined, h1)).body.clientes.some((c) => c.nome === 'Gravado no meio'));
+});
+
 // ------------------------------------------------------------------------------------------------ 4 e 7
 test('4/7) arquivo corrompido, adulterado, incompleto, de senha errada ou que não é backup: recusado e nada muda', async () => {
   const { api } = await contaRepresentativa('corrompido@exemplo.test');

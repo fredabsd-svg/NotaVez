@@ -163,7 +163,8 @@ export async function tela() {
       .map((k) => h('tr', {}, h('th', { scope: 'row' }, ROTULOS[k]), h('td', {}, String(c.conteudo.contagens[k] ?? 0)), h('td', {}, String(c.atual.contagens[k] ?? 0))));
     const perde = c.atual.foraDoBackup;
     const alertas = [
-      perde?.notas ? h('li', {}, `${plural(perde.notas, 'nota que está no app agora não está', 'notas que estão no app agora não estão')} no backup${perde.emitidas ? ` (${perde.emitidas} emitida(s))` : ''}: elas saem do app, continuam na Receita, voltam na próxima busca na Receita e ficam no backup de segurança.`) : null,
+      perde?.mantidas ? h('li', {}, `${plural(perde.mantidas, 'nota que já foi à Receita depois do backup continua como está', 'notas que já foram à Receita depois do backup continuam como estão')}: nenhuma volta a ser rascunho, para não ser emitida de novo.`) : null,
+      perde?.notas ? h('li', {}, `${plural(perde.notas, 'nota que está no app agora não está', 'notas que estão no app agora não estão')} no backup${perde.emitidas ? ` (${perde.emitidas} emitida(s), de empresas que saem da conta: elas continuam valendo na Receita)` : ''}: saem do app e ficam só no backup de segurança.`) : null,
       perde?.emAberto ? h('li', {}, `${plural(perde.emAberto, 'nota está', 'notas estão')} com envio em aberto agora: confira a situação delas antes, se possível.`) : null,
       perde?.empresas?.length ? h('li', {}, `Empresas que saem da conta (não estão no backup): ${perde.empresas.join(', ')}.`) : null,
       !c.mesmaConta && c.contaOrigem ? h('li', {}, `Este backup veio de outra conta${c.contaOrigem.email ? ` (${c.contaOrigem.email})` : ''}.`) : null,

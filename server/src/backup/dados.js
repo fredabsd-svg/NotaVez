@@ -409,6 +409,23 @@ export async function conflitosComOutrasContas(db, usuarioId, plano) {
   return { total: achados.length, porTabela };
 }
 
+// Nota que já foi à Receita não volta atrás. Restaurar um backup de antes da emissão traria a nota de volta como rascunho,
+// e o app a emitiria de novo: duas NFS-e do mesmo serviço. Então, nas empresas que o backup traz, valem as notas daqui
+// que já saíram do rascunho, e também as que no backup aparecem "em envio" e aqui já se resolveram.
+const NA_RECEITA = ['enviando', 'pendente', 'emitida', 'cancelada'];
+export async function notasQueFicam(db, usuarioId, plano) {
+  const noBackup = new Map(plano.tabelas.notas.map((n) => [n.id, n]));
+  const empresas = new Set(plano.tabelas.prestadores.map((p) => p.id));
+  const atuais = await db.all('SELECT n.id, n.prestador_id, n.situacao, n.nfse_xml_cifrado IS NOT NULL AS com_xml FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ?', usuarioId);
+  return atuais.filter((n) => {
+    if (!empresas.has(n.prestador_id)) return false;
+    const b = noBackup.get(n.id);
+    if (!NA_RECEITA.includes(n.situacao)) return !!b && ['enviando', 'pendente'].includes(b.situacao);
+    // Igual nos dois (emitida ou cancelada, com o XML): vale a do backup, que pode estar devolvendo um dado perdido.
+    return !(b && b.situacao === n.situacao && ['emitida', 'cancelada'].includes(b.situacao) && (b.nfse_xml_cifrado || !n.com_xml));
+  });
+}
+
 // Contagens atuais da conta e o que se perderia (notas que estão no app e não no backup).
 export async function estadoAtual(db, usuarioId, plano = null) {
   const contar = async (sql) => Number((await db.get(sql, usuarioId))?.n || 0);
@@ -427,9 +444,12 @@ export async function estadoAtual(db, usuarioId, plano = null) {
   if (plano) {
     const noBackup = new Set(plano.tabelas.notas.map((n) => n.id));
     const atuais = await db.all(`SELECT id, situacao FROM notas WHERE ${emp}`, usuarioId);
-    const fora = atuais.filter((n) => !noBackup.has(n.id));
+    const ficam = new Set((await notasQueFicam(db, usuarioId, plano)).map((n) => n.id));
+    const fora = atuais.filter((n) => !noBackup.has(n.id) && !ficam.has(n.id));
     const empresasBackup = new Set(plano.tabelas.prestadores.map((p) => p.id));
     foraDoBackup = {
+      // Já foram à Receita depois do backup: continuam como estão, em vez de voltar a rascunho.
+      mantidas: ficam.size,
       notas: fora.length, emitidas: fora.filter((n) => ['emitida', 'cancelada'].includes(n.situacao)).length,
       emAberto: fora.filter((n) => ['pendente', 'enviando'].includes(n.situacao)).length,
       empresas: (await db.all('SELECT id, nome FROM prestadores WHERE usuario_id = ?', usuarioId)).filter((p) => !empresasBackup.has(p.id)).map((p) => p.nome || 'Empresa sem nome'),
@@ -451,6 +471,12 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   await agendarDesligamentoAcbr(db, { usuarioId });
   // Cancelamentos já lidos na fila da Receita, de notas que o app ainda não conhecia: a fila não os repete, então
   // atravessam a restauração (nas empresas que continuam existindo).
+  // As notas que já foram à Receita (e o histórico de e-mails delas) saem de lado antes de apagar, e voltam por cima do backup.
+  const ficam = (await notasQueFicam(db, usuarioId, plano)).map((n) => n.id);
+  plano.mantidas = { notas: new Set(ficam), notas_emails: new Set(), substituidas: new Set() };
+  await db.run('DROP TABLE IF EXISTS notas_que_ficam'); await db.run('DROP TABLE IF EXISTS emails_que_ficam');
+  await db.run('CREATE TEMP TABLE notas_que_ficam ON COMMIT DROP AS SELECT n.* FROM notas n WHERE n.id = ANY(?::text[])', ficam);
+  await db.run('CREATE TEMP TABLE emails_que_ficam ON COMMIT DROP AS SELECT e.* FROM notas_emails e WHERE e.nota_id = ANY(?::text[])', ficam);
   const cancelamentos = await db.all('SELECT c.prestador_id, c.chave_indice, c.visto_em FROM cancelamentos_sem_nota c JOIN prestadores p ON p.id = c.prestador_id WHERE p.usuario_id = ?', usuarioId);
   await db.run('DELETE FROM prestadores WHERE usuario_id = ?', usuarioId);
   await sondas?.aposApagar?.();
@@ -460,6 +486,19 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
     const linhas = tb[nome].map((l) => paraBanco(t, l, usuarioId));
     if (!linhas.length) continue;
     await inserirLote(db, nome, Object.keys(linhas[0]), linhas, sondas);
+  }
+  if (ficam.length) {
+    // Sai do backup a versão antiga da mesma nota: o mesmo id, a mesma chave de acesso ou a mesma DPS.
+    const saem = await db.all(`SELECT DISTINCT n.id FROM notas n JOIN notas_que_ficam f ON n.id = f.id
+      OR (n.prestador_id = f.prestador_id AND n.chave_indice = f.chave_indice) OR (n.ambiente = f.ambiente AND n.id_dps_indice = f.id_dps_indice)
+      JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ?`, usuarioId);
+    const ids = saem.map((n) => n.id);
+    for (const e of await db.all('SELECT id FROM notas_emails WHERE nota_id = ANY(?::text[])', ids)) plano.mantidas.notas_emails.add(e.id);
+    for (const id of ids) plano.mantidas.substituidas.add(id);
+    await db.run('DELETE FROM notas WHERE id = ANY(?::text[])', ids);
+    await db.run('INSERT INTO notas SELECT * FROM notas_que_ficam');
+    await db.run('INSERT INTO notas_emails SELECT * FROM emails_que_ficam');
+    for (const e of await db.all('SELECT id FROM emails_que_ficam')) plano.mantidas.notas_emails.add(e.id);
   }
   const restauradas = new Set(tb.prestadores.map((p) => p.id));
   for (const c of cancelamentos.filter((x) => restauradas.has(x.prestador_id))) {
@@ -480,13 +519,24 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   if (novas.length) await inserirLote(db, 'auditoria', Object.keys(novas[0]), novas, sondas);
 }
 
+// Nota "em envio" que veio só do backup: pode ter se resolvido (e sido refeita com outro número) depois dele. O app consulta a
+// Receita, mas não reenvia sozinho; só a pessoa, em "Verificar situação". Chamar depois da conferência, na mesma transação.
+export const segurarReenvios = (db, usuarioId, plano) => db.run(`UPDATE notas SET tentativas = GREATEST(tentativas, 100) WHERE situacao IN ('pendente','enviando')
+  AND prestador_id IN (SELECT id FROM prestadores WHERE usuario_id = ?) AND NOT (id = ANY(?::text[]))`, usuarioId, [...(plano.mantidas?.notas || [])]);
+
 // Depois de aplicar e ANTES do commit: relê a conta e confere tabela por tabela com o backup.
 export async function verificarRestauracao(db, usuarioId, plano, { app } = {}) {
   const depois = await exportarConta(db, usuarioId, { app });
   const divergentes = [];
+  // Notas mantidas (já foram à Receita) e as versões delas que o backup trazia: conferidas à parte, por contagem.
+  const m = plano.mantidas || { notas: new Set(), notas_emails: new Set(), substituidas: new Set() };
+  const fora = { notas: (l) => m.notas.has(l.id) || m.substituidas.has(l.id), notas_emails: (l) => m.notas_emails.has(l.id) };
+  if (depois.tabelas.notas.filter((n) => m.notas.has(n.id)).length !== m.notas.size) divergentes.push('notas já enviadas à Receita');
   for (const nome of SUBSTITUIDAS) {
-    const esperado = plano.esperado[nome];
-    const obtido = depois.manifesto[nome];
+    const parte = (linhas) => { const l = linhas.filter((x) => !fora[nome](x)); return { linhas: l.length, sha256: hashLinhas(l) }; };
+    const comum = m.notas.size && fora[nome];
+    const esperado = comum ? parte(plano.tabelas[nome]) : plano.esperado[nome];
+    const obtido = comum ? parte(depois.tabelas[nome]) : depois.manifesto[nome];
     if (obtido.linhas !== esperado.linhas || obtido.sha256 !== esperado.sha256) divergentes.push(`${nome} (esperado ${esperado.linhas}, gravado ${obtido.linhas})`);
   }
   const contadores = new Map(depois.tabelas.contadores_dps.map((c) => [`${c.documento}:${c.ambiente}:${c.serie}`, c.ultimo]));
