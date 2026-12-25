@@ -1,4 +1,4 @@
-import { lerValor, h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico, avisoErro } from '../ui.js';
+import { lerValor, h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { salvarLocal, removerLocal, rascunhoLocal, sincronizar, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
 import { carregar, salvar, salvarAgora, rascunhoVazio, rascunhoEmBranco } from '../rascunho.js';
@@ -685,6 +685,7 @@ export async function tela({ id }, query = {}) {
         onclick: async () => {
           conferirContexto(ctx);
           if (!confirm('Descartar este rascunho?')) return;
+          limparAvisoErro();
           // Primeiro na conta: se ela não confirmar, o rascunho continua aqui (e não volta sozinho depois).
           try { await api('DELETE', `/api/notas/${id}`); } catch (e) {
             const local = await rascunhoLocal(id);

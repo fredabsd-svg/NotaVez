@@ -3,7 +3,7 @@
 // Restaurar: o arquivo sobe em partes, o servidor confere tudo (senha, integridade, versão) e mostra o que muda;
 // só com a confirmação explícita ele guarda um backup de segurança do estado atual e troca os dados numa
 // operação única, que se desfaz sozinha se algo falhar.
-import { h, campo, aviso, icone, ICONES, plural, dataHora, baixarArquivo, avisoErro } from '../ui.js';
+import { h, campo, aviso, icone, ICONES, plural, dataHora, baixarArquivo, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { carregarConta } from '../app.js';
 
@@ -268,6 +268,7 @@ export async function tela() {
 
   async function baixarSeguranca(b, botao) {
     if (botao) botao.disabled = true;
+    limparAvisoErro();
     try {
       await baixarBackup(b);
       aviso('Backup de segurança conferido e entregue ao navegador.');
@@ -338,6 +339,7 @@ export async function tela() {
           : b.baixadoEm ? 'Excluir este backup do servidor? A cópia que você baixou continua com você.'
             : 'Este backup nunca foi baixado. Excluir apaga a cópia guardada no servidor e não há como recuperar. Excluir mesmo assim?';
         if (!window.confirm(pergunta)) return;
+        limparAvisoErro();
         try { await api('DELETE', `/api/backup/${encodeURIComponent(b.id)}`); await recarregarHistorico(); } catch (err) { avisoErro(mensagemDe(err)); }
       } }, 'Excluir')) : null;
     return h('li', { class: 'bk-item' },

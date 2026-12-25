@@ -1,4 +1,4 @@
-import { h, campo, mostrarErros, aviso, avisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
@@ -224,6 +224,7 @@ export async function formulario({ id }, query) {
     class: 'btn btn-texto btn-perigo', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o cliente "${c.nome}"? As notas já emitidas não são afetadas.`)) return;
+      limparAvisoErro();
       try { await api('DELETE', `/api/clientes/${id}`); aviso('Cliente excluído.'); history.back(); } catch (e) { avisoErro(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message); }
     },
   }, 'Excluir cliente') : null;

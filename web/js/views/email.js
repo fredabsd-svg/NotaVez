@@ -1,6 +1,6 @@
 // E-mail das notas: "Enviar ao cliente" (destinatário do cadastro, texto escrito pela IA, tudo editável,
 // PDF e XML em anexo) e a configuração do e-mail de envio da conta (Conta › E-mail para enviar notas).
-import { h, campo, aviso, icone, ICONES, dataHora, mostrarErros, recarregarTela, avisoErro } from '../ui.js';
+import { h, campo, aviso, icone, ICONES, dataHora, mostrarErros, recarregarTela, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { ir } from '../app.js';
 
@@ -339,6 +339,7 @@ export async function configurar(_params, query = {}) {
   // ---------- Conectar com Google / Microsoft
   async function entrar(provedor, botao) {
     botao.disabled = true;
+    limparAvisoErro();
     try {
       const { url } = await api('POST', `/api/email/oauth/${provedor}/iniciar`, voltar ? { voltar } : {});
       location.href = url;

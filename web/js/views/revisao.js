@@ -1,4 +1,4 @@
-import { h, moeda, data, carregando, aviso, cep, codigoServico, avisoErro } from '../ui.js';
+import { h, moeda, data, carregando, aviso, cep, codigoServico, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { rascunhoLocal, removerLocal, contextoConta, conferirContexto } from '../store.js';
 import { salvarAgora } from '../rascunho.js';
@@ -166,6 +166,7 @@ export async function tela({ id }) {
   botao.addEventListener('click', async () => {
     conferirContexto(ctx);
     botao.disabled = true;
+    limparAvisoErro(); // a recusa da tentativa anterior não fica por cima desta
     const espera = h('div', { role: 'alert', 'aria-busy': 'true', tabindex: '-1' }, carregando('Enviando para a Receita… Não feche o aplicativo.'));
     corpo.replaceChildren(espera);
     espera.focus({ preventScroll: true }); // o botão saiu da tela: o foco não cai no topo da página

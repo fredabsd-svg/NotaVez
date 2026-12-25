@@ -1,4 +1,4 @@
-import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro } from '../ui.js';
+import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro } from '../ui.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, dentroDoPeriodo, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
 import { api } from '../api.js';
@@ -145,6 +145,7 @@ export async function tela(_, query) {
   // Com certificado (da empresa ou do escritório), as notas emitidas fora do app vêm da Receita.
   const buscarNaReceita = h('button', { class: 'link', type: 'button', onclick: async () => {
     buscarNaReceita.disabled = true;
+    limparAvisoErro();
     buscarNaReceita.textContent = 'Consultando a Receita…';
     try {
       aviso(resumoDaBusca(await api('POST', '/api/notas/sincronizar', {})), 6000);

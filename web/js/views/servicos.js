@@ -1,6 +1,6 @@
-import { h, campo, mostrarErros, aviso, avisoErro, moeda, icone, ICONES, buscaComSugestoes, codigoServico, vazio } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, moeda, icone, ICONES, buscaComSugestoes, codigoServico, vazio } from '../ui.js';
 import { api, ErroApi } from '../api.js';
-import { comCache, buscarServicoNacional, servicoNacionalPorCodigo } from '../store.js';
+import { comCache, buscarServicoNacional, servicoNacionalPorCodigo, tabela } from '../store.js';
 import { aplicar } from '../rascunho.js';
 import { ir } from '../app.js';
 
@@ -33,9 +33,11 @@ function retencoesNoNovoValor(rf, antes, depois) {
 }
 export async function usarNaNota(notaId, s, servicos = []) {
   const nac = await servicoNacionalPorCodigo(s.cTribNac);
+  const nacionais = await tabela('servicos');
   await aplicar(notaId, (r) => {
     const patch = camposDoServico(s, r, servicos);
-    if (descricaoEditada(s, r, servicos) && !confirm(PERGUNTA_DESCRICAO)) delete patch.descricao;
+    // A descrição que veio da lista nacional também não é texto da pessoa.
+    if (descricaoEditada(s, r, servicos, nacionais.find((x) => x.codigo === r.cTribNac)) && !confirm(PERGUNTA_DESCRICAO)) delete patch.descricao;
     if (patch.valor && r.retencoesFederais) patch.retencoesFederais = retencoesNoNovoValor(r.retencoesFederais, r.valor, patch.valor);
     return patch;
   }, { servicoNacional: nac, servicoApelido: s.apelido || null });
@@ -111,7 +113,12 @@ export async function formulario({ id }, query) {
           valorPadrao: valor.entrada.value, cTribMun: cTribMun.entrada.value, cNBS: cNBS.entrada.value,
         });
         aviso('Serviço salvo.');
-        if (para) { await usarNaNota(para, r.servico); ir(`/nota/${para}`, { substituir: true }); } else history.back();
+        if (para) {
+          // Com a lista (e este serviço como era antes), o texto e o valor que um serviço preencheu são reconhecidos.
+          const salvos = await comCache('servicos', () => api('GET', '/api/servicos')).then((x) => x.servicos).catch(() => []);
+          await usarNaNota(para, r.servico, [...(id ? [s] : []), ...salvos]);
+          ir(`/nota/${para}`, { substituir: true });
+        } else history.back();
       } catch (err) {
         if (err instanceof ErroApi && err.dados?.campos) mostrarErros({ apelido, cTribNac: codigo, descricao, valorPadrao: valor, cNBS, cTribMun }, err.dados.campos);
         else { erroGeral.textContent = err.status === 0 ? 'Sem internet: salvar serviços precisa de conexão.' : err.message; erroGeral.hidden = false; erroGeral.focus(); }
@@ -127,6 +134,7 @@ export async function formulario({ id }, query) {
     class: 'btn btn-texto btn-perigo', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o serviço "${s.apelido}"?`)) return;
+      limparAvisoErro();
       try { await api('DELETE', `/api/servicos/${id}`); aviso('Serviço excluído.'); history.back(); } catch (e) { avisoErro(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message); }
     },
   }, 'Excluir serviço') : null;

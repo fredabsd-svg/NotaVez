@@ -1,4 +1,4 @@
-import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo, avisoErro } from '../ui.js';
+import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade, comEmpresa } from '../api.js';
 import { ir, estado } from '../app.js';
 import { destinoDoErro } from '../corrigir.js';
@@ -85,6 +85,7 @@ function blocoCorrigir(n) {
   const formSubst = h('form', { novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
     btnSubst.disabled = true;
+    limparAvisoErro();
     try {
       const { nota, naoCopiado } = await api('POST', `/api/notas/${n.id}/substituir`, { cMotivo: sMotivo.entrada.value, xMotivo: sDesc.entrada.value.trim() });
       aviso(`Nota substituta criada com os mesmos dados. Corrija o que precisar e emita.${naoCopiado ? ` ${naoCopiado}` : ''}`, naoCopiado ? 12000 : 7000);
@@ -219,6 +220,7 @@ function montar(n, { detalhe = false } = {}) {
       class: 'btn btn-primario', type: 'button',
       onclick: async () => {
         b.disabled = true;
+        limparAvisoErro();
         b.textContent = 'Consultando a Receita…';
         try {
           const r = await api('POST', `/api/notas/${n.id}/verificar`, {});

@@ -1,6 +1,6 @@
 // Notas tomadas: NFS-e que fornecedores emitiram para a empresa ativa,
 // baixadas do Ambiente de Dados Nacional com o certificado da empresa.
-import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro } from '../ui.js';
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { comCache } from '../store.js';
 import { ir, estado } from '../app.js';
@@ -88,6 +88,7 @@ export async function lista(_, query) {
   const buscar = h('button', { class: temNotas ? 'btn btn-pequeno' : 'btn btn-primario', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas na Receita');
   buscar.addEventListener('click', async () => {
     buscar.disabled = true;
+    limparAvisoErro();
     try {
       const r = await api('POST', '/api/tomadas/sincronizar', {});
       // A mesma busca traz as notas tomadas e as que a empresa emitiu fora do app.
