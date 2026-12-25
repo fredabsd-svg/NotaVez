@@ -67,6 +67,8 @@ export async function enviar({ id }) {
       const lista = listaEmails(cPara.entrada.value).filter((x) => x !== email);
       cPara.entrada.value = (c.checked ? [...lista, email] : lista).join(', ');
     } });
+    // Apagou ou digitou o endereço à mão: a caixa acompanha o que está no campo.
+    cPara.entrada.addEventListener('input', () => { c.checked = listaEmails(cPara.entrada.value).includes(email); });
     return h('label', { class: 'caixa', for: `em-sugestao-${i}` }, c, h('span', {}, `Incluir também ${email} (estava na nota)`));
   });
   const salvarNoCliente = h('input', { type: 'checkbox', id: 'em-salvar-cliente', checked: true });
@@ -193,6 +195,7 @@ export async function enviar({ id }) {
   let soPdf = false;
   async function compartilhar() {
     let docs = [];
+    let semToque = false;
     try {
       docs = await Promise.all(dados.anexos.filter((a) => anexoMarcado[a.id].checked).map(anexo));
       const ehPdf = (d) => d.type === 'application/pdf';
@@ -202,6 +205,8 @@ export async function enviar({ id }) {
       if (vao.length && !pode(vao)) vao = [];
       let texto = cCorpo.entrada.value || cAssunto.entrada.value;
       if (vao.length < docs.length) texto = comFraseAnexos(texto, vao.map((d) => (ehPdf(d) ? 'pdf' : 'xml')));
+      // Baixar demorou mais que o prazo do toque: a recusa não é do aparelho.
+      semToque = navigator.userActivation?.isActive === false;
       await navigator.share({ title: cAssunto.entrada.value, text: texto, ...(vao.length ? { files: vao } : {}) });
       if (vao.length < docs.length) {
         aviso(vao.length ? 'Foi só o PDF: este aparelho não compartilha XML. Baixe o XML na nota e mande à parte.'
@@ -209,7 +214,8 @@ export async function enviar({ id }) {
       }
     } catch (e) {
       if (e?.name === 'AbortError') return;
-      if (e?.name === 'NotAllowedError' && !soPdf && docs.some((d) => d.type !== 'application/pdf')) {
+      if (e?.name === 'NotAllowedError' && semToque) aviso('Os arquivos estão prontos. Toque em Compartilhar de novo.', 8000);
+      else if (e?.name === 'NotAllowedError' && !soPdf && docs.some((d) => d.type !== 'application/pdf')) {
         soPdf = true;
         aviso('Este aparelho não deixou mandar o XML. Toque em Compartilhar de novo para mandar só o PDF.', 10000);
       } else aviso(e?.anexo ? e.message : 'Não foi possível compartilhar.', 8000);
@@ -306,6 +312,9 @@ const MOTIVOS = {
 };
 
 export async function configurar(_params, query = {}) {
+  // Lido e apagado já na entrada: se a tela falhar ao abrir, o recado não fica para outra visita (ou outra conta).
+  const recado = recadoSmtp;
+  recadoSmtp = null;
   const { config, oauth = {}, modelo: infoModelo = null } = await api('GET', '/api/email/config');
   const voltar = /^\/notas\/[\w-]+\/email$/.test(query.voltar || '') ? query.voltar : null;
   const atual = config.configurado ? config : {};
@@ -464,8 +473,7 @@ export async function configurar(_params, query = {}) {
   }
   aplicar(false);
 
-  const estadoSmtp = h('p', { class: 'suave', 'aria-live': 'polite' }, recadoSmtp);
-  recadoSmtp = null;
+  const estadoSmtp = h('p', { class: 'suave', 'aria-live': 'polite' }, recado);
   const campos = { host: cHost, porta: cPorta, seguranca: cSeguranca, usuario: cUsuario, senha: cSenha, remetenteEmail: cRemetente, remetenteNome: cNome, responderPara: cResponder };
   const corpo = () => ({ host: cHost.entrada.value.trim(), porta: Number(cPorta.entrada.value), seguranca: cSeguranca.entrada.value, usuario: cUsuario.entrada.value.trim(),
     senha: cSenha.entrada.value, remetenteEmail: cRemetente.entrada.value.trim(), remetenteNome: cNome.entrada.value.trim(), responderPara: cResponder.entrada.value.trim(), copiaParaMim: copia.checked });
@@ -487,6 +495,9 @@ export async function configurar(_params, query = {}) {
       salvo = true;
       cSenha.entrada.value = '';
       cSenha.entrada.placeholder = 'Guardada. Deixe em branco para manter.';
+      // A dica da senha passa a comparar com o que acabou de ser guardado.
+      const enviado = corpo();
+      Object.assign(atualSmtp, { host: enviado.host.toLowerCase(), usuario: enviado.usuario, temSenha: !!enviado.usuario });
       estadoSmtp.textContent = 'Salvo. Enviando um e-mail de teste para o próprio remetente…';
       const t = await api('POST', '/api/email/config/testar', {});
       estadoSmtp.textContent = `Tudo certo: o e-mail de teste saiu para ${t.para}. Confira a caixa de entrada (e o spam).`;

@@ -182,8 +182,14 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
   // E-mail de teste para o próprio remetente (confere servidor, porta, segurança, usuário e senha).
   async function testar(usuarioId, ip = null) {
     const c = await exigirConfig(usuarioId);
-    await mandar(usuarioId, c, { nomeRemetente: c.remetenteNome || 'Nota Sem Stress', para: [c.remetenteEmail], assunto: 'Teste de envio do Nota Sem Stress',
-      texto: 'Tudo certo! Este é um e-mail de teste do Nota Sem Stress.\n\nSe ele chegou, o aplicativo já consegue enviar as notas fiscais aos seus clientes por este endereço.\n' });
+    try {
+      await mandar(usuarioId, c, { nomeRemetente: c.remetenteNome || 'Nota Sem Stress', para: [c.remetenteEmail], assunto: 'Teste de envio do Nota Sem Stress',
+        texto: 'Tudo certo! Este é um e-mail de teste do Nota Sem Stress.\n\nSe ele chegou, o aplicativo já consegue enviar as notas fiscais aos seus clientes por este endereço.\n' });
+    } catch (e) {
+      // No teste não há cliente nem nota: a orientação do envio incerto é outra.
+      if (e?.extra?.codigo !== 'EMAIL_INCERTO') throw e;
+      throw new ErroApp(502, 'O servidor de e-mail não confirmou o teste. Veja se ele chegou na sua caixa de entrada (e no spam) antes de testar de novo.', { codigo: 'EMAIL_INCERTO' });
+    }
     await auditar(db, { usuarioId, acao: 'email.testado', ip });
     return { ok: true, para: c.remetenteEmail };
   }

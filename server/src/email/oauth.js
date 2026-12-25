@@ -201,6 +201,8 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
     const nome = PROVEDORES_OAUTH[provedor].nome;
     const detalhe = String(r.corpo?.error?.message || r.corpo?.error_description || r.corpo?.error?.code || '').slice(0, 200);
     if (r.status === 401) return erroReconectar(provedor);
+    // Gateway sem resposta do serviço atrás dele: o pedido pode ter sido atendido.
+    if (r.status === 502 || r.status === 504) return new ErroApp(502, MSG_ENVIO_INCERTO, { codigo: 'EMAIL_INCERTO' });
     const codigoMs = r.corpo?.error?.code;
     const mensagem = codigoMs === 'MailboxNotEnabledForRESTAPI' || codigoMs === 'MailboxNotHostedInExchangeOnline'
       ? 'Esta conta Microsoft não tem caixa de e-mail no Exchange Online (Microsoft 365 ou Outlook.com), então não pode enviar por aqui.'

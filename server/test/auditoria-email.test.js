@@ -121,6 +121,8 @@ test('A258: segredo do app inválido não manda a pessoa reconectar; A186: sem r
   await assert.rejects(com(async () => resp(400, { error: 'invalid_grant' })).acesso(cfg), (e) => e.extra.codigo === 'EMAIL_RECONECTAR');
   const cai = com(async (url) => { if (url.includes('/token')) return resp(200, { access_token: 'a' }); throw new Error('timeout'); });
   await assert.rejects(cai.enviar(cfg, msg), (e) => e.extra.codigo === 'EMAIL_INCERTO');
+  const gateway = com(async (url) => (url.includes('/token') ? resp(200, { access_token: 'a' }) : resp(504, {})));
+  await assert.rejects(gateway.enviar({ ...cfg, refreshToken: 'y' }, msg), (e) => e.extra.codigo === 'EMAIL_INCERTO');
 });
 
 // ------------------------------------------------------------------ app
@@ -221,6 +223,9 @@ test('A120, A121, A186: "Para" do cadastro atual, IA não sai com a chave do ser
 
   assert.equal((await api('PUT', '/api/email/config', SMTP)).status, 200);
   falhaEnvio = new smtp.ErroSmtp(smtp.MSG_ENVIO_INCERTO, { etapa: 'incerto' });
+  const teste = await api('POST', '/api/email/config/testar', {});
+  assert.match(teste.body.erro, /não confirmou o teste/);
+  assert.doesNotMatch(teste.body.erro, /cliente/);
   const r = await api('POST', `/api/notas/${nota.id}/email`, { para: ['novo@padaria.test'], assunto: 'a', corpo: 'b' });
   falhaEnvio = null;
   assert.equal(r.status, 502);
