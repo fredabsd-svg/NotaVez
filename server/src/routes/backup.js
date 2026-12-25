@@ -11,7 +11,9 @@ export async function rotasBackup(app, { sondasBackup } = {}) {
   // O arquivo leva os certificados digitais e as senhas guardadas: criar, baixar e restaurar pedem a senha da CONTA
   // (só a sessão, roubada ou num aparelho esquecido aberto, não basta). Conta só com gov.br não tem senha para pedir.
   const exigirSenha = async (req) => { if (await auth.temSenha(u(req))) await auth.confirmarSenha(u(req), req.body?.senhaConta, req.ip); };
-  const liberar = (req, id) => auth.liberarBackup(req.cookies[COOKIE], id);
+  // A liberação é comodidade (baixar em seguida sem repetir a senha): se ela falhar, o que foi feito continua feito. Um
+  // erro aqui faria a tela dizer que um backup ou uma restauração concluídos não aconteceram.
+  const liberar = (req, id) => auth.liberarBackup(req.cookies[COOKIE], id).catch((e) => req.log.error(e));
 
   app.get('/', async (req) => ({ ...(await backup.listar(u(req))), pedeSenhaConta: await auth.temSenha(u(req)) }));
 
@@ -26,6 +28,8 @@ export async function rotasBackup(app, { sondasBackup } = {}) {
 
   // Confirma a senha da conta para baixar um backup do histórico.
   app.post('/:id/liberar', async (req) => {
+    // Contagem atômica: pedidos simultâneos não passam juntos pelo limite de senhas erradas.
+    await limites.consumir(`backup-liberar:${u(req)}`, 30, 3600_000);
     await exigirSenha(req);
     await liberar(req, req.params.id);
     return { ok: true };

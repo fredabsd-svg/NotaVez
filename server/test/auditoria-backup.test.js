@@ -98,6 +98,16 @@ test('A052: senha errada muitas vezes bloqueia as tentativas', async () => {
   assert.equal((await api('POST', '/api/backup/x/liberar', { senhaConta: CONTA })).status, 429);
 });
 
+test('A052: falha ao liberar o download não vira "não foi feito" num backup ou numa restauração concluídos', async () => {
+  const { api } = await conta('liberar@exemplo.test', '45723174000110');
+  const original = app.ctx.auth.liberarBackup;
+  app.ctx.auth.liberarBackup = async () => { throw new Error('banco fora no último passo'); };
+  try {
+    const b = await gerar(api);
+    certo(await restaurar(api, b.id));
+  } finally { app.ctx.auth.liberarBackup = original; }
+});
+
 test('A014: rascunho restaurado com o Id de DPS de outra conta não a impede de gravar o dela', async () => {
   const vitima = await conta('vitima@exemplo.test');
   const invasor = await conta('invasor@exemplo.test', OUTRO);

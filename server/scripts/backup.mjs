@@ -38,7 +38,7 @@ export async function criarBackup(db, destino) {
           if (!linhas.length) break;
           depois = linhas.at(-1).posicao_;
           const bloco = linhas.map(({ posicao_, ...linha }) => `${JSON.stringify(linha)}\n`).join('');
-          await arquivo.write(bloco);
+          await arquivo.writeFile(bloco); // grava o bloco inteiro (write pode parar no meio)
           hash.update(bloco);
           total += linhas.length;
         }

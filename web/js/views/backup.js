@@ -199,7 +199,6 @@ export async function tela() {
       // Sem conexão agora, nada sai do aparelho: aí dá para afirmar que não foi feita.
       if (!navigator.onLine) { resultado.replaceChildren(h('p', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'Sem internet. '), 'Nada foi enviado e nada mudou. Tente de novo quando a conexão voltar.')); return; }
       botao.disabled = true; confirma.disabled = true;
-      const pedidoEm = Date.now();
       try {
         progR.etapa('Criando o backup de segurança e restaurando… Não feche esta tela.');
         const r = await api('POST', `/api/backup/${encodeURIComponent(id)}/restaurar`, { senha, senhaConta: senhaConta(cContaR), confirmacao: 'RESTAURAR' });
@@ -219,8 +218,15 @@ export async function tela() {
       } catch (err) {
         progR.fim();
         // Conexão caiu ou o servidor não respondeu direito depois do envio: ele pode ter trocado os dados assim mesmo.
-        const incerto = !(err instanceof ErroApi) || err.status === 0 || (err.status >= 500 && !err.dados?.codigo) || (err.status === 401 && !err.dados?.codigo);
-        if (incerto) { await conferirDesfecho(id, pedidoEm, resultado); return; }
+        // RESULTADO_NAO_CONFIRMADO é o erro 500 genérico do servidor: ele não sabe dizer em que ponto parou.
+        const incerto = !(err instanceof ErroApi) || err.status === 0 || err.dados?.codigo === 'RESULTADO_NAO_CONFIRMADO'
+          || (err.status >= 500 && !err.dados?.codigo) || (err.status === 401 && !err.dados?.codigo);
+        if (incerto) {
+          // Sem isto, mexer na palavra de confirmação religaria o botão de restaurar.
+          cPalavra.entrada.disabled = true;
+          await conferirDesfecho(id, c.backup.restauradoEm, resultado);
+          return;
+        }
         const seg = err instanceof ErroApi ? err.dados?.seguranca : null;
         resultado.replaceChildren(h('div', { class: 'cartao cartao-erro', role: 'alert' },
           h('strong', {}, 'A restauração não foi feita. '), mensagemDe(err),
@@ -242,7 +248,8 @@ export async function tela() {
   }
 
   // Resposta perdida: pergunta ao servidor o que aconteceu. O botão de restaurar continua desligado.
-  async function conferirDesfecho(id, pedidoEm, destino) {
+  // `restauradoAntes`: a marca que o arquivo já tinha. Só uma marca nova prova que foi este pedido (o relógio do aparelho não serve).
+  async function conferirDesfecho(id, restauradoAntes, destino) {
     const mostrar = (classe, titulo, texto) => destino.replaceChildren(h('div', { class: `cartao ${classe}`, role: 'alert' }, h('strong', {}, titulo), ' ', texto));
     const naoSei = () => mostrar('cartao-alerta', 'Não sabemos se a restauração terminou.', 'Não repita nem emita notas agora. Quando a conexão voltar, abra esta tela de novo e veja o histórico: se terminou, o arquivo aparece como "Restaurado".');
     naoSei();
@@ -250,12 +257,11 @@ export async function tela() {
       const d = await api('GET', '/api/backup');
       mostrarHistorico(d.backups); mostrarSituacao(d.ultimo);
       const b = d.backups.find((x) => x.id === id);
-      // Folga de 5 minutos para o relógio do aparelho.
-      if (b?.restauradoEm && Date.parse(b.restauradoEm) >= pedidoEm - 300_000) {
+      if (d.emAndamento === 'restaurar') {
+        mostrar('cartao-alerta', 'A restauração ainda está em andamento.', 'Aguarde alguns minutos e abra esta tela de novo. Não repita nem emita notas agora.');
+      } else if (b?.restauradoEm && b.restauradoEm !== restauradoAntes) {
         mostrar('cartao-ok', 'A restauração terminou.', 'A resposta se perdeu no caminho, mas os dados foram trocados. Confira as empresas.');
         await carregarConta({ permitirOffline: false }).catch(() => {});
-      } else if (d.emAndamento === 'restaurar') {
-        mostrar('cartao-alerta', 'A restauração ainda está em andamento.', 'Aguarde alguns minutos e abra esta tela de novo. Não repita nem emita notas agora.');
       }
     } catch { /* sem conexão: fica o aviso de incerteza */ }
   }
