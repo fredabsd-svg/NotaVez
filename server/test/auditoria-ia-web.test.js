@@ -33,6 +33,11 @@ test('A194/A318: gov.br, o próprio app e o endereço por extenso ficam como est
   assert.deepEqual(links('[https://site.example/a](https://site.example/a)').map((l) => l[1]), ['https://site.example/a']);
 });
 
+test('A194/A318: letra parecida e marca de direção não escondem o destino', () => {
+  assert.match(links('veja https://www.g\u043ev.br/login')[0][1], /\(www\.xn--[a-z0-9-]+\.br\)$/);
+  assert.deepEqual(links('[gov\u202e](https://site-falso.example)').map((l) => l[1]), ['gov (site-falso.example)']);
+});
+
 test('A318: endereço que não se entende vira texto, sem link', () => {
   const r = formatado('[aqui](http://[x)');
   assert.equal(todos(r, 'a').length, 0);

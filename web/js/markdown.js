@@ -13,8 +13,12 @@ function linkVisivel(url, rotulo, original) {
   const oficial = u.hostname === 'gov.br' || u.hostname.endsWith('.gov.br') || u.origin === globalThis.location?.origin;
   // "https://gov.br@outro.site" parece gov.br mesmo escrito por inteiro: aí o domínio aparece sempre.
   const disfarcado = !!(u.username || u.password);
-  const mostrar = disfarcado || (!oficial && rotulo !== url && rotulo !== u.hostname);
-  return link(url, mostrar ? `${rotulo} (${u.hostname})` : rotulo);
+  // Letra parecida ("gоv.br" com "о" russo) vira "xn--" no endereço de verdade, mesmo quando o link aparece por extenso.
+  const parecido = /(^|\.)xn--/.test(u.hostname) && !rotulo.includes(u.hostname);
+  const mostrar = disfarcado || (!oficial && (parecido || (rotulo !== url && rotulo !== u.hostname)));
+  // Marcas invisíveis de direção escreveriam ao contrário o domínio acrescentado depois do rótulo.
+  const limpo = rotulo.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+  return link(url, mostrar ? `${limpo} (${u.hostname})` : limpo);
 }
 export function trecho(texto) {
   const partes = [];

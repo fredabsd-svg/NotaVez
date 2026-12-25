@@ -379,7 +379,7 @@ export async function tela({ id } = {}) {
       const nova = await api('GET', `/api/ia/conversas/${encodeURIComponent(c.id)}`).then((r) => semAvisoDeEspera(r.conversa)).catch(() => null);
       if (ocupado !== este || !telaNode.isConnected) { trabalho.encerrar(); return; }
       if (nova && (!nova.respondendo || nova.itens.length !== c.itens.length || nova.itens.at(-1)?.passos?.length !== ultimo?.passos?.length)) {
-        trabalho.encerrar(!nova.respondendo); ocupado = null; atualizarBotao(); desenhar(nova, { rolar: colado }); if (!nova.respondendo) subirNoHistorico(nova);
+        trabalho.encerrar(!nova.respondendo && nova.itens.at(-1)?.tipo !== 'aviso'); ocupado = null; atualizarBotao(); desenhar(nova, { rolar: colado }); if (!nova.respondendo) subirNoHistorico(nova);
       } else setTimeout(conferir, ACOMPANHAR_MS);
     };
     setTimeout(conferir, ACOMPANHAR_MS);
