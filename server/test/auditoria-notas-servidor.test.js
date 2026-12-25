@@ -234,3 +234,27 @@ test('A288/A289/A174: busca sem acento, valor ilegível recusado e certificado v
     VALUES (?,?,?,?,?,?,?,?,?,?)`, `cert-${c.empresaId}`, c.empresaId, cifrar('x'), cifrar('x'), null, cifrar(CNPJ), 'AC TESTE', '2025-01-01T00:00:00.000Z', vencido, agora);
   for (const url of ['/api/notas', '/api/tomadas']) assert.equal((await c.api('GET', url)).body.certificadoVencidoEm, vencido);
 });
+
+test('A060: cadeia de substituições não soma em dobro, em qualquer ordem de importação', async () => {
+  for (const ordem of [['b', 'c', 'a'], ['c', 'a', 'b'], ['a', 'b', 'c'], ['c', 'b', 'a']]) {
+    const c = await conta();
+    const a = nfse();
+    const b = nfse({ valor: '900.00' }, substituindo(a.chave));
+    const docs = { a, b, c: nfse({ valor: '800.00' }, substituindo(b.chave)) };
+    const ids = {};
+    for (const k of ordem) ids[k] = (await c.api('POST', '/api/notas/importar', { xml: docs[k].xml })).body.nota.id;
+    const situacoes = [];
+    for (const k of ['a', 'b', 'c']) situacoes.push((await c.api('GET', `/api/notas/${ids[k]}`)).body.nota.situacao);
+    assert.deepEqual(situacoes, ['cancelada', 'cancelada', 'emitida'], `ordem ${ordem.join(',')}`);
+  }
+});
+
+test('A166: XML importado sobre uma nota recusada não oferece a DPS recusada como a enviada', async () => {
+  const c = await conta();
+  const nota = await c.rascunho(await c.novoCliente(CLIENTE, 'Cliente A'));
+  await sql("UPDATE notas SET situacao = 'rejeitada', dps_xml_cifrado = ?, id_dps_cifrado = ? WHERE id = ?", cifrar('<DPS/>'), cifrar('DPSrecusada'), nota.id);
+  const r = await c.api('POST', '/api/notas/importar', { xml: nfse().xml, notaId: nota.id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.nota.documentos.dps, false);
+  assert.equal((await c.api('GET', `/api/notas/${nota.id}/dps.xml`)).status, 404);
+});

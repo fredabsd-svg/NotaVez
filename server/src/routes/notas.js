@@ -55,7 +55,7 @@ export async function naoCopiadoNoClone(repo, origem) {
     return 'Não foi possível ler a nota original por inteiro. Compare a nova nota com ela antes de emitir.';
   }
   const partes = [];
-  if (o.naoReproduz.length) partes.push(`A nota original tem ${new Intl.ListFormat('pt-BR').format(o.naoReproduz)}, que não veio para esta nota e o app não emite. Se a nova nota precisar disso, emita pelo Emissor Nacional.`);
+  if (o.naoReproduz.length) partes.push(`Ficou de fora desta nota o que o app não emite: ${new Intl.ListFormat('pt-BR').format(o.naoReproduz)}. Se a nova nota precisar disso, emita pelo Emissor Nacional.`);
   if (o.temInfoComplementar) partes.push('As informações complementares da original não foram copiadas: se forem necessárias, inclua na descrição.');
   return partes.join(' ') || null;
 }
@@ -116,7 +116,8 @@ export async function resumoNota(repo, prestador, n, completo = false) {
       danfse: true,
       consultaPublica: n.chaveAcesso && amb?.consultaPublica ? `${amb.consultaPublica}${n.chaveAcesso}` : null,
       // O que o app enviou à Receita e a prova do cancelamento pedido por ele (quando existem).
-      dps: !!n.idDps,
+      // Só nota que o app emitiu: um XML importado sobre uma recusada herdaria a DPS que a Receita não aceitou.
+      dps: !n.canal && !!n.idDps,
       eventoCancelamento: !!n.cancelamento?.eventoXml,
     } : null,
     naoCopiado: ['rascunho', 'rejeitada'].includes(n.situacao) && n.origemId && !r.substituicao
@@ -356,14 +357,17 @@ export async function rotasNotas(app) {
   async function marcarSubstituidas(p, id, { naoConferida }) {
     if (!naoConferida) return null; // conferida: quem resolve é concluirConfirmada
     const nova = await repo.nota(p.id, id);
-    let substituta = nova;
-    let original = await emissao.concluirSubstituicao(nova, { naoConferida });
-    if (!original) {
-      substituta = (await repo.listarNotas(p.id, { situacao: 'emitida', limite: 5000 })).find((n) => n.rascunho?.substituicao?.chave === nova.chaveAcesso);
-      original = substituta ? await emissao.concluirSubstituicao(substituta, { naoConferida }) : null;
+    // As duas direções, sempre: numa cadeia (A, B substitui A, C substitui B) a nota que chegou pode ser substituída por
+    // uma já guardada e também substituir outra. Quem já foi substituída continua valendo como substituta.
+    const guardadas = [];
+    for (const situacao of ['emitida', 'cancelada']) guardadas.push(...await repo.listarNotas(p.id, { situacao, limite: 5000 }));
+    const marcadas = [];
+    for (const substituta of [guardadas.find((n) => n.rascunho?.substituicao?.chave === nova.chaveAcesso), nova]) {
+      const original = substituta ? await emissao.concluirSubstituicao(substituta, { naoConferida }) : null;
+      if (original) marcadas.push(`A NFS-e nº ${original.nNfse || ''} foi marcada como substituída pela nº ${substituta.nNfse || ''} e saiu dos totais.`);
     }
-    if (!original) return null;
-    return `A NFS-e nº ${original.nNfse || ''} foi marcada como substituída pela nº ${substituta.nNfse || ''} e saiu dos totais. O app não conferiu isso com a Receita: confira as duas na Consulta Pública.`;
+    if (!marcadas.length) return null;
+    return `${marcadas.join(' ')} O app não conferiu isso com a Receita: confira na Consulta Pública.`;
   }
 
   // XML da NFS-e emitida no Emissor Nacional → histórico (com notaId, conclui aquele rascunho).
@@ -519,7 +523,7 @@ export async function rotasNotas(app) {
       .header('Content-Disposition', `attachment; filename="${nome}-${n.chaveAcesso || n.idDps}.xml"`).send(xml);
   }
   app.get('/notas/:id/dps.xml', async (req, reply) => baixarGuardado(req, reply, {
-    ler: (n) => repo.xmlDps(n.id), falta: 'Esta nota não tem uma DPS enviada pelo app.', nome: 'DPS', acao: 'nota.dps_baixada' }));
+    ler: (n) => (n.canal ? null : repo.xmlDps(n.id)), falta: 'Esta nota não tem uma DPS enviada pelo app.', nome: 'DPS', acao: 'nota.dps_baixada' }));
   app.get('/notas/:id/cancelamento.xml', async (req, reply) => baixarGuardado(req, reply, {
     ler: (n) => n.cancelamento?.eventoXml, falta: 'O app não guardou o XML do cancelamento desta nota.', nome: 'Cancelamento', acao: 'nota.cancelamento_baixado' }));
 
