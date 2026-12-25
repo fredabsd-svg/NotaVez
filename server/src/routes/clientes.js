@@ -3,6 +3,7 @@ import { mascararDocumento, formatarDocumento, somenteDigitos, normalizarCnpj } 
 import { ErroApp, naoEncontrado } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
 import { exigirPrestador } from './perfil.js';
+import { atualizarRascunhosDoCliente } from './notas.js';
 
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const publico = (c, completo = false) => ({
@@ -29,7 +30,8 @@ export async function rotasClientes(app) {
         || (dig.length >= 3 && c.documento.includes(dig))
         || (alnum.length >= 3 && c.documento.includes(alnum)));
     }
-    return { clientes: lista.slice(0, 100).map((c) => publico(c)) };
+    // `total`: a tela diz que há mais e procura no servidor quando a lista veio cortada.
+    return { clientes: lista.slice(0, 100).map((c) => publico(c)), total: lista.length };
   });
 
   app.get('/:id', async (req) => {
@@ -76,6 +78,7 @@ export async function rotasClientes(app) {
     const outro = await repo.clientePorDocumento(p.id, dados.documento);
     if (outro && outro.id !== req.params.id) throw new ErroApp(409, `Este documento já pertence ao cliente "${outro.nome}".`);
     await repo.salvarCliente(p.id, req.params.id, dados);
+    await atualizarRascunhosDoCliente(repo, p.id, req.params.id);
     await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'cliente.editado', entidade: 'cliente', entidadeId: req.params.id, ip: req.ip });
     return { cliente: publico(await repo.cliente(p.id, req.params.id), true) };
   });

@@ -14,7 +14,9 @@ const resumo = (p) => ({
   id: p.id, nome: p.nome, documentoFormatado: formatarDocumento(p.tipoDocumento, p.documento),
   municipio: municipio(p.municipioIbge), opSimpNac: p.opSimpNac, regime: regimeDescricao(p), ambiente: p.ambiente,
   certificadoValidoAte: p.certificadoValidoAte, certificadoVencido: !!p.certificadoValidoAte && new Date(p.certificadoValidoAte) <= new Date(),
-  porProcuracao: !!p.usaProcuracao, rascunhos: p.rascunhos, pendentes: p.pendentes, emitidasNoMes: p.emitidasNoMes, ultimaEmissao: p.ultimaEmissao, tomadas: p.tomadas,
+  // Por procuração com NF-e ligada: o certificado da própria empresa também vence.
+  certificadoNfeValidoAte: p.certificadoNfeValidoAte, certificadoNfeVencido: !!p.certificadoNfeValidoAte && new Date(p.certificadoNfeValidoAte) <= new Date(),
+  porProcuracao: !!p.usaProcuracao, rascunhos: p.rascunhos, pendentes: p.pendentes, rejeitadas: p.rejeitadas, emitidasNoMes: p.emitidasNoMes, ultimaEmissao: p.ultimaEmissao, tomadas: p.tomadas,
   // Tem certificado só dela (além do do escritório)? E quando a Receita foi consultada pela última vez.
   certificadoProprio: !!p.certificadoProprio, sincronizadoEm: p.sincronizadoEm || null,
   // A Receita recusou a última consulta (por procuração: é sinal de procuração não vigente).

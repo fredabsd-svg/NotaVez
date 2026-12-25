@@ -92,7 +92,7 @@ export async function formulario({ id }, query) {
         aviso('Serviço salvo.');
         if (para) { await usarNaNota(para, r.servico); ir(`/nota/${para}`, { substituir: true }); } else history.back();
       } catch (err) {
-        if (err instanceof ErroApi && err.dados?.campos) mostrarErros({ apelido, cTribNac: codigo, descricao, cNBS, cTribMun }, err.dados.campos);
+        if (err instanceof ErroApi && err.dados?.campos) mostrarErros({ apelido, cTribNac: codigo, descricao, cNBS, cTribMun, valorPadrao: valor }, err.dados.campos);
         else { erroGeral.textContent = err.status === 0 ? 'Sem internet: salvar serviços precisa de conexão.' : err.message; erroGeral.hidden = false; }
       } finally { salvar.disabled = false; }
     },

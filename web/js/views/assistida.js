@@ -17,7 +17,14 @@ export function botaoImportarXml({ notaId = null, texto = 'Enviar o XML da nota 
     if (!f) return;
     botao.disabled = true;
     try {
-      const { nota, aviso: alerta } = await api('POST', '/api/notas/importar', { xml: await f.text(), ...(notaId ? { notaId } : {}) });
+      const corpo = { xml: await f.text(), ...(notaId ? { notaId } : {}) };
+      const resposta = await api('POST', '/api/notas/importar', corpo).catch((e) => {
+        // O XML é de outro cliente: só segue se a pessoa disser que é esse mesmo.
+        if (e.dados?.codigo !== 'TOMADOR_DIFERENTE') throw e;
+        return confirm(`${e.message}\n\nGuardar este XML neste rascunho mesmo assim?`) ? api('POST', '/api/notas/importar', { ...corpo, confirmar: true }) : null;
+      });
+      if (!resposta) return;
+      const { nota, aviso: alerta } = resposta;
       if (notaId) await removerLocal(notaId).catch(() => {});
       aviso(alerta || `NFS-e nº ${nota.nNfse || ''} guardada no histórico.`, alerta ? 15000 : undefined);
       ir(`/notas/${nota.id}`, { substituir: !!notaId });

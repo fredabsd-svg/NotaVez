@@ -222,6 +222,8 @@ try {
   await page.getByRole('button', { name: 'Copiar Valor do serviço prestado' }).click();
   await page.getByRole('button', { name: 'Copiar Valor do serviço prestado' }).getByText('Copiado ✓').waitFor();
   const xmlEmissor = sefin.adicionarTomada({ prestador: '11222333000181', tomador: '11444777000161', valor: '275.00' }).xml;
+  // O XML é de outro cliente que não o do rascunho: a tela pergunta antes de guardar.
+  page.once('dialog', (d) => d.accept());
   await page.locator('input[type=file][accept*=xml]').setInputFiles({ name: 'nfse.xml', mimeType: 'application/xml', buffer: Buffer.from(xmlEmissor) });
   await page.getByRole('heading', { name: 'Emitida no Emissor Nacional' }).waitFor();
   await page.getByText('Emitida por você no Emissor Nacional', { exact: false }).first().waitFor();

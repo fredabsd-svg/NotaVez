@@ -97,7 +97,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
     // verificação dela, que consulta a Receita antes de qualquer reenvio. Aqui não se cria uma segunda.
     // Só vale se for mesmo a DPS do app: outro sistema da empresa pode ter usado a mesma série e o mesmo
     // número, e essa nota (que não é a do app) entra normalmente como emitida fora do app.
-    const doApp = dados.idDps ? await repo.notaPorIdDps(prestador.id, dados.idDps) : null;
+    const doApp = dados.idDps ? await repo.notaPorIdDps(prestador.id, dados.ambiente, dados.idDps) : null;
     if (doApp && mesmaDps(await repo.xmlDps(doApp.id), xml) !== false) return 'do_app';
     const documento = dados.rascunho.tomador?.documento;
     const cliente = documento ? await repo.clientePorDocumento(prestador.id, documento) : null;

@@ -28,6 +28,12 @@ export async function sincronizacaoPublica(repo, p) {
   return { ultimoNsu: d.ultimoNsu, sincronizadoEm: d.sincronizadoEm, recusadaEm: d.recusadaEm, recusaMotivo: d.recusaMotivo };
 }
 
+// Há certificado para falar com a Receita? Vencido, a busca automática para (a tela precisa dizer isso).
+export async function situacaoDoCertificado(repo, p) {
+  const c = await repo.certificadoEmissao(p);
+  return { temCertificado: !!c, certificadoVencidoEm: c && new Date(c.validoAte) <= new Date() ? c.validoAte : null };
+}
+
 // Uma busca no ADN serve às duas telas (Notas e Notas tomadas): mesma fila, mesma resposta.
 export async function sincronizarEmpresa(app, req) {
   const p = exigirPrestador(req);
@@ -35,6 +41,23 @@ export async function sincronizarEmpresa(app, req) {
   await auditar(app.ctx.db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'tomadas.sincronizadas',
     detalhes: { novas: r.novas, canceladas: r.canceladas, emitidas: r.emitidas, emitidasCanceladas: r.emitidasCanceladas }, ip: req.ip });
   return r;
+}
+
+const semAcento = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Nota de fora do app (importada ou sincronizada) pode ter o que o app não emite. O clone sai sem isso: diz o quê.
+export async function naoCopiadoNoClone(repo, origem) {
+  if (!origem?.canal) return null;
+  const xml = await repo.xmlNfse(origem.id);
+  if (!xml) return null;
+  let o;
+  try { o = await lerNfseImportada(xml, { exigirAssinatura: false, fonteOficial: true }); } catch {
+    return 'Não foi possível ler a nota original por inteiro. Compare a nova nota com ela antes de emitir.';
+  }
+  const partes = [];
+  if (o.naoReproduz.length) partes.push(`A nota original tem ${new Intl.ListFormat('pt-BR').format(o.naoReproduz)}, que não veio para esta nota e o app não emite. Se a nova nota precisar disso, emita pelo Emissor Nacional.`);
+  if (o.temInfoComplementar) partes.push('As informações complementares da original não foram copiadas: se forem necessárias, inclua na descrição.');
+  return partes.join(' ') || null;
 }
 
 export async function resumoNota(repo, prestador, n, completo = false) {
@@ -56,6 +79,8 @@ export async function resumoNota(repo, prestador, n, completo = false) {
     // Cancelada pelo app (evento) ou substituída por outra NFS-e emitida pelo app.
     ...(n.situacao === 'cancelada' && n.cancelamento?.tipo === 'substituicao'
       ? { rotulo: 'Substituída', aviso: `Esta NFS-e foi substituída pela NFS-e nº ${n.cancelamento.substituta?.nNfse || ''} e não vale mais como nota fiscal. Ela não entra nos totais.`.replace('nº  e', 'e') } : {}),
+    ...(n.situacao === 'cancelada' && n.cancelamento?.tipo === 'substituicao' && n.cancelamento.naoConferida
+      ? { aviso: `Marcada como substituída pela NFS-e nº ${n.cancelamento.substituta?.nNfse || ''} com base no XML que você enviou, que o app não conferiu com a Receita. Ela não entra nos totais. Confira as duas na Consulta Pública.`.replace('nº  com', 'com') } : {}),
     ...(n.situacao === 'cancelada' && n.cancelamento?.tipo === 'cancelamento'
       ? { aviso: `Esta NFS-e foi cancelada pelo app (${MOTIVOS_CANCELAMENTO[n.cancelamento.cMotivo] || 'motivo informado'}). Ela não vale como nota fiscal e não entra nos totais.` } : {}),
     importadaConferida: n.canal === 'emissor_nacional' ? n.importadaConferida : undefined,
@@ -90,7 +115,12 @@ export async function resumoNota(repo, prestador, n, completo = false) {
       // DANFSe gerado aqui, a partir do XML oficial (a API do ADN foi desativada em 03/08/2026; NT 008).
       danfse: true,
       consultaPublica: n.chaveAcesso && amb?.consultaPublica ? `${amb.consultaPublica}${n.chaveAcesso}` : null,
+      // O que o app enviou à Receita e a prova do cancelamento pedido por ele (quando existem).
+      dps: !!n.idDps,
+      eventoCancelamento: !!n.cancelamento?.eventoXml,
     } : null,
+    naoCopiado: ['rascunho', 'rejeitada'].includes(n.situacao) && n.origemId && !r.substituicao
+      ? await naoCopiadoNoClone(repo, await repo.nota(prestador.id, n.origemId)) : null,
     historicoEnvio: await repo.chamadas(n.id),
     cancelamento: n.cancelamento ? { tipo: n.cancelamento.tipo, em: n.cancelamento.em, motivo: n.cancelamento.tipo === 'substituicao' ? MOTIVOS_SUBSTITUICAO[n.cancelamento.cMotivo] : MOTIVOS_CANCELAMENTO[n.cancelamento.cMotivo],
       descricao: n.cancelamento.xMotivo || null, substituta: n.cancelamento.substituta ? { id: n.cancelamento.substituta.id, nNfse: n.cancelamento.substituta.nNfse } : null } : null,
@@ -110,7 +140,7 @@ export async function xmlOficial({ repo, emissao }, p, n) {
 }
 
 // Marca d'água do DANFSe: simulação (demonstração), cancelada ou XML não conferido com a Receita.
-export const marcaDaguaDanfse = (n) => (config.demo ? 'SIMULAÇÃO' : n.situacao === 'cancelada' ? 'CANCELADA'
+export const marcaDaguaDanfse = (n) => (config.demo ? 'SIMULAÇÃO' : n.situacao === 'cancelada' ? (n.cancelamento?.tipo === 'substituicao' ? 'SUBSTITUÍDA' : 'CANCELADA')
   : n.canal === 'emissor_nacional' && !n.importadaConferida ? 'NÃO CONFERIDA' : null);
 
 // Mantém os dados do tomador iguais ao cadastro atual do cliente.
@@ -119,6 +149,18 @@ export async function comTomadorAtual(repo, prestadorId, r) {
   const c = await repo.cliente(prestadorId, r.clienteId);
   if (!c) return { ...r, clienteId: null };
   return { ...r, tomador: { tipo: c.tipo, documento: c.documento, nome: c.nome, email: c.email, fone: c.fone, endereco: c.endereco, inscricaoMunicipal: c.inscricaoMunicipal } };
+}
+
+// Cadastro do cliente corrigido: os rascunhos (e rejeitadas) dele passam a ter os dados novos. A versão sobe só quando
+// algo muda, e isso invalida uma revisão feita com os dados antigos.
+export async function atualizarRascunhosDoCliente(repo, prestadorId, clienteId) {
+  for (const situacao of ['rascunho', 'rejeitada']) {
+    for (const n of await repo.listarNotas(prestadorId, { situacao, limite: 5000 })) {
+      if (n.rascunho?.clienteId !== clienteId) continue;
+      const r = await comTomadorAtual(repo, prestadorId, n.rascunho);
+      if (JSON.stringify(r.tomador) !== JSON.stringify(n.rascunho.tomador)) await repo.atualizarRascunho(prestadorId, n.id, r, n.versao);
+    }
+  }
 }
 
 // Serviço salvo → preenche código e (se vazia) a descrição.
@@ -175,7 +217,7 @@ export async function rotasNotas(app) {
 
   app.get('/notas', async (req) => {
     const p = exigirPrestador(req);
-    const q = String(req.query?.q || '').toLowerCase().trim();
+    const q = semAcento(req.query?.q).trim();
     const situacao = req.query?.situacao || undefined;
     const { de, ate } = periodoDaConsulta(req.query);
     const competencia = !de && !ate && /^\d{4}-\d{2}$/.test(String(req.query?.competencia || '')) ? req.query.competencia : undefined;
@@ -185,10 +227,10 @@ export async function rotasNotas(app) {
     // Sem esconder em silêncio: a tela avisa quando há mais notas do que as mostradas.
     const limitado = notas.length > LIMITE;
     notas = notas.slice(0, LIMITE);
-    if (q) notas = notas.filter((n) => (n.rascunho?.tomador?.nome || '').toLowerCase().includes(q) || (n.nNfse || '').includes(q) || (n.chaveAcesso || '').includes(q));
+    if (q) notas = notas.filter((n) => semAcento(n.rascunho?.tomador?.nome).includes(q) || (n.nNfse || '').includes(q) || semAcento(n.chaveAcesso).includes(q));
     return { notas: await Promise.all(notas.map((n) => resumoNota(repo, p, n))), limitado, meses: await repo.mesesDasNotas(p.id, situacao),
       // Para a tela dizer quando foi a última busca na Receita e se dá para buscar (precisa de certificado).
-      sincronizacao: await sincronizacaoPublica(repo, p), temCertificado: !!await repo.certificadoEmissao(p), porProcuracao: !!p.usaProcuracao,
+      sincronizacao: await sincronizacaoPublica(repo, p), ...await situacaoDoCertificado(repo, p), porProcuracao: !!p.usaProcuracao,
       // O filtro "Canceladas" só aparece para quem tem nota cancelada.
       canceladas: (await repo.contarNotasPorSituacao(p.id)).cancelada || 0 };
   });
@@ -309,6 +351,21 @@ export async function rotasNotas(app) {
   const avisoSubstituicao = (origem, dados) => (origem?.rascunho?.substituicao && !dados.rascunho.substituicao
     ? `Atenção: esta NFS-e foi emitida como nota nova, sem substituir a nº ${origem.rascunho.substituicao.nNfse || 'original'}. As duas estão valendo: cancele a original se ela não vale mais.` : null);
 
+  // Sem certificado não há sincronização que avise: a substituta importada tira a original dos totais (senão as duas
+  // somam), seja qual for a ordem em que os dois XML chegaram. Devolve o aviso para a pessoa.
+  async function marcarSubstituidas(p, id, { naoConferida }) {
+    if (!naoConferida) return null; // conferida: quem resolve é concluirConfirmada
+    const nova = await repo.nota(p.id, id);
+    let substituta = nova;
+    let original = await emissao.concluirSubstituicao(nova, { naoConferida });
+    if (!original) {
+      substituta = (await repo.listarNotas(p.id, { situacao: 'emitida', limite: 5000 })).find((n) => n.rascunho?.substituicao?.chave === nova.chaveAcesso);
+      original = substituta ? await emissao.concluirSubstituicao(substituta, { naoConferida }) : null;
+    }
+    if (!original) return null;
+    return `A NFS-e nº ${original.nNfse || ''} foi marcada como substituída pela nº ${substituta.nNfse || ''} e saiu dos totais. O app não conferiu isso com a Receita: confira as duas na Consulta Pública.`;
+  }
+
   // XML da NFS-e emitida no Emissor Nacional → histórico (com notaId, conclui aquele rascunho).
   app.post('/notas/importar', async (req) => {
     const p = exigirPrestador(req);
@@ -317,8 +374,14 @@ export async function rotasNotas(app) {
       throw new ErroApp(422, `Esta NFS-e foi emitida por ${dados.emitente ? `${dados.emitente.tipo} ${formatarDocumento(dados.emitente.tipo, dados.emitente.documento)}` : 'outro emitente'}, não pela empresa aberta (${formatarDocumento(p.tipoDocumento, p.documento)}).`);
     }
     const notaId = req.body?.notaId ? String(req.body.notaId) : null;
+    // Um XML de testes não pode concluir um rascunho real (nem o contrário): a nota sumiria da fila sem ter sido emitida.
+    if (notaId && dados.ambiente !== p.ambiente) {
+      throw new ErroApp(422, dados.ambiente === 'producao'
+        ? 'Este XML é de uma nota real (produção) e a empresa está no ambiente de testes. O rascunho continua como está. Para guardar essa nota, use "Importar XML" na tela Notas.'
+        : 'Este XML é do ambiente de testes e não vale como nota fiscal. O rascunho continua como está: emita no Emissor Nacional oficial e envie o XML de lá.');
+    }
     // A mesma DPS enviada pelo app e ainda sem confirmação: quem resolve é a verificação dela.
-    const enviada = dados.idDps ? await repo.notaPorIdDps(p.id, dados.idDps) : null;
+    const enviada = dados.idDps ? await repo.notaPorIdDps(p.id, dados.ambiente, dados.idDps) : null;
     if (enviada && enviada.id !== notaId && ['pendente', 'enviando'].includes(enviada.situacao)) {
       throw new ErroApp(409, 'Esta NFS-e é da nota que o app enviou e aguarda confirmação. Abra essa nota e toque em "Verificar situação".', { notaId: enviada.id });
     }
@@ -361,14 +424,24 @@ export async function rotasNotas(app) {
     if (notaId) {
       atual = await repo.nota(p.id, notaId);
       if (!atual) throw naoEncontrado('Nota');
-      rascunho = { ...rascunho, clienteId: atual.rascunho?.clienteId || null, servicoId: atual.rascunho?.servicoId || null };
+      // Rascunho para um cliente e XML de outro: quase sempre é o arquivo errado. Só segue se a pessoa confirmar.
+      const salvo = atual.rascunho?.clienteId ? await repo.cliente(p.id, atual.rascunho.clienteId) : null;
+      const esperado = String(atual.rascunho?.tomador?.documento || salvo?.documento || '');
+      if (['rascunho', 'rejeitada'].includes(atual.situacao) && esperado && esperado !== String(dados.rascunho.tomador?.documento || '') && req.body?.confirmar !== true) {
+        const doXml = dados.rascunho.tomador?.nome || (dados.rascunho.tomador?.documento ? 'outro cliente' : 'cliente sem CPF ou CNPJ');
+        throw new ErroApp(409, `Este XML é de uma nota para ${doXml}, mas o rascunho é para ${atual.rascunho?.tomador?.nome || salvo?.nome || 'outro cliente'}. Confira se escolheu o arquivo certo.`, { codigo: 'TOMADOR_DIFERENTE' });
+      }
+      // O vínculo com o cliente e o serviço salvos só fica se forem os mesmos da nota emitida.
+      rascunho = await manterVinculos(repo, p.id, atual.rascunho, dados.rascunho);
     }
     const id = await repo.registrarImportada(p.id, notaId, { ...dados, rascunho, xml, contexto: p, conferida });
     await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao: 'nota.importada', entidade: 'nota', entidadeId: id, detalhes: { assinada: dados.assinatura?.presente ?? true, conferida }, ip: req.ip });
     if (rascunho.clienteId) await repo.marcarClienteUsado(p.id, rascunho.clienteId);
     // Conferida com a Receita: se ela substitui outra, a original sai dos totais; se já foi cancelada no portal, ela também.
     if (conferida) await emissao.concluirConfirmada(await repo.nota(p.id, id));
-    return { nota: await resumoNota(repo, p, await repo.nota(p.id, id), true), assinatura: dados.assinatura, conferida, aviso: avisoSubstituicao(atual, dados) };
+    const marcada = await marcarSubstituidas(p, id, { naoConferida: !conferida });
+    return { nota: await resumoNota(repo, p, await repo.nota(p.id, id), true), assinatura: dados.assinatura, conferida,
+      aviso: [avisoSubstituicao(atual, dados), marcada].filter(Boolean).join(' ') || null };
   });
 
   // Cancelamento da NFS-e (evento e101101 na Receita). Definitivo: a tela confirma antes.
@@ -433,6 +506,22 @@ export async function rotasNotas(app) {
       // XML trazido pela pessoa e não conferido com a Receita: o nome do arquivo avisa.
       .header('Content-Disposition', `attachment; filename="${n.canal === 'emissor_nacional' && !n.importadaConferida ? 'NAO-CONFERIDA-' : ''}NFSe-${n.chaveAcesso}.xml"`).send(xml);
   });
+
+  // A DPS que o app enviou e o evento de cancelamento que ele registrou: a prova do que foi pedido à Receita.
+  async function baixarGuardado(req, reply, { ler, falta, nome, acao }) {
+    const p = exigirPrestador(req);
+    const n = await repo.nota(p.id, req.params.id);
+    if (!n) throw naoEncontrado('Nota');
+    const xml = await ler(n);
+    if (!xml) throw new ErroApp(404, falta);
+    await auditar(db, { usuarioId: req.usuario.id, prestadorId: p.id, acao, entidade: 'nota', entidadeId: n.id, ip: req.ip });
+    return reply.header('Content-Type', 'application/xml; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${nome}-${n.chaveAcesso || n.idDps}.xml"`).send(xml);
+  }
+  app.get('/notas/:id/dps.xml', async (req, reply) => baixarGuardado(req, reply, {
+    ler: (n) => repo.xmlDps(n.id), falta: 'Esta nota não tem uma DPS enviada pelo app.', nome: 'DPS', acao: 'nota.dps_baixada' }));
+  app.get('/notas/:id/cancelamento.xml', async (req, reply) => baixarGuardado(req, reply, {
+    ler: (n) => n.cancelamento?.eventoXml, falta: 'O app não guardou o XML do cancelamento desta nota.', nome: 'Cancelamento', acao: 'nota.cancelamento_baixado' }));
 
   // DANFSe (NT 008) em PDF, gerado SÓ a partir do XML oficial da NFS-e.
   app.get('/notas/:id/danfse', async (req, reply) => {

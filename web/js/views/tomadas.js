@@ -51,7 +51,7 @@ export async function lista(_, query) {
   // A lista mostrada, em planilha, para o contador conferir retenções e serviços tomados.
   const exportar = h('button', { class: 'btn btn-pequeno', type: 'button', title: 'Baixa a lista mostrada em planilha (CSV)', onclick: () => {
     baixarCsv(`notas-tomadas-${periodoNoArquivo(periodo)}.csv`, CSV_TOMADAS, linhasCsv(visiveisAgora));
-    aviso(`${plural(visiveisAgora.length, 'nota exportada', 'notas exportadas')}.`);
+    aviso(`${plural(visiveisAgora.length, 'nota exportada', 'notas exportadas')}.${dados.limitado ? ' A planilha traz só as mais recentes: escolha um período menor para exportar tudo.' : ''}`, dados.limitado ? 9000 : 4000);
   } }, icone(ICONES.baixar), 'Exportar CSV');
   // XML e PDF (DANFSe) de todas as notas mostradas, num ZIP.
   const lote = baixarEmLote({
@@ -118,7 +118,11 @@ export async function lista(_, query) {
       temNotas ? null : h('p', { class: 'suave' }, 'Notas de serviço que fornecedores emitiram para esta empresa, baixadas do Ambiente de Dados Nacional da NFS-e.'),
       dados.temCertificado
         ? h('div', { class: temNotas ? 'busca-receita' : null }, buscar, s.recusadaEm ? h('p', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a busca de ${dataHora(s.recusadaEm)}${s.recusaMotivo ? `: ${s.recusaMotivo}` : '.'}${dados.porProcuracao ? ' Confira a procuração desta empresa.' : ''}`) : null,
-          h('p', { class: 'suave' }, s.sincronizadoEm ? `Última busca: ${dataHora(s.sincronizadoEm)}${dados.porProcuracao ? ', por procuração' : ''}. O app busca sozinho de hora em hora.`
+          dados.certificadoVencidoEm
+            ? h('p', { class: 'erro-campo', role: 'alert' }, `A busca automática parou porque o certificado ${dados.porProcuracao ? 'do escritório ' : ''}venceu em ${data(dados.certificadoVencidoEm)}. Envie o novo. `,
+              h('a', { href: dados.porProcuracao ? '#/procurador' : '#/perfil' }, 'Enviar certificado'),
+              s.sincronizadoEm ? ` Última busca: ${dataHora(s.sincronizadoEm)}.` : null)
+            : h('p', { class: 'suave' }, s.sincronizadoEm ? `Última busca: ${dataHora(s.sincronizadoEm)}${dados.porProcuracao ? ', por procuração' : ''}. O app busca sozinho de hora em hora.`
           : `Ainda não buscamos as notas desta empresa${dados.porProcuracao ? ' (a busca usa o certificado do escritório, por procuração)' : ''}. A busca automática acontece de hora em hora, ou toque no botão acima.`))
         : dados.porProcuracao
           // Empresa por procuração: quem falta é o certificado do escritório, não o da empresa.
@@ -133,8 +137,9 @@ export async function lista(_, query) {
         h('div', { class: 'barra-lista' }, busca, filtroMes, h('div', { class: 'barra-acoes' }, exportar, lote.botao)),
         datasPeriodo,
         lote.painel,
-        dados.limitado ? h('p', { class: 'cartao cartao-alerta' }, 'Mostrando as 2.000 notas mais recentes. Escolha um período menor para ver as demais.') : null,
-        h('section', { 'aria-label': 'Totais' },
+        dados.limitado ? h('p', { class: 'cartao cartao-alerta' }, 'Mostrando as 2.000 notas mais recentes. Escolha um período menor para ver as demais e os totais.') : null,
+        // Lista cortada: a soma seria só de parte do período e poderia ir errada para o fechamento.
+        dados.limitado ? null : h('section', { 'aria-label': 'Totais' },
           h('div', { class: 'secao-titulo' }, h('h3', { class: 'titulo-mes' }, rotuloPeriodo(periodo)),
             h('span', { class: 'secao-extra' }, plural(dados.totais.quantidade, 'nota válida', 'notas válidas'))),
           h('div', { class: `painel${moeda(dados.totais.valor).length > 13 ? ' uma-coluna' : ''}` },

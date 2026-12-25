@@ -1,4 +1,4 @@
-import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela } from '../ui.js';
+import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento } from '../ui.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, dentroDoPeriodo, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
 import { api } from '../api.js';
@@ -66,7 +66,7 @@ export async function tela(_, query) {
   const comPeriodo = temPeriodo(periodo);
   // Competência (mês ou período de/até) filtrada no servidor: com centenas de notas, o período escolhido vem completo.
   const qs = new URLSearchParams({ ...(filtro ? { situacao: filtro } : {}), ...paramsDaApi(periodo) }).toString();
-  const { notas, limitado, meses: mesesServidor, sincronizacao, temCertificado, canceladas, porProcuracao } = await comCache(`notas:${qs}`, () => api('GET', `/api/notas${qs ? `?${qs}` : ''}`));
+  const { notas, limitado, meses: mesesServidor, sincronizacao, temCertificado, certificadoVencidoEm, canceladas, porProcuracao } = await comCache(`notas:${qs}`, () => api('GET', `/api/notas${qs ? `?${qs}` : ''}`));
   const rota = (situacao, per) => { const p = new URLSearchParams({ ...(situacao ? { situacao } : {}), ...paramsDaRota(per) }).toString(); return `/notas${p ? `?${p}` : ''}`; };
   // Rascunhos que ainda não chegaram à conta (feitos sem internet): entram em "Todas" e "Rascunhos" e seguem a competência escolhida.
   const soAparelho = !filtro || filtro === 'rascunho'
@@ -87,10 +87,10 @@ export async function tela(_, query) {
     return { qtd: emitidas.length, total: emitidas.reduce((soma, n) => soma + Math.round(Number(n.valor || 0) * 100), 0) / 100 };
   };
   const mostrar = () => {
-    const t = termo.toLowerCase().trim();
-    visiveis = notas.filter((n) => (!t || (n.clienteNome || '').toLowerCase().includes(t) || (n.nNfse || '').includes(t) || (n.chaveAcesso || '').includes(t.replace(/\s/g, ''))));
+    const t = semAcento(termo).trim();
+    visiveis = notas.filter((n) => (!t || semAcento(n.clienteNome).includes(t) || (n.nNfse || '').includes(t) || semAcento(n.chaveAcesso).includes(t.replace(/\s/g, ''))));
     // A busca vale também para os rascunhos só do aparelho.
-    const locais = soAparelho.filter((r) => !t || (r.meta?.cliente?.nome || '').toLowerCase().includes(t));
+    const locais = soAparelho.filter((r) => !t || semAcento(r.meta?.cliente?.nome).includes(t));
     blocoLocais.replaceChildren(...(locais.length ? [h('section', { class: 'grupo-mes' }, h('div', { class: 'secao-titulo' }, h('h3', {}, 'Só neste aparelho (sem internet)')),
       h('ul', { class: 'lista' }, locais.map((r) => h('li', {}, h('a', { class: 'linha-nota', href: `#/nota/${r.id}` },
         partesDaLinha({ cliente: r.meta?.cliente?.nome || 'Rascunho sem cliente', numero: '', competencia: r.rascunho.competencia ? data(r.rascunho.competencia) : '',
@@ -189,7 +189,9 @@ export async function tela(_, query) {
       blocoLocais,
       corpo,
       // Notas emitidas direto no Emissor Nacional também entram no histórico pelo XML.
-      h('div', { class: 'cartao' }, h('p', { class: 'suave' }, temCertificado
+      h('div', { class: 'cartao' }, h('p', { class: 'suave' }, certificadoVencidoEm
+        ? `A busca automática parou porque o certificado venceu em ${data(certificadoVencidoEm)}. Envie o novo. Enquanto isso, traga o XML das notas emitidas fora do app.`
+        : temCertificado
         ? 'Notas emitidas fora do app (no Emissor Nacional, por exemplo) entram aqui sozinhas: o app consulta a Receita sozinho, de hora em hora, e também quando você toca em "Buscar na Receita agora". Se preferir, traga o XML.'
         : 'Emitiu uma nota direto no Emissor Nacional? Traga o XML para ter o histórico, o PDF e poder clonar. Com o certificado enviado, essas notas passam a entrar sozinhas.'),
         botaoImportarXml({ texto: 'Importar XML', classe: 'btn' }))),

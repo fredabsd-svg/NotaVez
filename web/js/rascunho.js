@@ -24,6 +24,7 @@ export async function carregar(id) {
     const meta = {
       cliente: nota.tomadorExibicao ? { nome: nota.tomadorExibicao.nome, documentoExibicao: nota.tomadorExibicao.documentoExibicao, tipo: nota.tomadorExibicao.tipo } : null,
       servicoNacional: nota.servicoNacional,
+      naoCopiado: nota.naoCopiado,
     };
     if (['rascunho', 'rejeitada'].includes(nota.situacao)) {
       await salvarLocal(id, nota.rascunho, { meta, noServidor: true, versao: nota.versao, sincronizado: true }, ctx);

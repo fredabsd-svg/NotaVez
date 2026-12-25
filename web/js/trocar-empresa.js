@@ -13,7 +13,9 @@ export const avatarEmpresa = (e, classe = '') => h('span', { class: `avatar-empr
 // ----- situação de uma empresa em uma etiqueta: só o mais urgente -----
 const MES = 30 * 86400_000;
 export const venceEmBreve = (e) => !!e.certificadoValidoAte && !e.certificadoVencido && new Date(e.certificadoValidoAte) - Date.now() < MES;
-export const precisaAtencao = (e) => e.pendentes > 0 || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm || venceEmBreve(e);
+// Certificado próprio de quem emite por procuração, usado só na NF-e.
+const nfeVencendo = (e) => !!e.certificadoNfeValidoAte && new Date(e.certificadoNfeValidoAte) - Date.now() < MES;
+export const precisaAtencao = (e) => e.pendentes > 0 || e.rejeitadas > 0 || nfeVencendo(e) || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm || venceEmBreve(e);
 export function sinalDaEmpresa(e) {
   if (e.pendentes) return [plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'marcador-alerta'];
   if (e.certificadoVencido) return ['Certificado vencido', 'marcador-erro'];
@@ -21,7 +23,10 @@ export function sinalDaEmpresa(e) {
   if (e.consultaRecusadaEm) return [e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita', 'marcador-erro'];
   // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
   if (!e.certificadoValidoAte) return [e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'marcador-alerta'];
+  if (e.rejeitadas) return [plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas'), 'marcador-erro'];
   if (venceEmBreve(e)) return [`Certificado vence ${data(e.certificadoValidoAte)}`, 'marcador-alerta'];
+  if (e.certificadoNfeVencido) return ['Certificado da NF-e vencido', 'marcador-erro'];
+  if (nfeVencendo(e)) return [`Certificado da NF-e vence ${data(e.certificadoNfeValidoAte)}`, 'marcador-alerta'];
   return null;
 }
 

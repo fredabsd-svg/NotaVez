@@ -112,26 +112,37 @@ export function criarRepositorio(db) {
         WHERE p.usuario_id = ? AND c.removido_em IS NULL`, usuarioId)).map((r) => [r.prestador_id, r.valido_ate]));
       const notas = new Map((await db.all(`SELECT n.prestador_id,
           count(*) FILTER (WHERE n.situacao = 'rascunho') rascunhos, count(*) FILTER (WHERE n.situacao IN ('pendente','enviando')) pendentes,
-          count(*) FILTER (WHERE n.situacao = 'emitida' AND substr(n.competencia, 1, 7) = ?) emitidas_mes,
-          max(n.emitida_em) ultima_emissao
+          count(*) FILTER (WHERE n.situacao = 'rejeitada') rejeitadas,
+          -- Só o ambiente atual da empresa: nota de teste não conta como emissão de quem já está em produção.
+          count(*) FILTER (WHERE n.situacao = 'emitida' AND substr(n.competencia, 1, 7) = ? AND (n.ambiente IS NULL OR n.ambiente = p.ambiente)) emitidas_mes,
+          max(n.emitida_em) FILTER (WHERE n.ambiente IS NULL OR n.ambiente = p.ambiente) ultima_emissao
         FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ? GROUP BY n.prestador_id`, hojeBrasilia().slice(0, 7), usuarioId)).map((r) => [r.prestador_id, r]));
       // Mesmo critério da tela de tomadas: só as do ambiente atual da empresa.
       const tomadas = new Map((await db.all(`SELECT t.prestador_id, count(*) n FROM notas_tomadas t JOIN prestadores p ON p.id = t.prestador_id
         WHERE p.usuario_id = ? AND t.ambiente = p.ambiente GROUP BY t.prestador_id`, usuarioId)).map((r) => [r.prestador_id, r.n]));
       const procurador = await db.get('SELECT valido_ate FROM certificados_procurador WHERE usuario_id = ? AND removido_em IS NULL ORDER BY criado_em DESC LIMIT 1', usuarioId);
       // Última consulta ao ADN (notas tomadas e emitidas fora do app), no ambiente atual de cada empresa.
-      const sincronizacoes = new Map((await db.all(`SELECT d.prestador_id, max(d.sincronizado_em) em FROM distribuicao_dfe d JOIN prestadores p ON p.id = d.prestador_id
-        WHERE p.usuario_id = ? AND d.ambiente = p.ambiente GROUP BY d.prestador_id`, usuarioId)).map((r) => [r.prestador_id, r.em]));
+      // A chave inclui o documento consultado: depois de corrigir o CNPJ, as linhas do antigo não valem mais.
+      const chaveAdn = (r) => `${r.prestador_id}:${r.documento_indice}`;
+      const sincronizacoes = new Map((await db.all(`SELECT d.prestador_id, d.documento_indice, d.sincronizado_em em FROM distribuicao_dfe d JOIN prestadores p ON p.id = d.prestador_id
+        WHERE p.usuario_id = ? AND d.ambiente = p.ambiente`, usuarioId)).map((r) => [chaveAdn(r), r.em]));
       // Recusa da Receita ainda em aberto (some quando uma consulta volta a dar certo).
-      const recusas = new Map((await db.all(`SELECT d.prestador_id, d.falha_em, d.falha_cifrada FROM distribuicao_dfe d JOIN prestadores p ON p.id = d.prestador_id
-        WHERE p.usuario_id = ? AND d.ambiente = p.ambiente AND d.falha_em IS NOT NULL ORDER BY d.falha_em`, usuarioId)).map((r) => [r.prestador_id, r]));
+      const recusas = new Map((await db.all(`SELECT d.prestador_id, d.documento_indice, d.falha_em, d.falha_cifrada FROM distribuicao_dfe d JOIN prestadores p ON p.id = d.prestador_id
+        WHERE p.usuario_id = ? AND d.ambiente = p.ambiente AND d.falha_em IS NOT NULL`, usuarioId)).map((r) => [chaveAdn(r), r]));
+      // Por procuração, o certificado próprio da empresa ainda serve à NF-e: se ela está ligada, o vencimento dele importa.
+      const certsNfe = new Map((await db.all(`SELECT c.prestador_id, c.valido_ate FROM certificados c JOIN prestadores p ON p.id = c.prestador_id
+        JOIN nfe_distribuicao n ON n.prestador_id = p.id AND n.ativa = 1
+        WHERE p.usuario_id = ? AND p.usa_procuracao = 1 AND c.removido_em IS NULL`, usuarioId)).map((r) => [r.prestador_id, r.valido_ate]));
       return (await db.all('SELECT * FROM prestadores WHERE usuario_id = ? ORDER BY lower(nome), criado_em', usuarioId)).map((row) => {
         const n = notas.get(row.id) || {};
+        const empresa = prestadorDe(row);
+        const adn = `${row.id}:${indiceCego(`nsu:${empresa.documento}`)}`;
+        const recusa = recusas.get(adn);
         return {
-          ...prestadorDe(row), certificadoValidoAte: (row.usa_procuracao ? procurador?.valido_ate : certs.get(row.id)) || null,
-          rascunhos: n.rascunhos || 0, pendentes: n.pendentes || 0, emitidasNoMes: n.emitidas_mes || 0, ultimaEmissao: n.ultima_emissao || null,
-          tomadas: tomadas.get(row.id) || 0, certificadoProprio: certs.has(row.id), sincronizadoEm: sincronizacoes.get(row.id) || null,
-          consultaRecusadaEm: recusas.get(row.id)?.falha_em || null, consultaRecusadaMotivo: recusas.has(row.id) ? decifrar(recusas.get(row.id).falha_cifrada) : null,
+          ...empresa, certificadoNfeValidoAte: certsNfe.get(row.id) || null, certificadoValidoAte: (row.usa_procuracao ? procurador?.valido_ate : certs.get(row.id)) || null,
+          rascunhos: n.rascunhos || 0, pendentes: n.pendentes || 0, rejeitadas: n.rejeitadas || 0, emitidasNoMes: n.emitidas_mes || 0, ultimaEmissao: n.ultima_emissao || null,
+          tomadas: tomadas.get(row.id) || 0, certificadoProprio: certs.has(row.id), sincronizadoEm: sincronizacoes.get(adn) || null,
+          consultaRecusadaEm: recusa?.falha_em || null, consultaRecusadaMotivo: recusa ? decifrar(recusa.falha_cifrada) : null,
         };
       });
     },
@@ -181,8 +192,10 @@ export function criarRepositorio(db) {
         const p = await db.get('SELECT id FROM prestadores WHERE usuario_id = ? AND id = ?', usuarioId, id);
         if (!p) throw new ErroApp(404, 'Empresa não encontrada.');
         // Cópias trazidas da Receita na sincronização não prendem a empresa: continuam lá e podem ser buscadas de novo.
-        if (await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao <> 'rascunho' AND COALESCE(canal, '') <> 'sincronizada' LIMIT 1", id)) {
-          throw new ErroApp(409, 'Esta empresa já enviou notas à Receita e não pode ser removida. O histórico fiscal precisa ficar guardado.');
+        // A não ser que o app tenha cancelado a nota ou mandado por e-mail: esses registros só existem aqui.
+        if (await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao <> 'rascunho' AND (COALESCE(canal, '') <> 'sincronizada' OR cancelamento_cifrado IS NOT NULL) LIMIT 1", id)
+          || await db.get('SELECT 1 FROM notas_emails WHERE prestador_id = ? LIMIT 1', id)) {
+          throw new ErroApp(409, 'Esta empresa já enviou, cancelou ou mandou por e-mail notas pelo app e não pode ser removida. O histórico fiscal precisa ficar guardado.');
         }
         await db.run("UPDATE certificados SET removido_em = ?, pfx_cifrado = '', senha_cifrada = '', titular = NULL WHERE prestador_id = ?", agora(), id);
         await db.run('DELETE FROM prestadores WHERE id = ?', id);
@@ -219,6 +232,10 @@ export function criarRepositorio(db) {
       });
     },
     removerCertificadoProcurador: async (usuarioId) => await db.run("UPDATE certificados_procurador SET removido_em = ?, pfx_cifrado = '', senha_cifrada = '', titular = NULL WHERE usuario_id = ? AND removido_em IS NULL", agora(), usuarioId),
+    // Validade do certificado próprio de quem emite por procuração mas lê NF-e com o dele (senão null).
+    certificadoNfeValidoAte: async (prestadorId) => (await db.get(`SELECT c.valido_ate FROM certificados c JOIN prestadores p ON p.id = c.prestador_id
+      JOIN nfe_distribuicao n ON n.prestador_id = p.id AND n.ativa = 1
+      WHERE p.id = ? AND p.usa_procuracao = 1 AND c.removido_em IS NULL ORDER BY c.criado_em DESC LIMIT 1`, prestadorId))?.valido_ate || null,
     // Certificado que assina e conecta pela empresa: o dela ou, com procuração, o do procurador da conta.
     async certificadoEmissao(prestador) {
       if (!prestador) return null;
@@ -332,7 +349,8 @@ export function criarRepositorio(db) {
     },
     // Nota emitida pela própria pessoa no Emissor Nacional (XML importado). Com
     // notaId, o rascunho que gerou o roteiro passa a ser a nota emitida.
-    notaPorIdDps: async (prestadorId, idDps) => notaDe(await db.get('SELECT * FROM notas WHERE prestador_id = ? AND id_dps_indice = ?', prestadorId, indiceCego(idDps))),
+    // O Id da DPS não diz o ambiente, e testes e produção contam a partir do 1: sem o ambiente, a nota de teste se passa pela real.
+    notaPorIdDps: async (prestadorId, ambiente, idDps) => notaDe(await db.get('SELECT * FROM notas WHERE prestador_id = ? AND ambiente = ? AND id_dps_indice = ?', prestadorId, ambiente, indiceCego(idDps))),
     // A nota que o app enviou substitui a cópia da mesma NFS-e trazida de fora (XML importado ou sincronização com a Receita).
     removerImportadaDuplicada: async (prestadorId, chave, exceto) => await db.run("DELETE FROM notas WHERE prestador_id = ? AND chave_indice = ? AND canal IN ('emissor_nacional','sincronizada') AND id <> ?", prestadorId, indiceCego(chave), exceto),
     // Nota importada "não conferida" que agora foi conferida: guarda a versão oficial.

@@ -22,7 +22,7 @@ export async function clonarUltima() {
     const { nota } = await api('POST', '/api/notas/clonar-ultima', {});
     await salvarLocal(nota.id, nota.rascunho, {
       noServidor: true, versao: nota.versao, sincronizado: true,
-      meta: { cliente: nota.tomadorExibicao && { nome: nota.tomadorExibicao.nome, documentoExibicao: nota.tomadorExibicao.documentoExibicao, tipo: nota.tomadorExibicao.tipo }, servicoNacional: nota.servicoNacional, clonadaDe: nota.origemId },
+      meta: { cliente: nota.tomadorExibicao && { nome: nota.tomadorExibicao.nome, documentoExibicao: nota.tomadorExibicao.documentoExibicao, tipo: nota.tomadorExibicao.tipo }, servicoNacional: nota.servicoNacional, clonadaDe: nota.origemId, naoCopiado: nota.naoCopiado },
     });
     aviso('Nova nota criada a partir da última. Confira os campos destacados.');
     ir(`/nota/${nota.id}`, { substituir: true });
@@ -570,6 +570,8 @@ export async function tela({ id }, query = {}) {
         } }, 'Usar versão da conta')) : null,
       // "Salvo" no topo: no rodapé ele cobria o campo de descrição.
       h('div', { class: 'cabecalho-acoes' }, h('span', { class: 'suave' }, 'Tudo é salvo automaticamente. Pode sair e continuar depois.'), status),
+      // O que a nota de origem tinha e não veio junto: fica à vista até a emissão.
+      meta.naoCopiado ? h('div', { class: 'cartao cartao-alerta', role: 'alert' }, h('strong', {}, 'Nem tudo da nota original veio'), h('p', { style: 'margin:4px 0 0' }, meta.naoCopiado)) : null,
       // Nota substituta: deixa claro o que acontece com a original ao emitir esta.
       r.substituicao?.chave ? h('div', { class: 'cartao cartao-alerta' },
         h('strong', {}, `Nota substituta da NFS-e nº ${r.substituicao.nNfse || ''}`.trim()),

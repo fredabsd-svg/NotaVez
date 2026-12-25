@@ -3,7 +3,7 @@ import { formatarDocumento } from '../util/documentos.js';
 import { naoEncontrado } from '../util/erros.js';
 import { config } from '../config.js';
 import { exigirPrestador } from './perfil.js';
-import { sincronizarEmpresa, sincronizacaoPublica, periodoDaConsulta } from './notas.js';
+import { sincronizarEmpresa, sincronizacaoPublica, periodoDaConsulta, situacaoDoCertificado } from './notas.js';
 
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const publica = (t, completo = false) => ({
@@ -40,7 +40,7 @@ export async function rotasTomadas(app) {
       limitado,
       totais: { quantidade: validas.length, valor: soma('valor'), valorLiquido: soma('valorLiquido') },
       sincronizacao: await sincronizacaoPublica(repo, p),
-      temCertificado: !!await repo.certificadoEmissao(p),
+      ...await situacaoDoCertificado(repo, p),
       porProcuracao: !!p.usaProcuracao,
     };
   });

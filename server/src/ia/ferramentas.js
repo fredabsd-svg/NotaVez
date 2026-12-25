@@ -13,7 +13,7 @@ import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
 import { aliquotaSimples } from '../fiscal/regras/simples-servicos.js';
 import { passoFeito } from './passos.js';
 import { avisoDeSubstituicao } from './confirmacao.js';
-import { resumoNota, comTomadorAtual, comServico, clonarNota } from '../routes/notas.js';
+import { resumoNota, comTomadorAtual, comServico, clonarNota, atualizarRascunhosDoCliente, naoCopiadoNoClone } from '../routes/notas.js';
 import { perfilPublico, regimeDescricao, elegibilidadeDe, painelDe, certPublico, situacaoReceita, lerPerfil } from '../routes/perfil.js';
 import { lerServico } from '../routes/servicos.js';
 
@@ -214,7 +214,8 @@ export function criarFerramentas(ctx) {
           id: e.id, nome: e.nome, cnpj: formatarDocumento(e.tipoDocumento, e.documento), regime: regimeDescricao(e),
           municipio: municipio(e.municipioIbge) ? `${municipio(e.municipioIbge).nome}/${municipio(e.municipioIbge).uf}` : null,
           ambiente: e.ambiente, porProcuracao: !!e.usaProcuracao, certificadoValidoAte: e.certificadoValidoAte,
-          rascunhos: e.rascunhos, pendentes: e.pendentes, emitidasNoMes: e.emitidasNoMes, aberta: e.id === empresaPadrao?.id,
+          rascunhos: e.rascunhos, pendentes: e.pendentes, rejeitadas: e.rejeitadas, emitidasNoMes: e.emitidasNoMes,
+          certificadoNfeValidoAte: e.certificadoNfeValidoAte || undefined, aberta: e.id === empresaPadrao?.id,
           receitaRecusou: e.consultaRecusadaMotivo || undefined,
         })),
       };
@@ -282,6 +283,7 @@ export function criarFerramentas(ctx) {
       const outro = await repo.clientePorDocumento(p.id, dados.documento);
       if (outro && outro.id !== atual.id) throw new ErroApp(409, `Este documento já pertence ao cliente "${outro.nome}".`);
       await repo.salvarCliente(p.id, atual.id, dados);
+      await atualizarRascunhosDoCliente(repo, p.id, atual.id);
       await reg(p, 'cliente.editado', { entidade: 'cliente', entidadeId: atual.id });
       return { clienteId: atual.id, nome: dados.nome, documento: formatarDocumento(dados.tipo, dados.documento), alterados: Object.keys(mudancas) };
     },
@@ -464,7 +466,7 @@ export function criarFerramentas(ctx) {
       const origem = a.notaId ? await nota(p, a.notaId) : await repo.ultimaEmitida(p.id);
       const id = await clonarNota({ repo, db }, { usuarioId: usuario.id, prestador: p, origem, ip, via: 'ia' });
       const n = await repo.nota(p.id, id);
-      return { nota: await notaCurta(repo, p, n), validacao: await validarId(p, n), lembrete: 'Confira competência, valor, descrição e tributação com o usuário (ou marque com confirmarRevisao em alterar_rascunho).' };
+      return { nota: await notaCurta(repo, p, n), validacao: await validarId(p, n), atencao: await naoCopiadoNoClone(repo, origem) || undefined, lembrete: 'Confira competência, valor, descrição e tributação com o usuário (ou marque com confirmarRevisao em alterar_rascunho).' };
     },
 
     async descartar_rascunho(a) {

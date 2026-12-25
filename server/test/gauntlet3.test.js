@@ -184,9 +184,12 @@ test('reconferência só mantém o cliente salvo se ele for o tomador da nota of
     const api = cliente(app, '192.0.2.95');
     await api('POST', '/api/conta/cadastrar', { email: 'vinc@exemplo.test', senha: 'senha-segura' });
     await api('POST', '/api/empresas', { documento: CNPJ, nome: 'Cliente', municipioIbge: '3550308', opSimpNac: '2' });
-    const outro = (await api('POST', '/api/clientes', { documento: '52998224725', nome: 'Cliente X' })).body.cliente;
+    // Na importação sem conferência o cliente é o tomador; o cadastro muda de documento antes da reconferência.
+    const endereco = { cep: '01001000', municipioIbge: '3550308', logradouro: 'Praça da Sé', numero: '100', bairro: 'Sé' };
+    const outro = (await api('POST', '/api/clientes', { documento: '11444777000161', nome: 'Cliente X', endereco })).body.cliente;
     const rasc = (await api('POST', '/api/notas', { rascunho: { clienteId: outro.id, cTribNac: '010101', descricao: 'x', valor: '80,00' } })).body.nota;
     await api('POST', '/api/notas/importar', { xml: oficial, notaId: rasc.id });
+    assert.equal((await api('PUT', `/api/clientes/${outro.id}`, { documento: '52998224725', nome: 'Cliente X' })).status, 200);
     await api('POST', '/api/certificado', { pfxBase64: cert.pfx.toString('base64'), senha: cert.senha, consentimento: true });
     assert.equal((await api('POST', '/api/notas/importar', { xml: oficial })).body.reconferida, true);
     const n = (await api('GET', `/api/notas/${rasc.id}`)).body.nota;

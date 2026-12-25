@@ -244,6 +244,8 @@ export async function rotasPerfil(app) {
       certificadoValidoAte: cert?.validoAte || null,
       // Por procuração, quem assina é o certificado do escritório: é ele que precisa ser trocado.
       certificadoDoEscritorio: !!cert?.procurador,
+      // Certificado da própria empresa, usado na NF-e de quem emite por procuração.
+      certificadoNfeValidoAte: await repo.certificadoNfeValidoAte(p.id),
       // A Receita recusou a última consulta (por procuração: sinal de que ela não está vigente).
       receita,
       rascunhos: porSituacao.rascunho || 0,

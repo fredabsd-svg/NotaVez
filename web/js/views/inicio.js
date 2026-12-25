@@ -186,6 +186,13 @@ export async function tela() {
         : `${qualCertificado} vence ${diasCertificado === 0 ? 'em menos de 24 horas' : `em ${plural(diasCertificado, 'dia', 'dias')}`} (${data(dados.certificadoValidoAte)}). Sem ele, o app não emite: envie o novo antes.`),
       h('b', { class: 'alerta-acao' }, 'Trocar ›'));
 
+  // Certificado próprio de quem emite por procuração: serve à NF-e e também vence.
+  const diasNfe = dados.certificadoNfeValidoAte ? Math.floor((new Date(dados.certificadoNfeValidoAte) - Date.now()) / 86400_000) : null;
+  const alertaNfe = diasNfe === null || diasNfe > 30 ? null
+    : h('a', { class: 'alerta-linha', href: '#/perfil' },
+      h('span', {}, `O certificado desta empresa, usado na NF-e, ${diasNfe < 0 ? 'venceu' : 'vence'} em ${data(dados.certificadoNfeValidoAte)}. Envie o novo para continuar recebendo as NF-e.`),
+      h('b', { class: 'alerta-acao' }, 'Trocar ›'));
+
   // A Receita recusou a última consulta das notas: por procuração, é o sinal de que ela não está vigente
   // (e as notas desta empresa seriam recusadas). Aparece antes de a pessoa tentar emitir.
   const recusa = dados.receita?.recusadaEm ? dados.receita : null;
@@ -216,7 +223,7 @@ export async function tela() {
             h('span', {}, dados.elegibilidade.pendencias[0]?.id === 'certificado'
               ? `Para emitir pelo app, falta o certificado digital (o da empresa ou o do escritório, por procuração)${dados.elegibilidade.pendencias.length > 1 ? ` e mais ${plural(dados.elegibilidade.pendencias.length - 1, 'item', 'itens')}` : ''}. Enquanto isso, prepare a nota e emita pelo Emissor Nacional.`
               : `Falta pouco para emitir pelo app: ${plural(dados.elegibilidade.pendencias.length, 'item pendente', 'itens pendentes')}. Enquanto isso, prepare a nota e emita pelo Emissor Nacional.`), h('b', { class: 'alerta-acao' }, 'Ver ›'))
-          : alertaReceita || alertaCertificado,
+          : alertaReceita || alertaCertificado || alertaNfe,
       h('div', { class: 'acoes-inicio' },
         h('a', { class: 'btn btn-primario btn-grande', href: '#/nova' }, icone(ICONES.mais), 'Nova nota'),
         dados.podeClonar

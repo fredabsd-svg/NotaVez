@@ -233,13 +233,16 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     if ((original.ambiente || prestador.ambiente) !== prestador.ambiente) throw new ErroApp(409, 'A NFS-e a substituir é de outro ambiente da Receita (testes × produção).');
   }
   // Emitida a substituta, a Receita cancela a original (evento 105102): o app marca a original como substituída.
-  async function concluirSubstituicao(nota) {
+  // `naoConferida`: a substituta veio de um XML que o app não pôde conferir com a Receita (empresa sem certificado).
+  // Devolve a original quando ela foi marcada agora (senão, null).
+  async function concluirSubstituicao(nota, { naoConferida = false } = {}) {
     const s = nota?.rascunho?.substituicao;
-    if (!s?.chave || !nota.chaveAcesso) return;
+    if (!s?.chave || !nota.chaveAcesso) return null;
     const original = await repo.notaPorChave(nota.prestadorId, s.chave);
-    if (!original || original.situacao !== 'emitida') return;
-    await repo.transicionar(original.id, 'emitida', 'cancelada', { cancelamento: { tipo: 'substituicao', em: new Date().toISOString(), cMotivo: s.cMotivo, xMotivo: s.xMotivo,
-      substituta: { id: nota.id, chave: nota.chaveAcesso, nNfse: nota.nNfse } } });
+    if (!original || original.id === nota.id || original.situacao !== 'emitida' || (original.ambiente && original.ambiente !== nota.ambiente)) return null;
+    const ok = await repo.transicionar(original.id, 'emitida', 'cancelada', { cancelamento: { tipo: 'substituicao', em: new Date().toISOString(), cMotivo: s.cMotivo, xMotivo: s.xMotivo,
+      substituta: { id: nota.id, chave: nota.chaveAcesso, nNfse: nota.nNfse }, ...(naoConferida ? { naoConferida: true } : {}) } });
+    return ok ? original : null;
   }
 
   // Cancelada no portal enquanto o app ainda não sabia que ela tinha sido emitida: a sincronização já leu o
@@ -536,5 +539,5 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     }
   }
 
-  return { emitir, cancelar, concluirConfirmada, verificar, validar, validarNota, fecharClientesDoPrestador, convenioEmissor, buscarXml, verificarPendentes, distribuirDfe, conferirNfse, fecharClientes: () => { for (const c of clientes.values()) c.fechar?.(); clientes.clear(); } };
+  return { emitir, cancelar, concluirConfirmada, concluirSubstituicao, verificar, validar, validarNota, fecharClientesDoPrestador, convenioEmissor, buscarXml, verificarPendentes, distribuirDfe, conferirNfse, fecharClientes: () => { for (const c of clientes.values()) c.fechar?.(); clientes.clear(); } };
 }

@@ -13,6 +13,7 @@ import { agora } from '../db/banco.js';
 import { cifrar, decifrar, decifrarJson } from '../security/cripto.js';
 import { auditar } from '../security/auditoria.js';
 import { gerarDanfse } from '../fiscal/danfse/index.js';
+import { marcaDaguaDanfse } from '../routes/notas.js';
 import { falhaGeralAcbr } from '../nfe/recebidas.js';
 import { mesBrasilia, mesDaEmissao } from '../nfe/xml.js';
 import { ErroApp } from '../util/erros.js';
@@ -187,7 +188,7 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
     const hora = agora();
     // NFS-e prestadas (emitidas pelo app ou trazidas da Receita). A importada que depois foi conferida com a Receita é outra versão.
     const versaoNota = "(x.situacao || CASE WHEN x.canal = 'emissor_nacional' AND x.importada_conferida = 1 THEN '-conferida' ELSE '' END)";
-    for (const n of await db.all(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada, x.canal, x.importada_conferida, ${versaoNota} AS versao,
+    for (const n of await db.all(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada, x.canal, x.importada_conferida, x.cancelamento_cifrado, ${versaoNota} AS versao,
           ${falta('xml', versaoNota)} AS falta_xml, ${falta('pdf', versaoNota)} AS falta_pdf, ${JA_FALHOU}
         FROM notas x ${juntarEnvios('nfse_prestada', 'x.id')}
         WHERE x.prestador_id = ? AND x.ambiente = 'producao' AND x.situacao IN ('emitida', 'cancelada') AND x.nfse_xml_cifrado IS NOT NULL) y
@@ -196,8 +197,8 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
       itens.push({ origem: 'nfse_prestada', refId: n.id, versao: n.versao, faltaXml: n.falta_xml, faltaPdf: n.falta_pdf, jaFalhou: n.ja_falhou, mes: () => mesDe(n.competencia),
         base: nomeSeguro(`NFS-e ${n.n_nfse || 's-n'} - ${chave || n.id}`),
         xml: async () => await repo.xmlNfse(n.id),
-        pdf: async (xml) => await gerarDanfse(xml, { marcaDagua: config.demo ? 'SIMULAÇÃO' : n.situacao === 'cancelada' ? 'CANCELADA'
-          : n.canal === 'emissor_nacional' && !n.importada_conferida ? 'NÃO CONFERIDA' : null }) });
+        pdf: async (xml) => await gerarDanfse(xml, { marcaDagua: marcaDaguaDanfse({ situacao: n.situacao, canal: n.canal, importadaConferida: !!n.importada_conferida,
+          cancelamento: n.cancelamento_cifrado ? decifrarJson(n.cancelamento_cifrado) : null }) }) });
     }
     // NFS-e tomadas.
     for (const t of await db.all(`SELECT * FROM (SELECT x.id, x.situacao, x.competencia, x.n_nfse, x.chave_cifrada,

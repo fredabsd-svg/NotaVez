@@ -19,7 +19,9 @@ async function escolherParaNota(notaId, c) {
 
 export async function lista(_, query) {
   const para = query.para;
-  const { clientes } = await comCache('clientes', () => api('GET', '/api/clientes'));
+  const { clientes, total = clientes.length } = await comCache('clientes', () => api('GET', '/api/clientes'));
+  // A conta manda só os mais recentes: com mais do que isso, o nome também é procurado no servidor.
+  const cortada = total > clientes.length;
   const ul = h('ul', { class: 'lista', 'aria-live': 'polite' });
   const semItens = h('div', {});
   const contador = h('p', { class: 'suave', role: 'status' });
@@ -34,7 +36,8 @@ export async function lista(_, query) {
   para ? h('span', { class: 'marcador' }, 'Escolher') : null));
 
   function exibir(itens, filtrando) {
-    contador.textContent = filtrando ? plural(itens.length, 'encontrado', 'encontrados') : plural(itens.length, 'cliente', 'clientes');
+    contador.textContent = filtrando ? plural(itens.length, 'encontrado', 'encontrados')
+      : cortada ? `${total} clientes. Aqui estão os ${itens.length} mais recentes: busque pelo nome para achar os outros.` : plural(itens.length, 'cliente', 'clientes');
     ul.replaceChildren(...itens.map(itemCliente));
     semItens.replaceChildren(...(itens.length ? [] : [filtrando
       ? vazio({ icone: ICONES.busca, titulo: 'Nenhum cliente encontrado', texto: 'Confira o nome ou o CPF/CNPJ digitado, ou cadastre um cliente novo.',
@@ -50,12 +53,18 @@ export async function lista(_, query) {
     clearTimeout(espera);
     if (!t) return exibir(clientes, false);
     const digitos = t.replace(/[^0-9a-z]/g, '');
-    if (/\d{3}/.test(t.replace(/\D/g, '')) && navigator.onLine) {
+    const porDocumento = /\d{3}/.test(t.replace(/\D/g, ''));
+    if ((porDocumento || cortada) && navigator.onLine) {
+      // Enquanto o servidor não responde, o que está no aparelho já aparece (só na busca por nome).
+      if (!porDocumento) filtrarAqui(t, digitos);
       espera = setTimeout(async () => {
         try { const r = await api('GET', `/api/clientes?q=${encodeURIComponent(q)}`); if (busca.entrada.value === q) exibir(r.clientes, true); } catch { /* mantém a lista */ }
       }, 300);
       return;
     }
+    filtrarAqui(t, digitos);
+  }
+  function filtrarAqui(t, digitos) {
     exibir(clientes.filter((c) => semAcento(c.nome).includes(t) || (digitos.length >= 3 && semAcento(c.documentoExibicao).replace(/[^0-9a-z]/g, '').includes(digitos))), true);
   }
 

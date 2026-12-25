@@ -126,6 +126,13 @@ function blocoCorrigir(n) {
       formCanc));
 }
 
+// O que o app enviou à Receita e a prova do cancelamento, para quem precisar comprovar (só existe nas notas do app).
+function arquivosDoApp(n) {
+  const link = (arquivo, texto) => h('a', { class: 'btn btn-texto', href: comEmpresa(`/api/notas/${n.id}/${arquivo}`), download: '' }, icone(ICONES.baixar), texto);
+  const links = [n.documentos?.dps ? link('dps.xml', 'Baixar DPS enviada') : null, n.documentos?.eventoCancelamento ? link('cancelamento.xml', 'Baixar XML do cancelamento') : null].filter(Boolean);
+  return links.length ? h('div', { class: 'acoes-par' }, links) : null;
+}
+
 // Depois de emitir, a próxima ação vem primeiro: enviar ao cliente; PDF e XML ao lado; dados depois.
 function blocoEmitida(n, detalhe) {
   return [
@@ -148,6 +155,7 @@ function blocoEmitida(n, detalhe) {
       detalhe ? null : h('div', {}, h('dt', {}, 'Valor'), h('dd', {}, moeda(n.valor))),
       h('div', {}, h('dt', {}, 'Chave de acesso'), h('dd', { class: 'chave' }, chaveFormatada(n.chaveAcesso)),
         h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: async () => { await navigator.clipboard?.writeText(n.chaveAcesso); aviso('Chave copiada.'); } }, icone(ICONES.copiar), 'Copiar chave'))),
+    arquivosDoApp(n),
     n.documentos?.consultaPublica ? h('a', { class: 'btn btn-texto', href: n.documentos.consultaPublica, target: '_blank', rel: 'noopener' }, icone(ICONES.abrir), 'Conferir na Consulta Pública') : null,
     n.substitui ? h('p', { class: 'cartao' }, 'Esta nota substitui a ', n.substitui.notaId ? h('a', { href: `#/notas/${n.substitui.notaId}` }, `NFS-e nº ${n.substitui.nNfse || ''}`) : `NFS-e nº ${n.substitui.nNfse || ''}`, ` (${n.substitui.motivo || 'substituição'}).`) : null,
     detalhe ? blocoCorrigir(n) : null,
@@ -168,7 +176,7 @@ function montar(n, { detalhe = false } = {}) {
     // XML trazido pela pessoa: o app não falou com a Receita sobre esta nota.
     // XML trazido pela pessoa ou vindo da Receita na sincronização: o app não emitiu esta nota.
     emitida: n.canal === 'emissor_nacional' || n.canal === 'sincronizada' ? n.aviso : 'A Receita confirmou a sua NFS-e. Envie ao cliente por WhatsApp ou e-mail.',
-    cancelada: `${n.cancelamento ? n.aviso : 'Esta NFS-e foi cancelada na Receita. Ela não vale como nota fiscal e não entra nos totais.'} O XML e o DANFSe ficam guardados, com a marca "CANCELADA".`,
+    cancelada: `${n.cancelamento ? n.aviso : 'Esta NFS-e foi cancelada na Receita. Ela não vale como nota fiscal e não entra nos totais.'} O XML e o DANFSe ficam guardados, com a marca "${n.cancelamento?.tipo === 'substituicao' ? 'SUBSTITUÍDA' : 'CANCELADA'}".`,
     rejeitada: 'A Receita recusou. Nenhuma nota fiscal foi emitida. Veja o motivo, corrija e envie de novo.',
     pendente: 'A Receita não confirmou a tempo. A nota pode ter sido emitida ou não. NÃO emita de novo: vamos consultar a Receita antes de qualquer reenvio.',
     enviando: 'Aguardando a resposta da Receita. Não emita de novo.',
@@ -187,6 +195,7 @@ function montar(n, { detalhe = false } = {}) {
     acoes.push(h('div', { class: 'acoes-par' },
       h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe'),
       h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML')),
+    arquivosDoApp(n),
     h('dl', { class: 'dados cartao' },
       h('div', {}, h('dt', {}, 'Número da NFS-e'), h('dd', {}, n.nNfse || '—')),
       h('div', {}, h('dt', {}, 'Chave de acesso'), h('dd', { class: 'chave' }, chaveFormatada(n.chaveAcesso)))));
