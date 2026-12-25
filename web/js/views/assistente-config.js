@@ -10,7 +10,15 @@ export async function configurar() {
   let provedor = atual.provedor || 'anthropic';
 
   const cProvedor = campo({ rotulo: 'Provedor de IA', valor: provedor, opcoes: provedores.map((p) => [p.id, p.nome]),
-    onchange: (e) => { provedor = e.target.value; atualizar(true); } });
+    onchange: (e) => {
+      provedor = e.target.value;
+      // Chave e endereço são de um provedor só: a chave digitada para um não pode ir para o endereço de outro (nem o
+      // contrário). Voltar ao provedor salvo traz o endereço dele, e a chave guardada continua valendo.
+      cChave.entrada.value = '';
+      cBase.entrada.value = provedor === atual.provedor ? atual.baseUrl || '' : '';
+      pedidoModelos++; botaoModelos.disabled = false; // a lista pedida ao provedor anterior não serve mais
+      atualizar(true);
+    } });
   // Modelo: lista vinda do provedor com a sua chave (ou as sugestões, até a lista chegar). "Outro" deixa digitar.
   const OUTRO = '__outro';
   const cModelo = campo({ rotulo: 'Modelo', ajuda: 'A lista vem da sua conta no provedor assim que a chave é informada.', valor: atual.modelo || '', opcoes: [[atual.modelo || '', atual.modelo || 'Escolha o modelo']],
@@ -80,6 +88,8 @@ export async function configurar() {
 
   function atualizar(trocou) {
     const p = porId[provedor];
+    // Só a Anthropic recebe o nível profundo sem a pessoa escolher; nos demais, vale o do próprio modelo.
+    cEsforco.entrada.options[0].textContent = provedor === 'anthropic' ? 'Profunda (padrão)' : 'Padrão do modelo';
     if (trocou || !atual.modelo) {
       preencherModelos((p?.modelos || []).map((id) => ({ id, nome: id })), trocou ? p?.modeloPadrao : (atual.modelo || p?.modeloPadrao));
       estadoModelos.textContent = '';
@@ -136,7 +146,11 @@ export async function configurar() {
 
   const remover = atual.chaveFinal ? h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {
     if (!confirm('Remover a chave de API e a configuração do assistente?')) return;
-    await api('DELETE', '/api/ia/config');
+    erroGeral.hidden = true; okTeste.hidden = true; remover.disabled = true;
+    try { await api('DELETE', '/api/ia/config'); } catch (e) {
+      erroGeral.textContent = `A chave não foi removida: ${e.message} Tente de novo.`; erroGeral.hidden = false; remover.disabled = false;
+      return;
+    }
     aviso('Chave removida.');
     ir('/assistente');
   } }, 'Remover a chave de API') : null;

@@ -111,7 +111,8 @@ export function trabalhoAoVivo({ aoMudar = () => {}, iniciais = [] } = {}) {
       }
     },
     parando() { dizer('Parando…'); },
-    encerrar() { clearInterval(relogio); if (quadro) cancelAnimationFrame(quadro); if (anuncio && el.isConnected) anuncio.textContent = 'O assistente respondeu.'; },
+    // `respondeu`: só o sucesso é anunciado. Em erro, parada ou devolução, o leitor de tela não pode ouvir que houve resposta.
+    encerrar(respondeu = false) { clearInterval(relogio); if (quadro) cancelAnimationFrame(quadro); if (anuncio && el.isConnected) anuncio.textContent = respondeu ? 'O assistente respondeu.' : ''; },
     dizer,
   };
 }

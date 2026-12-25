@@ -4,19 +4,35 @@ import { h } from './ui.js';
 
 const TRECHO = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s)<>]+|\*[^*\s][^*\n]*\*)/g;
 const link = (url, texto) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, texto);
+
+// O texto da resposta pode vir de um anexo ou de uma nota de terceiro: um link "gov.br" não pode esconder outro site.
+// Fora do próprio app e do gov.br, o domínio de destino aparece junto do rótulo. Endereço que não se entende fica como texto.
+function linkVisivel(url, rotulo, original) {
+  let u;
+  try { u = new URL(url); } catch { return original; }
+  const oficial = u.hostname === 'gov.br' || u.hostname.endsWith('.gov.br') || u.origin === globalThis.location?.origin;
+  // "https://gov.br@outro.site" parece gov.br mesmo escrito por inteiro: aí o domínio aparece sempre.
+  const disfarcado = !!(u.username || u.password);
+  const mostrar = disfarcado || (!oficial && rotulo !== url && rotulo !== u.hostname);
+  return link(url, mostrar ? `${rotulo} (${u.hostname})` : rotulo);
+}
 export function trecho(texto) {
   const partes = [];
   let i = 0;
-  for (const m of String(texto).matchAll(TRECHO)) {
+  // Cópia da expressão: trecho() chama a si mesmo, e a posição da busca não pode ser compartilhada.
+  const busca = new RegExp(TRECHO);
+  let m;
+  while ((m = busca.exec(String(texto)))) {
     // "180.000*6%*2" é conta, não itálico. (Sem lookbehind: o Safari antigo recusaria o arquivo inteiro.)
-    if (/^\*[^*]/.test(m[0]) && /[\p{L}\p{N}*]/u.test(`${texto[m.index - 1] || ''}${texto[m.index + m[0].length] || ''}`)) continue;
+    // Recusado, a busca volta ao caractere seguinte: o asterisco da conta não engole o "**negrito**" que vem depois.
+    if (/^\*[^*]/.test(m[0]) && /[\p{L}\p{N}*]/u.test(`${texto[m.index - 1] || ''}${texto[m.index + m[0].length] || ''}`)) { busca.lastIndex = m.index + 1; continue; }
     if (m.index > i) partes.push(texto.slice(i, m.index));
     let t = m[0]; let sobra = '';
     if (t.startsWith('**')) partes.push(h('strong', {}, trecho(t.slice(2, -2))));
     else if (t.startsWith('`')) partes.push(h('code', {}, t.slice(1, -1)));
-    else if (t.startsWith('[')) { const [, nome, url] = /^\[([^\]]+)\]\((.+)\)$/.exec(t); partes.push(link(url, nome)); }
+    else if (t.startsWith('[')) { const [, nome, url] = /^\[([^\]]+)\]\((.+)\)$/.exec(t); partes.push(linkVisivel(url, nome, t)); }
     else if (t.startsWith('*')) partes.push(h('em', {}, t.slice(1, -1)));
-    else { sobra = /[.,;:!?]+$/.exec(t)?.[0] || ''; t = t.slice(0, t.length - sobra.length); partes.push(link(t, t), sobra); }
+    else { sobra = /[.,;:!?]+$/.exec(t)?.[0] || ''; t = t.slice(0, t.length - sobra.length); partes.push(linkVisivel(t, t, t), sobra); }
     i = m.index + m[0].length;
   }
   if (i < texto.length) partes.push(texto.slice(i));
