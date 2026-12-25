@@ -12,7 +12,7 @@ Alterações exigem `X-NotaVez: 1`, mesma origem e cookie HttpOnly. A API tem no
 | POST `/api/conta/redefinir` | público | `{token, senha}`; revoga sessões/tokens; `422` inválido, expirado ou usado |
 | GET `/api/conta/transparencia` | público | `{responsavel, contatoPrivacidade, retencao, configurada}` |
 
-As tabelas `recuperacoes_senha` e `limites_conta` fazem parte do esquema (`server/src/db/schema.sql`). Tokens contêm 32 bytes aleatórios e apenas HMAC é persistido, TTL padrão 30 minutos (opção `recuperacaoTtlMs`, até 24 horas). Nova solicitação invalida token anterior. Limites por identidade/IP persistem no SQLite e expiram em 15 minutos. A chave mestra precisa ser estável entre processos/reinícios.
+As tabelas `recuperacoes_senha` e `limites_conta` fazem parte do esquema (`server/src/db/schema.sql`). Tokens contêm 32 bytes aleatórios e apenas HMAC é persistido, TTL padrão 30 minutos (opção `recuperacaoTtlMs`, até 24 horas). Nova solicitação invalida token anterior. Limites por identidade/IP persistem no banco (PostgreSQL) e expiram em 15 minutos. A chave mestra precisa ser estável entre processos/reinícios.
 
 ## Acesso: usuário e senha, primeiro acesso e gov.br
 
@@ -47,7 +47,7 @@ Falha de entrega invalida token e mantém resposta genérica para não revelar e
 
 ## Uso do certificado nas buscas na Receita
 
-O certificado guardado (da empresa ou do escritório, por procuração) também **lê** o Ambiente de Dados Nacional: notas tomadas, notas que a empresa emitiu fora do app e cancelamentos. A leitura acontece quando a pessoa pede ("Buscar na Receita agora", "Buscar notas de todas na Receita") e, de forma automática, a cada `NOTAVEZ_SINCRONIZACAO_HORAS` (padrão 6; `0` desliga). O texto de autorização do envio do certificado diz isso. Nada é transmitido à Receita nessas buscas, e as notas trazidas ficam cifradas como as demais. Uma empresa que só tem cópias vindas da Receita (nenhuma nota enviada pelo app) pode ser removida da conta: as cópias são apagadas e os documentos oficiais continuam na Receita.
+O certificado guardado (da empresa ou do escritório, por procuração) também **lê** o Ambiente de Dados Nacional: notas tomadas, notas que a empresa emitiu fora do app e cancelamentos. A leitura acontece quando a pessoa pede ("Buscar na Receita agora", "Buscar notas de todas na Receita") e, de forma automática, a cada `NOTAVEZ_SINCRONIZACAO_HORAS` (padrão 1; `0` desliga). O texto de autorização do envio do certificado diz isso. Nada é transmitido à Receita nessas buscas, e as notas trazidas ficam cifradas como as demais. Uma empresa que só tem cópias vindas da Receita (nenhuma nota enviada pelo app) pode ser removida da conta: as cópias são apagadas e os documentos oficiais continuam na Receita.
 
 No aparelho, a lista "Abertas há pouco" guarda só os identificadores internos das empresas (sem nome nem CNPJ) e é apagada ao sair da conta.
 

@@ -579,7 +579,7 @@ test('outra conta Microsoft: tudo é copiado de novo; a mesma conta: não; a có
 });
 
 test('troca de conta Microsoft entre o apagar e o confirmar: o arquivo da cópia antiga não fica registrado para a conta nova',
-  { skip: !process.env.DATABASE_URL && 'precisa de um PostgreSQL de verdade (DATABASE_URL): o banco embutido tem uma conexão só' }, async () => {
+  { skip: !process.env.NOTAVEZ_TESTE_DATABASE_URL && 'precisa de um PostgreSQL de verdade (NOTAVEZ_TESTE_DATABASE_URL): o banco embutido tem uma conexão só' }, async () => {
     const { usuarioId } = await conta();
     const p = await empresa(usuarioId, { ativar: null });
     for (let i = 1; i <= 3; i++) await tomada(p, i);

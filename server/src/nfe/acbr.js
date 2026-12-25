@@ -43,7 +43,7 @@ export class ErroAcbr extends ErroApp {
   }
 }
 export const erroNaoConfigurada = () => new ErroAcbr('nao_configurada',
-  'A integração com a ACBr API ainda não foi configurada neste servidor (ACBR_CLIENT_ID e ACBR_CLIENT_SECRET nas variáveis da Vercel).');
+  'A integração com a ACBr API ainda não foi configurada neste servidor (ACBR_CLIENT_ID e ACBR_CLIENT_SECRET nas variáveis de ambiente do servidor).');
 
 const MARGEM_MS = 10 * 60_000;
 const ESPERA_APOS_FALHA_MS = 3 * 60_000;

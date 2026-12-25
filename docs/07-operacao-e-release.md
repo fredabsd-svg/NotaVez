@@ -19,7 +19,7 @@ O banco é PostgreSQL (`DATABASE_URL`; na Vercel, o Neon). Sem `DATABASE_URL`, o
 
 No banco embutido (PGlite), pare o serviço antes: `systemctl stop notavez && NOTAVEZ_DB=/pasta-do-banco npm run backup -- /destino/backup-NOVO; systemctl start notavez`. Ele aceita um processo por vez, e abrir a mesma pasta duas vezes estraga o banco; o servidor e o backup agora se recusam a fazer isso. O comando termina com erro (saída 1) quando não há o que copiar.
 
-A rotina grava cada tabela em JSON (campos sensíveis continuam cifrados) e um manifesto com SHA-256 de cada arquivo; `restaurarBackup` (em `scripts/backup.mjs`) confere os hashes e carrega a cópia num banco vazio. Exige uma pasta de destino nova. No Neon, prefira também a restauração no tempo do próprio painel. O backup contém dados pessoais/metadados e precisa de armazenamento cifrado e controle de acesso. A chave mestra não acompanha o arquivo: preserve-a separadamente com recuperação controlada.
+A rotina grava cada tabela em JSON (campos sensíveis continuam cifrados) e um manifesto com SHA-256 de cada arquivo; `restaurarBackup` (em `scripts/backup.mjs`) confere os hashes e carrega a cópia num banco vazio. Pela linha de comando: `cd server && DATABASE_URL=<banco NOVO> npm run backup -- --restaurar /destino/backup` (ou `NOTAVEZ_DB=<pasta nova>` no PGlite). O comando recusa um banco que já tenha dados. A cópia exige uma pasta de destino nova. No Neon, prefira também a restauração no tempo do próprio painel. O backup contém dados pessoais/metadados e precisa de armazenamento cifrado e controle de acesso. A chave mestra não acompanha o arquivo: preserve-a separadamente com recuperação controlada.
 
 Antes de liberar produção: restaurar uma cópia num banco novo e isolado (os hashes são conferidos na restauração), carregar a mesma chave e validar leitura de amostras cifradas. Nunca testar restauração substituindo o banco ativo. Definir frequência, retenção, RPO/RTO e expiração das cópias conforme a operação; não há prazo fictício configurado.
 
@@ -27,14 +27,14 @@ Exclusões precisam ser consideradas ao restaurar backup antigo: ele pode reintr
 
 ## Monitoramento
 
-- Verificar processo e `/api/saude` por monitor externo. Esse endpoint é liveness, não atestado de disponibilidade da Receita.
+- Verificar processo e `/api/saude` por monitor externo. Ele responde 503 quando o banco não responde e informa em `tarefas` quando cada tarefa agendada (`pendentes`, `notas`, `nfe`, `onedrive`) terminou bem pela última vez: alerte se uma data ficar velha. Não atesta a disponibilidade da Receita.
 - Acompanhar quantidade/idade das notas em `pendente` e `enviando`, erros 5xx/429, disco e validade dos certificados. Logs não devem incluir tokens, senhas, XMLs ou conteúdo do certificado.
 - A verificação periódica de pendentes deve continuar após restart; testar indisponibilidade oficial e recuperação antes do rollout.
 - Monitorar backup e testar restauração periodicamente. Dimensionar alertas e destinatários antes da operação comercial.
 
 ## Android e Google Play
 
-Veja `android-twa/README.md`. Domínio, package ID e fingerprint devem ser do titular. Sirva o DAL gerado configurando `NOTAVEZ_ASSETLINKS_FILE` no servidor; sem configuração a rota retorna 404, nunca HTML do PWA. O certificado de assinatura de distribuição pode diferir da chave de upload.
+Veja `android-twa/README.md`. Domínio, package ID e fingerprint devem ser do titular. Sirva o DAL gerado configurando `NOTAVEZ_ASSETLINKS_FILE` no servidor; sem configuração (ou com arquivo ausente ou inválido, com aviso no log) a rota retorna 404, nunca HTML do PWA. Na Vercel, a função só leva os arquivos de `vercel.json` (`includeFiles`): ponha o DAL em `server/src/assetlinks.json` e defina `NOTAVEZ_ASSETLINKS_FILE=server/src/assetlinks.json`. O certificado de assinatura de distribuição pode diferir da chave de upload.
 
 O pipeline executa testes Node em 22 e 24 e testes do gerador Android. Não produz AAB de release sem a configuração e credenciais necessárias. Não há chave privada no repositório.
 
@@ -46,6 +46,6 @@ Conta pessoal: confirmar data de criação; se criada após 13/11/2023, cumprir 
 - Teste oficial em produção restrita e documentos conferidos; competências de março de 2027 em diante continuam bloqueadas até pacote fiscal próprio validado.
 - Domínio/backend e configuração de privacidade completos, backup/restauração e suporte preparados.
 - AAB assinado instalado pelo canal de teste da Play; DAL, voltar, teclado, offline, A1, PDF/XML e compartilhamento validados em aparelhos reais.
-- Teste fechado, declarações e revisão Play concluídos. Cancelamento/substituição permanecem fora do escopo implementado.
+- Teste fechado, declarações e revisão Play concluídos. Cancelamento e substituição conferidos no ambiente oficial.
 
-Fontes de implementação: [Fastify trustProxy](https://fastify.dev/docs/latest/Reference/Server/), [SQLite backup Node 22](https://nodejs.org/download/release/latest-jod/docs/api/sqlite.html), [TWA](https://developer.chrome.com/docs/android/trusted-web-activity/quick-start), [teste pessoal Play](https://support.google.com/googleplay/android-developer/answer/14151465).
+Fontes de implementação: [Fastify trustProxy](https://fastify.dev/docs/latest/Reference/Server/), [TWA](https://developer.chrome.com/docs/android/trusted-web-activity/quick-start), [teste pessoal Play](https://support.google.com/googleplay/android-developer/answer/14151465).

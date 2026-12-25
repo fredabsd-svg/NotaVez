@@ -6,7 +6,7 @@ await app.listen({ port: config.porta, host: config.host });
 console.log(`Nota Sem Stress em http://localhost:${config.porta} — ambiente padrão: ${config.ambientePadrao}${config.dev ? ' (desenvolvimento: dados em memória)' : ''}`);
 
 // Verificação periódica de notas pendentes (consulta antes de reenviar).
-const intervalo = setInterval(() => app.ctx.emissao.verificarPendentes().catch((e) => app.log.error(e)), 2 * 60_000);
+const intervalo = setInterval(() => app.ctx.emissao.verificarPendentes().then(() => app.ctx.tarefaConcluida('pendentes'), (e) => app.log.error(e)), 2 * 60_000);
 for (const sinal of ['SIGINT', 'SIGTERM']) {
   process.on(sinal, async () => { clearInterval(intervalo); await app.close(); process.exit(0); });
 }
@@ -17,9 +17,10 @@ for (const sinal of ['SIGINT', 'SIGTERM']) {
 if (config.sincronizacaoHoras > 0) {
   const LIMITE_MS = 20 * 60_000;
   const sincronizar = async () => {
-    await app.ctx.tomadas.sincronizarTodas({ recenteMs: 30 * 60_000 }).catch((e) => app.log.error(e));
-    await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: Date.now() + LIMITE_MS }).catch((e) => app.log.error(e));
-    await app.ctx.onedrive.exportarTodas({ ateMs: Date.now() + LIMITE_MS }).catch((e) => app.log.error(e));
+    const rodar = (nome, tarefa) => tarefa.then((r) => app.ctx.anotarRodadas({ [nome]: r }), (e) => app.log.error(e));
+    await rodar('notas', app.ctx.tomadas.sincronizarTodas({ recenteMs: 30 * 60_000 }));
+    await rodar('nfe', app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: Date.now() + LIMITE_MS }));
+    await rodar('onedrive', app.ctx.onedrive.exportarTodas({ ateMs: Date.now() + LIMITE_MS }));
   };
   setTimeout(sincronizar, 5 * 60_000).unref(); // primeira rodada pouco depois de subir
   setInterval(sincronizar, config.sincronizacaoHoras * 3600_000).unref();

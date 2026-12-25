@@ -1,6 +1,6 @@
 // Servidor que começa uma restauração e PARA no meio da transação (depois de apagar os dados e inserir parte
 // do backup), avisando "NO_MEIO" na saída. O teste então mata este processo com SIGKILL: é a queda real do
-// servidor, com a transação aberta no PostgreSQL. Usa o mesmo banco (DATABASE_URL) e a mesma chave mestra.
+// servidor, com a transação aberta no PostgreSQL. Usa o mesmo banco (NOTAVEZ_TESTE_DATABASE_URL) e a mesma chave mestra.
 //   node test/apoio/restauracao-interrompida.mjs <email> <senha-da-conta> <id-do-backup> <senha-do-backup>
 process.env.NODE_ENV = 'test';
 const [email, senhaConta, backupId, senhaBackup] = process.argv.slice(2);

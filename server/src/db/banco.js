@@ -157,8 +157,13 @@ export async function aplicarEsquema(motor, modo = 'sempre') {
   return true;
 }
 
+// Endereço do Postgres do app. Teste (NODE_ENV=test) NUNCA usa DATABASE_URL, que no terminal de quem opera um
+// servidor é o banco de produção (os testes apagam e gravam sem cerimônia): para rodar contra um Postgres de
+// verdade há uma variável própria, NOTAVEZ_TESTE_DATABASE_URL, que aponta para um banco descartável.
+export const urlDoBanco = () => (process.env.NODE_ENV === 'test' ? process.env.NOTAVEZ_TESTE_DATABASE_URL : process.env.DATABASE_URL);
+
 // Usado no build da Vercel: aplica o esquema no banco de DATABASE_URL e fecha a conexão.
-export async function migrar(url = process.env.DATABASE_URL) {
+export async function migrar(url = urlDoBanco()) {
   const motor = await abrirPostgres(url);
   try {
     for (let tentativa = 0; ; tentativa++) {
@@ -172,7 +177,7 @@ export async function migrar(url = process.env.DATABASE_URL) {
   } finally { await motor.fechar(); }
 }
 
-export async function abrirBanco(arquivo, { url = process.env.DATABASE_URL, esquema = process.env.VERCEL ? 'se-faltar' : 'sempre' } = {}) {
+export async function abrirBanco(arquivo, { url = urlDoBanco(), esquema = process.env.VERCEL ? 'se-faltar' : 'sempre' } = {}) {
   const motor = url ? await abrirPostgres(url) : await abrirPglite(arquivo);
   await aplicarEsquema(motor, esquema === false ? 'nunca' : esquema === true ? 'sempre' : esquema);
   const contexto = new AsyncLocalStorage();

@@ -549,3 +549,6 @@ CREATE INDEX IF NOT EXISTS ix_auditoria_usuario ON auditoria(usuario_id);
 CREATE INDEX IF NOT EXISTS ix_certificados_prestador ON certificados(prestador_id);
 CREATE INDEX IF NOT EXISTS ix_servicos_prestador ON servicos(prestador_id);
 CREATE INDEX IF NOT EXISTS ix_notas_emails_prestador ON notas_emails(prestador_id);
+
+-- Quando cada tarefa agendada terminou bem pela última vez (mostrado em /api/saude). Sem dado de conta.
+CREATE TABLE IF NOT EXISTS tarefas_agendadas (nome TEXT PRIMARY KEY, concluida_em TEXT NOT NULL);

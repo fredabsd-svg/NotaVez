@@ -29,9 +29,10 @@ Se a CLI solicitar uma instalação automática no primeiro uso, escolha a insta
 
 ```bash
 npm run validate
-npm run project
-npm run check-project
-cd generated/project
+# Pasta nova: a saída padrão (generated/) pode já existir do `npm run generate`, e nada é sobrescrito.
+npm run project -- --out generated-release
+npm run check-project -- --out generated-release
+cd generated-release/project
 ../../node_modules/.bin/bubblewrap build
 ```
 
@@ -39,7 +40,7 @@ A CLI solicita as senhas interativamente. Para CI, os nomes suportados são `BUB
 
 O projeto recebe `manifest-checksum.txt` no formato usado pelo Bubblewrap para detectar mudanças; isso evita a regeneração automática que removeria ajustes da toolchain. Se alterar o manifesto ou executar `bubblewrap update`, gerar novamente a partir da configuração aprovada e rodar `check-project`. Rejeitar qualquer build que tenha sido regenerado sem reaplicar/revisar esses ajustes.
 
-Quando o build ocorrer, saídas esperadas: `app-release-signed.apk` e `app-release-bundle.aab` em `generated/project/`. **Esses arquivos não existem nesta entrega.** Guardar artefatos e relatório de hashes com acesso restrito. Revisar o manifesto mesclado, `applicationId`, versionCode, target36, assinatura e dependências do AAB com ferramentas Android/bundletool oficiais. Bibliotecas nativas eventualmente acrescentadas precisam de verificação 16KB; não usar presença de SQLite no servidor como evidência sobre o Android.
+Quando o build ocorrer, saídas esperadas: `app-release-signed.apk` e `app-release-bundle.aab` em `generated-release/project/`. **Esses arquivos não existem nesta entrega.** Guardar artefatos e relatório de hashes com acesso restrito. Revisar o manifesto mesclado, `applicationId`, versionCode, target36, assinatura e dependências do AAB com ferramentas Android/bundletool oficiais. Bibliotecas nativas eventualmente acrescentadas precisam de verificação 16KB; não usar presença de SQLite no servidor como evidência sobre o Android.
 
 ## Digital Asset Links
 

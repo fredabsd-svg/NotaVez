@@ -49,7 +49,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
 
   async function pendencias(prestador) {
     const p = [];
-    if (!acbrConfigurada()) p.push({ id: 'servidor', texto: 'A integração com a ACBr API ainda não foi configurada neste servidor (ACBR_CLIENT_ID e ACBR_CLIENT_SECRET nas variáveis da Vercel).' });
+    if (!acbrConfigurada()) p.push({ id: 'servidor', texto: 'A integração com a ACBr API ainda não foi configurada neste servidor (ACBR_CLIENT_ID e ACBR_CLIENT_SECRET nas variáveis de ambiente do servidor).' });
     if (prestador.tipoDocumento !== 'CNPJ') p.push({ id: 'cnpj', texto: 'A busca de NF-e recebidas é por CNPJ.' });
     const cert = await repo.certificadoAtivo(prestador.id);
     if (!cert) {

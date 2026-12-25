@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { config } from './config.js';
-import { abrirBanco } from './db/banco.js';
+import { abrirBanco, agora } from './db/banco.js';
 import { criarRepositorio } from './db/repositorio.js';
 import { criarAutenticacao, COOKIE, opcoesCookie } from './security/autenticacao.js';
 import { criarServicoEmissao } from './fiscal/emissao.js';
@@ -38,6 +38,7 @@ import { auditar } from './security/auditoria.js';
 import { criarGovBr } from './security/govbr.js';
 import { criarLimites } from './security/limites.js';
 import { criarEntregaRecuperacao } from './security/recuperacao-entrega.js';
+import { conferirChaveMestra } from './security/chave-mestra.js';
 
 export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = criarClienteSefin, logger = !config.dev, servirWeb = config.servirWeb,
   entregarRecuperacao = criarEntregaRecuperacao(), contaPublica = config.contaPublica, proxiesConfiaveis = config.proxiesConfiaveis,
@@ -46,12 +47,19 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   // Os certificados fictícios dos testes e da demonstração não são da ICP-Brasil: lá a cadeia não é conferida.
   conferirCadeia = config.dev || config.demo ? () => 'comprovada' : conferirCadeiaIcp } = {}) {
   const db = await abrirBanco(banco);
+  await conferirChaveMestra(db).catch(async (e) => { await db.fechar(); throw e; });
   const repo = criarRepositorio(db);
-  const auth = criarAutenticacao(db, { entregarRecuperacao });
+  // A resposta a quem pede o link é sempre a mesma (não revela contas): sem este registro, o envio quebrado
+  // passaria despercebido. Só o fato, sem e-mail, token ou a mensagem do SMTP.
+  const auth = criarAutenticacao(db, { entregarRecuperacao, relatarFalhaEntrega: () => console.error('[recuperacao] falha ao entregar o link por e-mail ou webhook: confira a configuração de envio') });
   const emissao = criarServicoEmissao({ repo, fabricaCliente });
   const limites = criarLimites(db);
 
-  const app = Fastify({ logger: logger && { level: 'info', redact: ['req.headers.cookie', 'req.headers.authorization', 'req.body'] }, bodyLimit: 1024 * 1024, trustProxy: proxiesConfiaveis });
+  // O log nunca leva a URL: a busca de clientes, /api/cnpj/:cnpj e o retorno do OAuth põem CPF, CNPJ, nomes e
+  // códigos nela. Vai só o desenho da rota (/api/cnpj/:cnpj); caminho sem rota não é registrado.
+  const req = (r) => ({ method: r.method, url: r.routeOptions?.url || '(sem rota)', remoteAddress: r.ip });
+  const app = Fastify({ logger: logger && { level: 'info', redact: ['req.headers.cookie', 'req.headers.authorization', 'req.body'], serializers: { req },
+    ...(typeof logger === 'object' ? logger : {}) }, bodyLimit: 1024 * 1024, trustProxy: proxiesConfiaveis });
   await app.register(cookie);
 
   const tomadas = criarServicoTomadas({ repo, emissao, registrar: (evento) => auditar(db, evento), ...(pausaEntreEmpresasMs !== undefined ? { pausaEntreEmpresasMs } : {}),
@@ -101,7 +109,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   app.decorateRequest('prestador', null);
   app.decorateRequest('empresaPedida', undefined);
   app.addHook('preHandler', async (req, reply) => {
-    if (!rotaApi(req)) return;
+    // A saúde não olha a sessão: com o banco fora, o cookie de quem está logado viraria um 500 em vez do 503.
+    if (!rotaApi(req) || req.routeOptions.url === '/api/saude') return;
     const rota = req.routeOptions.url;
     // "sair" é livre: encerra a sessão mesmo se a conta ou a empresa mudaram em outra aba.
     // gov.br: só as rotas GET (descoberta, início e retorno) dispensam sessão.
@@ -156,14 +165,38 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   // Sem configuração, responde 404 real: nunca devolve index.html como DAL.
   let assetlinks = null;
   if (assetlinksArquivo) {
-    assetlinks = JSON.parse(readFileSync(assetlinksArquivo, 'utf8'));
-    if (!Array.isArray(assetlinks) || !assetlinks.length) throw new Error('Digital Asset Links inválido.');
+    // Arquivo ausente ou quebrado só desliga esta rota: derrubar a subida pararia a emissão de notas
+    // por causa de um detalhe do app Android.
+    try {
+      const lido = JSON.parse(readFileSync(assetlinksArquivo, 'utf8'));
+      if (!Array.isArray(lido) || !lido.length) throw new Error('Digital Asset Links inválido.');
+      assetlinks = lido;
+    } catch (e) {
+      console.error(`[assetlinks] NOTAVEZ_ASSETLINKS_FILE ignorado: ${e.message}`);
+    }
   }
   app.get('/.well-known/assetlinks.json', async (_req, reply) => assetlinks
     ? reply.header('Cache-Control', 'public, max-age=300').send(assetlinks)
     : reply.code(404).send({ erro: 'Associação Android ainda não configurada.' }));
 
-  app.get('/api/saude', async () => ({ ok: true, demo: config.demo }));
+  // Saúde para o monitor externo: 503 se o banco não responder no prazo, e quando cada tarefa agendada
+  // terminou bem pela última vez (só datas, nada de conta ou empresa).
+  const comPrazo = (promessa) => {
+    let relogio;
+    return Promise.race([promessa, new Promise((_ok, falha) => { relogio = setTimeout(() => falha(new Error('prazo')), 5_000); })])
+      .finally(() => clearTimeout(relogio));
+  };
+  app.get('/api/saude', async (_req, reply) => {
+    try { await comPrazo(db.get('SELECT 1 AS um')); } catch {
+      return reply.code(503).send({ ok: false, demo: config.demo, erro: 'Banco de dados sem resposta.' });
+    }
+    // A tabela pode ainda não existir (pré-visualização que não migra o banco): o banco responde, então está de pé.
+    const linhas = await comPrazo(db.all('SELECT nome, concluida_em FROM tarefas_agendadas')).catch(() => []);
+    return { ok: true, demo: config.demo, tarefas: Object.fromEntries(linhas.map((l) => [l.nome, l.concluida_em])) };
+  });
+  // Anota o fim de uma rodada que deu certo. Falha ao anotar não estraga a rodada.
+  app.ctx.tarefaConcluida = (nome) => db.run('INSERT INTO tarefas_agendadas (nome, concluida_em) VALUES (?,?) ON CONFLICT (nome) DO UPDATE SET concluida_em = excluded.concluida_em', nome, agora())
+    .catch((e) => console.error(`[tarefas] não anotei ${nome}: ${e.message}`));
 
   // Tarefas agendadas (Vercel Cron): conferir notas pendentes e buscar na Receita as notas de todas as
   // empresas. Num servidor contínuo (npm start) elas rodam sozinhas em segundo plano (index.js).
@@ -172,9 +205,20 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     const recebido = Buffer.from(String(req.headers.authorization || ''));
     return !!config.cronSegredo && esperado.length === recebido.length && timingSafeEqual(esperado, recebido);
   };
+  // Rodada em que tudo falhou (ou integração não configurada) não conta como concluída.
+  const anotarRodadas = async (rodadas) => {
+    for (const [nome, r] of Object.entries(rodadas)) {
+      const feitas = (r.empresas ?? 0) + (r.emDia ?? 0) + (r.concluidas ?? 0) + (r.arquivos ?? 0);
+      const deuErrado = r.erro || r.configurada === false || r.configurado === false || r.emAndamento
+        || (r.falhas > 0 && !(nome === 'nfe' ? r.concluidas : feitas));
+      if (!deuErrado) await app.ctx.tarefaConcluida(nome);
+    }
+  };
+  app.ctx.anotarRodadas = anotarRodadas;
   app.get('/api/cron/pendentes', async (req) => {
     if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
     await emissao.verificarPendentes();
+    await app.ctx.tarefaConcluida('pendentes');
     return { ok: true };
   });
   // De hora em hora (24 agendamentos diários no vercel.json: o plano Hobby aceita cada um uma vez por dia).
@@ -184,10 +228,11 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     // Empresa consultada há menos de 30 min fica para a próxima: a Vercel dispara em qualquer minuto da hora marcada.
     const fim = Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
     // Notas sem resposta da Receita são conferidas de hora em hora, e não só uma vez por dia (/api/cron/pendentes).
-    await emissao.verificarPendentes({ ateMs: Date.now() + 30_000 }).catch((e) => console.error(`[pendentes] ${e.message}`));
+    await emissao.verificarPendentes({ ateMs: Date.now() + 30_000 }).then(() => app.ctx.tarefaConcluida('pendentes'), (e) => console.error(`[pendentes] ${e.message}`));
     // NFS-e (Receita) primeiro, com até 3/4 do tempo; depois as NF-e recebidas (leitura na ACBr, sem consumir créditos).
     const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + (fim - Date.now()) * 0.75, recenteMs: 30 * 60_000 });
     const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: fim }).catch((e) => ({ erro: e.message }));
+    await anotarRodadas({ notas: r, nfe });
     // Só contagens no log (nada de CNPJ ou nome).
     console.log(`[sincronização automática] ${JSON.stringify({ ...r, nfe })}`);
     return { ok: true, ...r, nfe };
@@ -200,6 +245,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     const tempo = Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
     const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: inicio + tempo * 0.45 }).catch((e) => ({ erro: e.message }));
     const r = await app.ctx.onedrive.exportarTodas({ ateMs: inicio + tempo });
+    await anotarRodadas({ nfe, onedrive: r });
     console.log(`[onedrive] ${JSON.stringify({ ...r, nfe })}`);
     return { ok: true, ...r, nfe };
   });
@@ -237,6 +283,9 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     app.setNotFoundHandler((req, reply) => (req.url.startsWith('/api/')
       ? reply.code(404).send({ erro: 'Rota não encontrada.' })
       : reply.sendFile('index.html')));
+  } else {
+    // O 404 padrão do Fastify escreve a URL inteira no log ("Route GET:/... not found").
+    app.setNotFoundHandler((_req, reply) => reply.code(404).send({ erro: 'Rota não encontrada.' }));
   }
 
   app.addHook('onClose', async () => { emissao.fecharClientes(); await db.fechar(); });

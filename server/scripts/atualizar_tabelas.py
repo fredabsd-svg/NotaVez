@@ -66,8 +66,15 @@ for r in rows(anexo_i, 'MUN.INCID_INFO.SERV.')[4:]:
 lista = sorted(servicos.values(), key=lambda s: s['codigo'])
 json.dump(mun, open(os.path.join(out, 'municipios.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
 json.dump(lista, open(os.path.join(out, 'servicos-nacionais.json'), 'w'), ensure_ascii=False, indent=0)
-json.dump({'anexoA': os.path.basename(anexo_a), 'anexoB': os.path.basename(anexo_b), 'anexoI': os.path.basename(anexo_i)},
-          open(os.path.join(out, 'versoes.json'), 'w'), ensure_ascii=False, indent=2)
+# Só as chaves regeneradas mudam: sem os anexos VIII/VII, a correlação IBS/CBS antiga continua em uso e a versão dela também.
+arq_versoes = os.path.join(out, 'versoes.json')
+versoes = {}
+if os.path.exists(arq_versoes):
+    with open(arq_versoes, encoding='utf-8') as f:
+        versoes = json.load(f)
+versoes.update({'anexoA': os.path.basename(anexo_a), 'anexoB': os.path.basename(anexo_b), 'anexoI': os.path.basename(anexo_i)})
+with open(arq_versoes, 'w', encoding='utf-8') as f:
+    json.dump(versoes, f, ensure_ascii=False, indent=2)
 print(len(mun), 'municípios;', len(lista), 'serviços')
 
 # ---------- IBS/CBS: correlação do Anexo VIII (células mescladas → blocos) ----------

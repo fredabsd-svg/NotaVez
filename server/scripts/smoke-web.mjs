@@ -1,6 +1,9 @@
 // Fluxo de integração em Chromium, CSP real, Receita exclusivamente simulada.
 process.env.NODE_ENV = 'test';
 process.env.NOTAVEZ_DEMO = '1';
+// Contas fictícias nunca vão para um banco de fora: só o banco em memória.
+delete process.env.DATABASE_URL;
+delete process.env.NOTAVEZ_TESTE_DATABASE_URL;
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir, readFile } from 'node:fs/promises';

@@ -5,6 +5,9 @@
 process.env.NOTAVEZ_DEV = '1';
 process.env.NOTAVEZ_DEMO = '1';
 process.env.NOTAVEZ_ESPERA_REENVIO_MS ??= '5000';
+// A demonstração grava contas e empresas fictícias: nunca no banco do app, mesmo com DATABASE_URL no terminal.
+if (process.env.DATABASE_URL) console.warn('DATABASE_URL ignorada: a demonstração usa só o banco da própria pasta de dados.');
+delete process.env.DATABASE_URL;
 
 const { writeFileSync, readFileSync, existsSync, mkdirSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');

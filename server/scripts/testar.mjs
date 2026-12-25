@@ -12,10 +12,14 @@ const filtro = process.argv.slice(2);
 const arquivos = readdirSync(new URL('../test/', import.meta.url)).filter((f) => f.endsWith('.test.js') && (!filtro.length || filtro.some((x) => f.includes(x)))).sort();
 const simultaneos = Math.max(1, Number(process.env.NOTAVEZ_TESTES_PARALELOS) || Math.min(4, availableParallelism()));
 const PRAZO_MS = 180_000;
+// Os testes apagam e gravam no banco: o de DATABASE_URL (que pode ser o de produção) nunca chega a eles.
+// Postgres de verdade, só pela variável própria (banco descartável): NOTAVEZ_TESTE_DATABASE_URL.
+const ambiente = { ...process.env, NODE_ENV: 'test' };
+delete ambiente.DATABASE_URL;
 
 function rodar(arquivo) {
   return new Promise((ok) => {
-    const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', `test/${arquivo}`], { cwd: raiz });
+    const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', `test/${arquivo}`], { cwd: raiz, env: ambiente });
     const partes = [];
     let motivo = null;
     for (const s of [p.stdout, p.stderr]) s.on('data', (d) => partes.push(d));
@@ -29,6 +33,11 @@ function rodar(arquivo) {
   });
 }
 
+// Filtro digitado errado não pode passar por "tudo certo" (ex.: num script de publicação).
+if (!arquivos.length) {
+  console.error(`Nenhum arquivo de teste corresponde a: ${filtro.join(' ')}`);
+  process.exit(1);
+}
 const fila = [...arquivos];
 const falhas = [];
 await Promise.all(Array.from({ length: Math.min(simultaneos, fila.length) }, async () => {

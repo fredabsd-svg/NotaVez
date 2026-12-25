@@ -6,5 +6,6 @@ export class ErroApp extends Error {
     this.extra = extra;
   }
 }
-export const naoEncontrado = (o = 'Registro') => new ErroApp(404, `${o} não encontrado.`);
+// Concorda o gênero: "Nota não encontrada", "Cliente não encontrado".
+export const naoEncontrado = (o = 'Registro') => new ErroApp(404, `${o} não encontrad${/^(Nota|Conversa|Parte)/.test(o) ? 'a' : 'o'}.`);
 export const invalido = (mensagem, campos) => new ErroApp(422, mensagem, campos ? { campos } : {});

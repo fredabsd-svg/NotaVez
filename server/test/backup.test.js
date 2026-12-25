@@ -184,7 +184,7 @@ test('1-3) backup de dados representativos, restauração completa num servidor 
   const pasta = mkdtempSync(join(tmpdir(), 'nss-backup-'));
   try {
     writeFileSync(join(pasta, 'b.nsbackup'), texto);
-    const saida = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'test/apoio/restaurar-isolado.mjs', join(pasta, 'b.nsbackup'), SENHA], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, DATABASE_URL: '' } }); // banco próprio, sempre
+    const saida = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'test/apoio/restaurar-isolado.mjs', join(pasta, 'b.nsbackup'), SENHA], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, NOTAVEZ_TESTE_DATABASE_URL: '' } }); // banco próprio, sempre
     const r = JSON.parse(saida);
     assert.equal(r.ok, true, saida.slice(0, 500));
     assert.equal(r.conferido.mesmaConta, false);
@@ -387,7 +387,7 @@ test('5/7) interrupção no meio da restauração (falha simulada) e divergênci
 });
 
 test('5) queda REAL do servidor no meio da restauração (processo morto com SIGKILL e transação aberta): o banco desfaz tudo',
-  { skip: !process.env.DATABASE_URL && 'precisa de um PostgreSQL de verdade (DATABASE_URL): com o banco embutido não há outro processo para derrubar' }, async () => {
+  { skip: !process.env.NOTAVEZ_TESTE_DATABASE_URL && 'precisa de um PostgreSQL de verdade (NOTAVEZ_TESTE_DATABASE_URL): com o banco embutido não há outro processo para derrubar' }, async () => {
     const { api } = await contaRepresentativa('queda@exemplo.test');
     const b = await criarBackup(api);
     await api('POST', '/api/servicos', { apelido: 'Depois do backup', cTribNac: '010101', descricao: 'Criado depois do backup' }, { 'x-notavez-prestador': (await api('GET', '/api/empresas')).body.empresas[0].id });

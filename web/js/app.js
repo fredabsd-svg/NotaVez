@@ -81,6 +81,8 @@ export function destinoDaTroca(hash) {
   return `${area}${p ? `?${p}` : ''}`;
 }
 // Telas de um registro que pertence a uma empresa: não existem na outra.
+// Lista de onde vem um registro aberto ("/nota/abc" é das notas); vazio se o caminho não é de um registro.
+const listaDo = (caminho) => { const area = areaDe(String(caminho).replace(/^\/nota\//, '/notas/')); return area !== '/' && area !== caminho ? area : ''; };
 const REGISTRO_DA_EMPRESA = /^\/(nota|notas|clientes|servicos|tomadas|nfe-recebidas)\/(?!novo$)[^/]+/;
 
 // Empresas abertas há pouco neste aparelho (só os identificadores), para a troca rápida do escritório.
@@ -173,7 +175,11 @@ async function renderizar() {
           : e instanceof ErroApi ? e.message : 'Não foi possível abrir esta tela.'),
         // Veio de um rascunho (escolher cliente/serviço): o caminho principal é voltar a ele, não abrir outro.
         semRede && query.para ? h('a', { class: 'btn btn-primario', href: `#/nota/${encodeURIComponent(query.para)}` }, 'Voltar ao rascunho') : null,
-        h('button', { class: `btn ${semRede ? '' : 'btn-primario'}`, type: 'button', onclick: () => renderizar() }, 'Tentar de novo'),
+        // Registro que não existe nesta empresa: tentar de novo dá o mesmo erro; o caminho é a lista da área.
+        e.status === 404 && listaDo(caminho)
+          ? [h('p', {}, 'Pode ter sido apagado ou ser de outra empresa. Confira a empresa aberta e procure na lista.'),
+            h('a', { class: 'btn btn-primario', href: `#${listaDo(caminho)}` }, 'Ver a lista')]
+          : h('button', { class: `btn ${semRede ? '' : 'btn-primario'}`, type: 'button', onclick: () => renderizar() }, 'Tentar de novo'),
         semRede && !query.para && estado.conta?.prestadorId ? h('a', { class: 'btn btn-primario', href: '#/nova' }, 'Preparar uma nota') : null,
         h('a', { class: 'btn btn-texto', href: '#/' }, 'Voltar ao início')),
     };

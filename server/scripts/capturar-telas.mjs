@@ -3,6 +3,9 @@
 // Uso: cd server && node scripts/capturar-telas.mjs
 // Requer o Chromium do Playwright (CHROMIUM_EXECUTABLE_PATH aponta outro, se preciso).
 process.env.NODE_ENV = 'test';
+// Contas fictícias nunca vão para um banco de fora: só o banco em memória.
+delete process.env.DATABASE_URL;
+delete process.env.NOTAVEZ_TESTE_DATABASE_URL;
 process.env.NOTAVEZ_DEMO = '1';
 import { chromium } from 'playwright';
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises';

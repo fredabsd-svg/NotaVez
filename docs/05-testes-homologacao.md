@@ -1,10 +1,10 @@
 # 5. Testes de emissão e rejeição
 
-> **Situação em 26/09/2026:** os testes automatizados (38) e o fluxo completo no navegador **passam** contra a Receita **simulada**. Os testes no **ambiente oficial de homologação (produção restrita) ainda não foram executados**, por dois motivos: faltava um certificado A1 real e a rede desta sessão não permite TLS mútuo (ver `docs/01`, seção 1.7). O roteiro abaixo está pronto para ser executado.
+> **Situação em 26/09/2026:** os testes automatizados e o fluxo completo no navegador **passam** contra a Receita **simulada**. Os testes no **ambiente oficial de homologação (produção restrita) ainda não foram executados**, por dois motivos: faltava um certificado A1 real e a rede desta sessão não permite TLS mútuo (ver `docs/01`, seção 1.7). O roteiro abaixo está pronto para ser executado.
 
 ## 5.1 Testes automatizados (`cd server && npm test`)
 
-Resultado da última execução: **38 aprovados, 0 falhas**.
+O resultado de cada execução sai no terminal; `npm test` termina com erro se algum arquivo falhar. Os testes nunca usam o banco de `DATABASE_URL`.
 
 **Unidade** (`test/unidade.test.js`):
 
@@ -28,7 +28,7 @@ Resultado da última execução: **38 aprovados, 0 falhas**.
 | Cenário | Resultado esperado e verificado |
 |---|---|
 | Sem certificado | Só rascunho; emitir → 403 com a lista de pendências; **nada chega à Sefin** |
-| Perfil ME/EPP | Emissão bloqueada; rascunho permitido |
+| Perfil ME/EPP sem os dados do regime | Emissão bloqueada com a lista do que falta; rascunho permitido |
 | Fluxo completo | cadastrar cliente → salvar serviço → rascunho (valor padrão do serviço) → validar → **emitida** com chave de 50 dígitos → XML oficial → **DANFSe em PDF** (uma página, "SEM VALIDADE JURÍDICA" em produção restrita, dados do emitente vindos de `infNFSe/emit`) → nota emitida não pode ser editada nem reenviada → **clonar**: novo id, sem chave, sem DPS, `origemId`, campos a revisar → emitir sem conferir = 422 → conferir → emitida com **novo número de DPS e nova chave** |
 | Rejeição oficial (E0082) | Situação **rejeitada**, sem chave, mensagem e próximo passo; ao corrigir, reenvia com **novo número** |
 | Resposta perdida após processar | **Pendente**; "emitir de novo" bloqueado (409); verificar → consulta DPS → **emitida**; **um único POST** |

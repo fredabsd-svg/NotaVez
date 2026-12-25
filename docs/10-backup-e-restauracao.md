@@ -28,7 +28,7 @@ O teste `o backup cobre todas as colunas das tabelas da conta` falha se alguém 
 Um JSON com cabeçalho legível e conteúdo cifrado:
 
 ```
-{ "tipo": "nota-sem-stress/backup", "formato": 1, "criadoEm": "...", "app": "0.1.0", "esquema": 2,
+{ "tipo": "nota-sem-stress/backup", "formato": 1, "criadoEm": "...", "app": "0.1.0", "esquema": 3,
   "kdf": { "nome": "scrypt", "N": 32768, "r": 8, "p": 1, "sal": "..." },
   "cifra": { "nome": "aes-256-gcm", "iv": "..." }, "compressao": "gzip",
   "conteudo": { "bytes": ..., "comprimido": ..., "sha256": "..." },
@@ -109,7 +109,7 @@ O servidor guarda o **arquivo** dos 5 backups manuais mais recentes (configuráv
 | 9. Permissões e sigilo | `9)` | Outra conta recebe 404 em todas as rotas; sem sessão, 401; sem anti-CSRF, 403; senha curta é recusada. Sem em claro no arquivo: senha do certificado, chave da IA, nome e CPF do cliente, CNPJ, XML, e-mail e senha do backup. Senha ausente do banco e da auditoria. Partes guardadas cifradas. Duas operações simultâneas: uma passa e a outra recebe 409. |
 | — | `formato`, `cobertura`, `retenção`, `validação direta` | Ida e volta do formato, parâmetros maliciosos, cobertura de colunas, retenção de 5 arquivos, tabelas e campos inválidos. |
 
-Bancos: a bateria inteira roda no PGlite (padrão de `npm test`) e foi rodada também num **PostgreSQL 16 real** (`DATABASE_URL=… node test/backup.test.js`): 13 de 13 aprovados, incluindo a queda real. Lá, o teste de volume levou ≈ 1,2 s para o backup e ≈ 1,6 s para restaurar.
+Bancos: a bateria inteira roda no PGlite (padrão de `npm test`) e foi rodada também num **PostgreSQL 16 real** (hoje: `NOTAVEZ_TESTE_DATABASE_URL=… node test/backup.test.js`, sempre num banco descartável; os testes nunca usam `DATABASE_URL`): 13 de 13 aprovados, incluindo a queda real. Lá, o teste de volume levou ≈ 1,2 s para o backup e ≈ 1,6 s para restaurar.
 
 Também verificado no navegador (Playwright, celular e computador): criar o backup na tela, baixar o arquivo, apagar dados, restaurar pela tela com o arquivo baixado (prévia, confirmação e resultado) e ver a senha errada recusada com mensagem clara.
 

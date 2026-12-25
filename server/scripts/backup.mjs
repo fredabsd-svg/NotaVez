@@ -1,13 +1,14 @@
 // Backup lógico do banco (Postgres/Neon ou PGlite): cada tabela vira um arquivo JSON numa pasta nova.
 // Os campos sensíveis continuam cifrados (AES-256-GCM): o backup NUNCA inclui a chave mestra,
 // que deve ser guardada separadamente. No Neon, o banco também tem restauração no tempo pelo painel.
-//   node scripts/backup.mjs /backups/2026-11-14          (usa DATABASE_URL ou NOTAVEZ_DB)
+//   node scripts/backup.mjs /backups/2026-11-14               (usa DATABASE_URL ou NOTAVEZ_DB)
+//   node scripts/backup.mjs --restaurar /backups/2026-11-14   (só em banco VAZIO)
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 
-const ignorar = new Set(['limites_requisicoes', 'limites_conta', 'backup_operacoes']); // dados temporários
+const ignorar = new Set(['limites_requisicoes', 'limites_conta', 'backup_operacoes', 'tarefas_agendadas']); // dados temporários
 const NOME = /^[a-z_][a-z0-9_]*$/; // tabela ou coluna do esquema (com número: sha256, xml_sha256)
 
 async function tabelas(db) {
@@ -71,10 +72,26 @@ export async function restaurarBackup(db, origem) {
   return manifesto;
 }
 
+// Restauração pela linha de comando: só num banco sem nenhum dado, para nunca misturar nem sobrescrever o ativo.
+export async function restaurarEmBancoVazio(db, origem) {
+  for (const t of await tabelas(db)) {
+    if (await db.get(`SELECT 1 AS x FROM ${t} LIMIT 1`)) throw Object.assign(new Error(`O banco de destino não está vazio (tabela ${t}). Restaure num banco novo.`), { codigo: 'BANCO_COM_DADOS' });
+  }
+  return await restaurarBackup(db, origem);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [destino] = process.argv.slice(2);
-  if (!destino) {
-    console.error('Uso: node scripts/backup.mjs /backups/nova-pasta   (banco: DATABASE_URL ou NOTAVEZ_DB)');
+  const args = process.argv.slice(2);
+  const restaurar = args[0] === '--restaurar';
+  const destino = args[restaurar ? 1 : 0];
+  if (restaurar && destino) {
+    const { abrirBanco } = await import('../src/db/banco.js');
+    const db = await abrirBanco(process.env.NOTAVEZ_DB); // cria as tabelas que faltam no banco novo
+    try { const r = await restaurarEmBancoVazio(db, destino); console.log(`Restauração concluída: ${Object.keys(r.arquivos).length} tabelas. Use a mesma chave mestra de quando o backup foi feito.`); }
+    catch (e) { console.error(`Restauração não feita. ${e.codigo === 'BANCO_COM_DADOS' ? e.message : 'Confira o banco e a pasta do backup. Nada foi gravado.'}`); process.exitCode = 1; }
+    finally { await db.fechar(); }
+  } else if (!destino || destino.startsWith('--')) {
+    console.error('Uso: node scripts/backup.mjs /backups/nova-pasta   ou   node scripts/backup.mjs --restaurar /backups/pasta   (banco: DATABASE_URL ou NOTAVEZ_DB)');
     process.exitCode = 1;
   } else {
     const { existsSync } = await import('node:fs');

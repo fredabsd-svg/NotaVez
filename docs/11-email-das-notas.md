@@ -65,7 +65,7 @@ Vale para todas as empresas da conta. Há duas formas:
 - O servidor informado pelo usuário é resolvido e **endereços internos** (rede local, nuvem, loopback, reservados) são recusados; a conexão vai ao IP conferido. Portas aceitas: 25, 465, 587 e 2525.
 - Cabeçalhos sem quebra de linha (sem injeção de destinatários); endereços validados.
 - Limites por conta: 120 envios e 60 textos da IA por hora, 10 testes a cada 10 minutos.
-- A configuração e o histórico entram no backup da conta (esquema 2).
+- A configuração e o histórico entram no backup da conta (desde o esquema 2).
 
 ## Limitações
 
