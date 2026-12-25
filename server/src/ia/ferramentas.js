@@ -352,7 +352,7 @@ export function criarFerramentas(ctx) {
       const codigo = somenteDigitos(a.codigo).padStart(6, '0').slice(-6);
       const s = servicoNacional(codigo);
       if (!s) throw new ErroApp(404, 'Código não encontrado na lista nacional. Use buscar_codigo_servico.');
-      return { ...s, ibscbs: { obrigatorioDesde: inicioObrigatoriedade(codigo), opcoes: opcoesIbsCbs(codigo).slice(0, 12) } };
+      return { ...s, ibscbs: { obrigatorioDesde: inicioObrigatoriedade(codigo), obrigatorioDesdeSimplesEMei: inicioObrigatoriedade(codigo, { simples: true }), opcoes: opcoesIbsCbs(codigo).slice(0, 12) } };
     },
 
     async buscar_municipio(a) {

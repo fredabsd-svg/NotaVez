@@ -290,7 +290,8 @@ async function limparTabelasAntigas() {
 }
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 export async function buscarMunicipio(q) {
-  const t = semAcento(q).trim();
+  // Separador ainda sem a UF ("Palmas -", "Palmas,"): a lista não some enquanto se digita. "ji-" fica (é nome).
+  const t = semAcento(q).trim().replace(/(\s+-|\s*[/,])$/, '');
   if (t.length < 2) return [];
   // A UF só é separada quando o fim é "- XX" com uma UF que existe: há município com hífen no nome (Ji-Paraná).
   const municipios = await tabela('municipios');

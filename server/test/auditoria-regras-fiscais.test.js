@@ -65,6 +65,8 @@ test('município com hífen é achado pelo nome inteiro, com e sem UF', () => {
     for (const q of [m.nome, `${m.nome} - ${m.uf}`, `${m.nome}/${m.uf}`]) assert.ok(buscarMunicipios(q).some((x) => x.ibge === m.ibge), q);
   }
   assert.ok(buscarMunicipios('Palmas - TO').every((m) => m.uf === 'TO'));
+  // Enquanto a UF não foi digitada, a lista continua.
+  for (const q of ['Palmas -', 'Palmas - ', 'Palmas/', 'Palmas,']) assert.deepEqual(buscarMunicipios(q), buscarMunicipios('Palmas'), q);
 });
 
 test('buscar serviço por "constructor" ou "__proto__" não derruba a busca', () => {
