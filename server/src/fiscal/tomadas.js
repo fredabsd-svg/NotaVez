@@ -8,6 +8,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { municipio } from './tabelas.js';
 import { ErroApp } from '../util/erros.js';
+import { config } from '../config.js';
 import { lerNfseImportada, manterVinculos } from './assistida.js';
 import { mesmaDps } from './conferencia.js';
 
@@ -15,6 +16,8 @@ const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@'
 const txt = (v) => (v === undefined || v === null ? null : String(typeof v === 'object' ? v['#text'] ?? '' : v).trim() || null);
 const LOTES_POR_SINCRONIZACAO = 20;
 const INTERVALO_MINIMO_MS = 60_000;
+// Função com tempo máximo (300 s na Vercel): a busca de uma empresa pedida na tela também para antes.
+const PRAZO_BUSCA_FUNCAO_MS = 240_000;
 // Cancelamento, cancelamento por substituição, deferido por análise fiscal e de ofício (pelo município).
 // O bloqueio de ofício (e305102) não cancela a nota.
 const EVENTOS_CANCELAMENTO = ['e101101', 'e105102', 'e105104', 'e305101'];
@@ -107,7 +110,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
   }
 
   // `ateMs`: horário-limite de quem chamou (tarefa agendada ou função com tempo máximo).
-  async function executar(prestador, { ateMs = Infinity } = {}) {
+  async function executar(prestador, { ateMs = config.serverless ? Date.now() + PRAZO_BUSCA_FUNCAO_MS : Infinity } = {}) {
     const ambiente = prestador.ambiente;
     const tentativa = await repo.registrarTentativaAdn(prestador.id, ambiente, prestador.documento); // antes de ler a posição
     let { ultimoNsu, leitura } = await repo.distribuicao(prestador.id, ambiente, prestador.documento);

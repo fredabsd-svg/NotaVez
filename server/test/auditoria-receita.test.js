@@ -16,6 +16,8 @@ const { criarServicoTomadas, chaveCancelada } = await import('../src/fiscal/toma
 const { ambientesSefin } = await import('../src/config.js');
 const { hojeBrasilia } = await import('../src/fiscal/dps.js');
 const { ErroApp } = await import('../src/util/erros.js');
+const { config } = await import('../src/config.js');
+const { criarFerramentas } = await import('../src/ia/ferramentas.js');
 
 const EMPRESA = '11222333000181';
 const CLIENTE = '22333444000181';
@@ -143,6 +145,14 @@ test('A124: recusa sem conseguir consultar o evento não afirma que a nota conti
     const s = await c.api('POST', `/api/notas/${nota.id}/cancelar`, pedido, c.h);
     assert.equal(s.status, 422);
     assert.match(s.body.erro, /continua válida/);
+    // Um pedido sem resposta seguido de outro que nem saiu: o primeiro pode ter cancelado a nota.
+    forcar.registrarEvento = async () => ({ tipo: 'incerto', motivo: 'rede' });
+    forcar.consultarEvento = async () => ({ tipo: 'falha', detalhe: 'ETIMEDOUT' });
+    assert.equal((await c.api('POST', `/api/notas/${nota.id}/cancelar`, pedido, c.h)).body.codigo, 'CANCELAMENTO_INCERTO');
+    forcar.registrarEvento = async () => ({ tipo: 'nao_enviado', motivo: 'conexao' });
+    const t = await c.api('POST', `/api/notas/${nota.id}/cancelar`, pedido, c.h);
+    assert.equal(t.body.codigo, 'CANCELAMENTO_INCERTO', JSON.stringify(t.body));
+    assert.doesNotMatch(t.body.erro, /continua válida/);
   } finally { delete forcar.registrarEvento; delete forcar.consultarEvento; }
 });
 
@@ -155,6 +165,12 @@ test('A125: a verificação só de consulta não reenvia a DPS; o botão "Verifi
   const r = await app.ctx.emissao.verificar(c.p, nota.id, { reenviar: false });
   assert.equal(r.situacao, 'pendente');
   assert.equal(sefin.estado.recebidas.length, antes, 'nada enviado');
+  // A ferramenta do assistente usa esse modo: consulta e não reenvia.
+  const executar = criarFerramentas({ app: app.ctx, usuario: { id: c.p.usuarioId }, empresaPadrao: c.p, ip: '192.0.2.90' });
+  const ia = await executar('verificar_nota', { notaId: nota.id });
+  assert.equal(ia.erro, false, ia.conteudo);
+  assert.match(ia.conteudo, /não envia nada/);
+  assert.equal(sefin.estado.recebidas.length, antes, 'nada enviado pelo assistente');
   const v = await c.api('POST', `/api/notas/${nota.id}/verificar`, {}, c.h);
   assert.equal(v.body.nota.situacao, 'emitida');
   assert.equal(sefin.estado.recebidas.length, antes + 1);
@@ -199,6 +215,17 @@ test('A132 e A134: fila maior que os limites, prazo estourado ou falha no meio s
   const lento = servicoCom(async (nsu) => { await new Promise((r) => { setTimeout(r, 100); }); return loteCheio(nsu); }, semIntervalo);
   assert.equal((await lento.servico.sincronizar(p, { ateMs: Date.now() + 250 })).incompleta, true);
   assert.ok(lento.chamadas() < 5, `parou no prazo: ${lento.chamadas()}`);
+
+  // Na função com tempo máximo, a busca de uma empresa só (sem prazo de quem chamou) também para antes.
+  const agoraReal = Date.now;
+  let adiantado = 0;
+  const naTela = servicoCom((nsu) => { adiantado += 100_000; return loteCheio(nsu); }, semIntervalo);
+  Date.now = () => agoraReal() + adiantado;
+  config.serverless = true;
+  try {
+    assert.equal((await naTela.servico.sincronizar(p)).incompleta, true);
+  } finally { config.serverless = false; Date.now = agoraReal; }
+  assert.ok(naTela.chamadas() < 5, `parou antes do tempo da função: ${naTela.chamadas()}`);
 
   const completa = servicoCom(() => ({ tipo: 'ok', documentos: [] }), semIntervalo);
   assert.equal((await completa.servico.sincronizar(p)).incompleta, false);

@@ -300,7 +300,14 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
           { codigo: 'CANCELAMENTO_INCERTO', erros: r.erros.map(porProcuracao ? explicarPorProcuracao : explicar) });
       }
       if (r.tipo === 'recusado') throw new ErroApp(422, 'A Receita recusou o cancelamento. A NFS-e continua válida.', { erros: r.erros.map(porProcuracao ? explicarPorProcuracao : explicar) });
-      if (r.tipo === 'nao_enviado') throw new ErroApp(503, `${(MOTIVOS_NAO_ENVIADA[r.motivo] || 'Nada foi enviado.').replace('Nada foi emitido.', 'Nada foi cancelado.')} A NFS-e continua válida.`);
+      if (r.tipo === 'nao_enviado') {
+        const motivoNao = (MOTIVOS_NAO_ENVIADA[r.motivo] || 'Nada foi enviado.').replace('Nada foi emitido.', 'Nada foi cancelado.');
+        // Um pedido anterior sem resposta pode ter cancelado a nota: este não ter saído não prova que ela vale.
+        if ((await repo.chamadas(nota.id)).some((x) => x.operacao === 'cancelamento' && x.resultado === 'incerto')) {
+          throw new ErroApp(503, `${motivoNao} Um pedido de cancelamento anterior ficou sem resposta: confira no Emissor Nacional antes de considerar a nota válida.`, { codigo: 'CANCELAMENTO_INCERTO' });
+        }
+        throw new ErroApp(503, `${motivoNao} A NFS-e continua válida.`);
+      }
       throw new ErroApp(503, 'A Receita não confirmou o cancelamento a tempo. Tente de novo em instantes: se ele já tiver sido registrado, o app reconhece e não cancela duas vezes.', { codigo: 'CANCELAMENTO_INCERTO' });
     });
   }
