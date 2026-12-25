@@ -552,3 +552,9 @@ CREATE INDEX IF NOT EXISTS ix_notas_emails_prestador ON notas_emails(prestador_i
 
 -- Quando cada tarefa agendada terminou bem pela última vez (mostrado em /api/saude). Sem dado de conta.
 CREATE TABLE IF NOT EXISTS tarefas_agendadas (nome TEXT PRIMARY KEY, concluida_em TEXT NOT NULL);
+-- Com que certificado (CPF/CNPJ dele, cifrado) a Receita respondeu à última consulta: trocado o certificado que assina,
+-- a resposta antiga não vale como "procuração aceita". NULL = consulta anterior a esta coluna (ou restaurada de backup).
+ALTER TABLE distribuicao_dfe ADD COLUMN IF NOT EXISTS certificado_cifrado TEXT;
+-- Autorização para enviar o certificado A1 e a senha à ACBr API (busca de NF-e): quando e qual versão do texto.
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_em TEXT;
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_versao TEXT;

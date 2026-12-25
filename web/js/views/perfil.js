@@ -14,6 +14,13 @@ function checklist(eleg) {
       i.aviso ? h('span', { class: 'suave', style: 'display:block' }, i.aviso) : null))));
 }
 
+// Certificado vencido ou perto de vencer não se apresenta em verde como "ativo".
+export function situacaoValidade(validoAte) {
+  const falta = Date.parse(validoAte) - Date.now();
+  if (falta <= 0) return { vencido: true, classe: 'cartao-erro', palavra: 'vencido' };
+  return { vencido: false, classe: falta < 30 * 86400_000 ? 'cartao-alerta' : 'cartao-ok', palavra: falta < 30 * 86400_000 ? 'perto de vencer' : 'ativo' };
+}
+
 // Formulário dos dados fiscais de uma empresa: edição da empresa ativa e
 // cadastro de uma nova. `salvarDados(corpo)` faz a chamada e o que vem depois.
 // `ambientePadrao`: onde a empresa nova nasce (produção, quando o servidor está liberado).
@@ -111,10 +118,35 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
   const trocarSeAutomatico = (cmp, chave, valor) => {
     if (!cmp.entrada.value || cmp.entrada.value === preenchido[chave]) { cmp.entrada.value = valor || ''; preenchido[chave] = cmp.entrada.value || null; }
   };
+  // Empresa já salva: nome e regime podem ter sido ajustados à mão (e a base pública atrasa semanas). O que diferir
+  // aparece aqui e só entra se a pessoa pedir.
+  const divergencia = h('div', { role: 'status' });
+  const oferecerDaBase = (d, cnpjAchado) => {
+    // Voltou ao CNPJ salvo depois de buscar outro: o que veio do outro sai antes de comparar.
+    if (preenchido.cnpj !== cnpjAchado) {
+      if (preenchido.nome && nome.entrada.value === preenchido.nome) nome.entrada.value = p.nome || '';
+      if (preenchido.regime && regime.entrada.value === preenchido.regime) { regime.entrada.value = regimeInicial; mostrarSimples(); }
+      if (preenchido.apuracao && apuracao.entrada.value === preenchido.apuracao) apuracao.entrada.value = apuracaoInicial;
+    }
+    preenchido.nome = null; preenchido.regime = null; preenchido.apuracao = null;
+    if (!nome.entrada.value) nome.entrada.value = d.razaoSocial;
+    const nomeDe = (campoDeEscolha, v) => [...campoDeEscolha.entrada.options].find((o) => o.value === v)?.textContent;
+    const difere = [];
+    if (d.razaoSocial && d.razaoSocial !== nome.entrada.value) difere.push(['Nome', d.razaoSocial, () => { nome.entrada.value = d.razaoSocial; }]);
+    const opSimpNac = d.enquadramento?.opSimpNac;
+    if (opSimpNac && opSimpNac !== regime.entrada.value) difere.push(['Regime', nomeDe(regime, opSimpNac), () => { regime.entrada.value = opSimpNac; mostrarSimples(); }]);
+    const daBase = d.enquadramento?.apuracao;
+    if (daBase && (opSimpNac || regime.entrada.value) === '1' && daBase !== apuracao.entrada.value) difere.push(['Tributação do IRPJ', nomeDe(apuracao, daBase), () => { apuracao.entrada.value = daBase; }]);
+    divergencia.replaceChildren(...(difere.length ? [h('div', { class: 'cartao cartao-alerta' },
+      h('p', {}, h('strong', {}, 'A base pública está diferente do que está aqui. '), 'Mantivemos o seu cadastro.'),
+      h('ul', {}, difere.map(([rotulo, valor]) => h('li', {}, `${rotulo} na base pública: ${valor}`))),
+      h('button', { class: 'btn btn-pequeno', type: 'button', onclick: () => { for (const [,, aplicar] of difere) aplicar(); divergencia.replaceChildren(); } }, 'Usar os dados da base pública'))] : []));
+  };
   // CNPJ completo: razão social, município e enquadramento vêm da base pública.
   const consulta = consultaAutomatica(cnpj.entrada, {
     inicial: p.documento,
     aoFalhar: (_, cnpjFalhou) => {
+      divergencia.replaceChildren();
       // Falhou a nova consulta do MESMO CNPJ ("Atualizar"): o que veio antes continua certo.
       if (cnpjFalhou && cnpjFalhou === preenchido.cnpj) return;
       preenchido.cnpj = null;
@@ -127,17 +159,21 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
       for (const [cmp, k] of [[email, 'email'], [fone, 'fone']]) if (preenchido[k] && cmp.entrada.value === preenchido[k]) { cmp.entrada.value = ''; preenchido[k] = null; }
     },
     aoEncontrar: (d, cnpjAchado) => {
+      const salva = !!p.documento && cnpjAchado === p.documento;
+      divergencia.replaceChildren();
+      if (salva) oferecerDaBase(d, cnpjAchado);
+      else { nome.entrada.value = d.razaoSocial; preenchido.nome = d.razaoSocial; }
       preenchido.cnpj = cnpjAchado;
-      nome.entrada.value = d.razaoSocial;
-      preenchido.nome = d.razaoSocial;
       // Sem município na base, não fica o da consulta anterior (CNPJ corrigido).
       if (d.municipio) { municipioIbge = d.municipio.ibge; municipio.entrada.value = `${d.municipio.nome} - ${d.municipio.uf}`; preenchido.municipio = municipioIbge; }
       else if (municipioIbge && municipioIbge === preenchido.municipio) { municipioIbge = ''; municipio.entrada.value = ''; preenchido.municipio = null; }
-      if (d.enquadramento?.opSimpNac) { regime.entrada.value = d.enquadramento.opSimpNac; mostrarSimples(); preenchido.regime = regime.entrada.value; }
-      // CNPJ achado sem enquadramento: o regime que veio da empresa anterior (consulta errada) volta ao inicial.
-      else if (preenchido.regime && regime.entrada.value === preenchido.regime) { regime.entrada.value = regimeInicial; mostrarSimples(); preenchido.regime = null; }
-      if (d.enquadramento?.apuracao) { apuracao.entrada.value = d.enquadramento.apuracao; preenchido.apuracao = apuracao.entrada.value; }
-      else if (preenchido.apuracao && apuracao.entrada.value === preenchido.apuracao) { apuracao.entrada.value = apuracaoInicial; preenchido.apuracao = null; }
+      if (!salva) {
+        if (d.enquadramento?.opSimpNac) { regime.entrada.value = d.enquadramento.opSimpNac; mostrarSimples(); preenchido.regime = regime.entrada.value; }
+        // CNPJ achado sem enquadramento: o regime que veio da empresa anterior (consulta errada) volta ao inicial.
+        else if (preenchido.regime && regime.entrada.value === preenchido.regime) { regime.entrada.value = regimeInicial; mostrarSimples(); preenchido.regime = null; }
+        if (d.enquadramento?.apuracao) { apuracao.entrada.value = d.enquadramento.apuracao; preenchido.apuracao = apuracao.entrada.value; }
+        else if (preenchido.apuracao && apuracao.entrada.value === preenchido.apuracao) { apuracao.entrada.value = apuracaoInicial; preenchido.apuracao = null; }
+      }
       if (regime.entrada.value === '1' && cstPisCofins.entrada.value === '01' && !aliqPis.entrada.value && !aliqCofins.entrada.value) padroes.click();
       trocarSeAutomatico(email, 'email', d.email);
       trocarSeAutomatico(fone, 'fone', d.fone);
@@ -157,13 +193,15 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
           regApTribSN: regApTribSN.entrada.value, pTotTribSN: pTotTribSN.entrada.value, aliqIssSN: aliqIssSN.entrada.value,
           apuracao: apuracao.entrada.value, cstPisCofins: cstPisCofins.entrada.value, aliqPis: aliqPis.entrada.value, aliqCofins: aliqCofins.entrada.value,
           pTotTribFed: pTotFed.entrada.value, pTotTribMun: pTotMun.entrada.value, aliqIss: aliqIss.entrada.value,
+          // Sem campo na tela (vem do assistente): vai junto para o salvar não zerar.
+          pTotTribEst: p.pTotTribEst || '',
         });
       } catch (err) {
         if (err instanceof ErroApi && err.dados?.campos) mostrarErros({ documento: cnpj, municipioIbge: municipio, opSimpNac: regime, regApTribSN, pTotTribSN, aliqIssSN, cstPisCofins, aliqPis, aliqCofins, pTotTribFed: pTotFed, pTotTribMun: pTotMun, aliqIss, email, fone, serieDps: serie, ambiente }, err.dados.campos);
         else { erroPerfil.textContent = err.message; erroPerfil.hidden = false; }
       } finally { salvarPerfil.disabled = false; }
     },
-  }, cnpj, consulta, atualizarDaReceita, nome, municipio, regime, blocoSimples, blocoFederais, email, fone, h('details', {}, h('summary', {}, 'Opções avançadas'), im, serie, ambiente), erroPerfil, salvarPerfil);
+  }, cnpj, consulta, divergencia, atualizarDaReceita, nome, municipio, regime, blocoSimples, blocoFederais, email, fone, h('details', {}, h('summary', {}, 'Opções avançadas'), im, serie, ambiente), erroPerfil, salvarPerfil);
   return formPerfil;
 }
 
@@ -193,14 +231,23 @@ function situacaoNaReceita(dados) {
 // Procuração em uso: quem assina e como a empresa concede a procuração na Receita.
 function cartaoProcuracao(dados) {
   const pr = dados.procurador;
-  return h('section', { class: `cartao ${pr ? 'cartao-ok' : 'cartao-alerta'}` },
-    pr ? h('div', {}, h('strong', {}, 'Assina pelo escritório: '), pr.titular, h('p', { class: 'suave' }, `${pr.documentoFormatado} · válido até ${data(pr.validoAte)}`))
+  const validade = pr ? situacaoValidade(pr.validoAte) : null;
+  return h('section', { class: `cartao ${pr ? validade.classe : 'cartao-alerta'}` },
+    pr ? h('div', {}, validade.vencido ? h('p', {}, h('strong', {}, 'Certificado do escritório vencido. '), 'Envie o novo em Certificado do escritório para voltar a emitir.') : null,
+      h('strong', {}, 'Assina pelo escritório: '), pr.titular, h('p', { class: 'suave' }, `${pr.documentoFormatado} · válido até ${data(pr.validoAte)}`))
       : h('p', {}, h('strong', {}, 'Falta o certificado do escritório. '), 'Envie em Certificado do escritório.'),
     situacaoNaReceita(dados),
     h('p', {}, 'A empresa precisa conceder a procuração no ', h('strong', {}, 'Portal de Serviços da Receita'), ' (servicos.receitafederal.gov.br) › "Nova Autorização": informar o ',
       pr ? `${pr.documentoFormatado} ` : 'CPF/CNPJ do procurador ', 'como procurador, a vigência e escolher o serviço ', h('strong', {}, 'NFS-e'), '. A Receita confere a procuração a cada envio.'),
     pr ? h('button', { class: 'btn btn-pequeno', type: 'button', onclick: (e) => copiarTexto(pr.documentoFormatado.replace(/\W/g, ''), e.currentTarget) }, 'Copiar CPF/CNPJ do procurador') : null,
     h('a', { class: 'btn btn-pequeno btn-texto', href: '#/procurador' }, 'Certificado do escritório'));
+}
+
+// Redesenha a tela sem recarregar a página, para a confirmação continuar à vista; a barra do topo acompanha.
+async function concluir(texto, no) {
+  aviso(texto, 6000);
+  await carregarConta({ permitirOffline: false }).catch(() => {});
+  recarregarTela(no);
 }
 
 // Envio de certificado A1 (.pfx): da empresa ou do procurador da conta.
@@ -242,19 +289,18 @@ export function formularioCertificado({ url, ajuda, textoBotao = 'Enviar certifi
     },
   }, arquivo, senha,
   h('label', { class: 'caixa', for: idConsentimento }, consentimento,
-    h('span', {}, consentimentoTexto || 'Autorizo o Nota Sem Stress a guardar meu certificado de forma criptografada e a usá-lo somente para assinar e transmitir as notas que eu mandar emitir, consultar a situação delas e buscar na Receita as notas emitidas e recebidas por esta empresa (inclusive de tempos em tempos, de forma automática). Posso remover a qualquer momento.')),
+    h('span', {}, consentimentoTexto || 'Autorizo o Nota Sem Stress a guardar meu certificado de forma criptografada e a usá-lo somente para assinar e transmitir as notas que eu mandar emitir, consultar a situação delas e buscar na Receita as notas emitidas e recebidas por esta empresa (inclusive de tempos em tempos, de forma automática). Se eu ativar a busca de NF-e (mercadorias), o certificado e a senha dele são enviados à ACBr API, uma empresa de fora que consulta a SEFAZ com eles e guarda os dois: remover aqui não apaga essa cópia. Posso remover o certificado deste app a qualquer momento.')),
   erroCert, enviar);
 }
 
 // Como a empresa assina: certificado próprio ou procuração eletrônica NFS-e (certificado do escritório).
-function escolhaAssinatura(dados) {
+function escolhaAssinatura(dados, daTela) {
   const usaProc = !!dados.perfil?.usaProcuracao;
   const definir = async (ativa) => {
     if (ativa === usaProc) return;
     try {
       await api('PUT', '/api/perfil/procuracao', { ativa });
-      aviso(ativa ? 'Esta empresa passa a assinar com o certificado do escritório.' : 'Esta empresa volta a assinar com o próprio certificado.');
-      location.reload();
+      await concluir(ativa ? 'Esta empresa passa a assinar com o certificado do escritório.' : 'Esta empresa volta a assinar com o próprio certificado.', daTela);
     } catch (err) {
       if (err.dados?.acao === 'procurador') { aviso(err.message, 7000); ir('/procurador'); } else aviso(err.message, 7000);
     }
@@ -275,9 +321,7 @@ export async function tela(_params, query = {}) {
     p, producaoLiberada: dados.producaoLiberada, ambientePadrao: dados.ambientePadrao,
     salvarDados: async (corpo) => {
       await api('PUT', '/api/perfil', corpo);
-      aviso('Dados da empresa salvos.');
-      await carregarConta({ permitirOffline: false });
-      location.reload();
+      await concluir('Dados da empresa salvos.', node);
     },
   });
 
@@ -286,16 +330,17 @@ export async function tela(_params, query = {}) {
   const usaProc = !!dados.perfil?.usaProcuracao;
   const formCert = formularioCertificado({
     url: '/api/certificado', ajuda: 'Formato .pfx ou .p12 (e-CNPJ desta empresa).', textoBotao: cert ? 'Trocar certificado' : 'Enviar certificado',
-    aoEnviar: () => { aviso('Certificado verificado e guardado com segurança.'); location.reload(); },
+    aoEnviar: () => concluir('Certificado verificado e guardado com segurança.', node),
   });
 
+  const validade = cert ? situacaoValidade(cert.validoAte) : null;
   const statusCert = cert
-    ? h('div', { class: 'cartao cartao-ok' }, h('strong', {}, 'Certificado ativo'), h('p', {}, cert.titular), h('p', { class: 'suave' }, `Válido até ${data(cert.validoAte)} · ${cert.emissor}`),
+    ? h('div', { class: `cartao ${validade.classe}` }, h('strong', {}, `Certificado ${validade.palavra}`), h('p', {}, cert.titular), h('p', { class: 'suave' }, `Válido até ${data(cert.validoAte)} · ${cert.emissor}`),
       h('button', {
         class: 'btn btn-texto btn-perigo', type: 'button',
         onclick: async () => {
           if (!confirm('Remover o certificado? Você não poderá emitir até enviar outro.')) return;
-          try { await api('DELETE', '/api/certificado'); location.reload(); } catch (e) { aviso(e.message, 7000); }
+          try { await api('DELETE', '/api/certificado'); await concluir('Certificado removido.', node); } catch (e) { aviso(e.message, 7000); }
         },
       }, 'Remover certificado'))
     : null;
@@ -324,12 +369,12 @@ export async function tela(_params, query = {}) {
       h('p', {}, 'A Receita só aceita notas enviadas por aplicativos quando são assinadas com um certificado digital ICP-Brasil: o do próprio CNPJ (e-CNPJ) ou, desde 1º/11/2026, o de um procurador com procuração eletrônica NFS-e da empresa. O login gov.br e o usuário e senha do Portal servem para o Emissor Nacional no site, não para outros aplicativos.'),
       h('p', {}, 'Aceitamos o modelo A1 (arquivo). O modelo A3 (cartão ou token) não pode ser usado por um servidor.'),
       h('p', {}, 'Sem certificado, você pode continuar preparando rascunhos e emitir pelo Emissor Nacional.')),
-    dados.perfil ? escolhaAssinatura(dados) : null,
+    dados.perfil ? escolhaAssinatura(dados, node) : null,
     usaProc ? cartaoProcuracao(dados) : null,
     usaProc ? null : statusCert,
     !dados.perfil ? h('p', { class: 'suave' }, 'Salve o perfil primeiro.')
       : usaProc ? h('details', {}, h('summary', {}, 'Certificado próprio desta empresa (opcional)'), statusCert, formCert)
-        : cert ? h('details', {}, h('summary', {}, 'Trocar certificado'), formCert) : formCert,
+        : cert ? h('details', { open: validade.vencido }, h('summary', {}, 'Trocar certificado'), formCert) : formCert,
     certPendente ? [h('h3', {}, 'Dados fiscais'), formPerfil] : null,
     h('h3', {}, 'Empresa'),
     h('button', {

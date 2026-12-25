@@ -24,6 +24,9 @@ import {
   chaveValida, dataLimite, diasRestantesCiencia, diasRestantesPrazo, ehCodigoManifestacao, faixaPrazo, manifestacoesPossiveis, situacaoNota,
 } from './regras.js';
 
+// Versão do texto que a pessoa aceita ao mandar o certificado A1 à ACBr (a frase está em web/js/views/nfe-recebidas.js).
+// Mudou o sentido da frase, muda a versão.
+export const ACEITE_ACBR_VERSAO = '2026-12-25';
 const POR_PAGINA_ACBR = 100;
 const INTERVALO_MINIMO_LEITURA_MS = 5 * 60_000;
 const XMLS_POR_VEZ = 4;
@@ -124,6 +127,8 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
       cienciaAutomatica: !!l?.ciencia_automatica,
       intervaloHoras: l?.intervalo_horas || 24,
       email: (l?.cadastro_cifrado && decifrarJson(l.cadastro_cifrado)?.email) || prestador.email || null,
+      // Quando a pessoa autorizou o envio do certificado e da senha à ACBr (null = ainda não, ou texto antigo).
+      aceiteAcbrEm: l?.aceite_acbr_versao === ACEITE_ACBR_VERSAO ? l.aceite_acbr_em : null,
       empresaCadastradaEm: l?.empresa_cadastrada_em || null,
       certificadoEnviadoEm: l?.certificado_enviado_em || null,
       certificadoDesatualizado: !!(l?.ativa && cert && l.certificado_enviado_id !== cert.id),
@@ -224,6 +229,11 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     if (c.ativa) {
       const { lista } = await pendencias(prestador);
       if (lista.length) throw new ErroApp(422, lista.map((x) => x.texto).join(' '), { pendencias: lista });
+      // A chave privada vai para um terceiro: sem autorização expressa, nada sai daqui.
+      if (entrada.aceiteAcbr !== true) {
+        throw invalido('Para buscar as NF-e, marque a autorização: o certificado A1 e a senha são enviados à ACBr API.',
+          { aceiteAcbr: 'Marque a autorização para continuar.' });
+      }
       // A conta ACBr é uma só no servidor: o mesmo CNPJ ativo em duas contas do app sobrescreveria a configuração da outra.
       const outro = await db.get(`SELECT 1 AS x FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
         JOIN nfe_titulares t ON t.documento_indice = p.documento_indice AND t.usuario_id = p.usuario_id
@@ -236,6 +246,11 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
       await db.run(`INSERT INTO nfe_distribuicao (prestador_id, ambiente, criado_em, atualizado_em) VALUES (?,?,?,?) ON CONFLICT (prestador_id) DO NOTHING`,
         prestador.id, c.ambiente, agora(), agora());
       l = await linha(prestador.id);
+    }
+    // A autorização fica registrada antes do envio: mesmo que a ACBr falhe depois, sabe-se que foi dada e a qual texto.
+    if (c.ativa && l.aceite_acbr_versao !== ACEITE_ACBR_VERSAO) {
+      await db.run('UPDATE nfe_distribuicao SET aceite_acbr_em = ?, aceite_acbr_versao = ? WHERE prestador_id = ?', agora(), ACEITE_ACBR_VERSAO, prestador.id);
+      await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.aceite_certificado_acbr', entidade: 'prestador', entidadeId: prestador.id, detalhes: { versao: ACEITE_ACBR_VERSAO } });
     }
     let desligando = false;
     // Até a ACBr responder, não se sabe o que está valendo lá.

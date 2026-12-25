@@ -3,7 +3,7 @@
 // empresa e só então as escolhidas são salvas.
 import { h, campo, aviso, icone, ICONES, plural } from '../ui.js';
 import { api, ErroApi } from '../api.js';
-import { carregarConta } from '../app.js';
+import { carregarConta, estado } from '../app.js';
 
 const REGIMES = [['mei', 'MEI'], ['simples', 'Simples Nacional (ME/EPP)'], ['presumido', 'Lucro Presumido'], ['real', 'Lucro Real']];
 const ROTULO = Object.fromEntries(REGIMES);
@@ -27,11 +27,26 @@ const paraBase64 = (arquivo) => new Promise((ok, falha) => {
   leitor.readAsDataURL(arquivo);
 });
 
+// Consultar 300 CNPJs leva minutos e gasta a cota diária: sair da tela (para configurar o assistente, por exemplo) não
+// joga o lote fora. Fica na memória deste aparelho, só para a mesma conta, até salvar.
+let guardado = null; // { usuarioId, node, retomar }
+
+const buscarContexto = () => Promise.all([
+  api('GET', '/api/procurador').catch(() => null),
+  api('GET', '/api/ia/config').then((r) => r.config).catch(() => ({ configurado: false })),
+]);
+const TITULO = { titulo: 'Cadastrar empresas em lote', aba: 'empresas', voltar: true };
+
 export async function tela() {
-  const [procurador, ia] = await Promise.all([
-    api('GET', '/api/procurador').catch(() => null),
-    api('GET', '/api/ia/config').then((r) => r.config).catch(() => ({ configurado: false })),
-  ]);
+  const usuarioId = estado.conta?.usuarioId;
+  if (guardado && guardado.usuarioId !== usuarioId) guardado = null;
+  if (guardado) {
+    const { node, retomar } = guardado;
+    const contexto = await buscarContexto(); // a IA ou o certificado do escritório podem ter sido configurados agora
+    setTimeout(() => retomar(contexto), 0); // depois que a tela voltar a estar na página
+    return { ...TITULO, node };
+  }
+  let [procurador, ia] = await buscarContexto();
 
   // ---------------------------------------------------------- passo 1: a lista
   let arquivo = null;
@@ -49,7 +64,17 @@ export async function tela() {
   };
   entradaArquivo.addEventListener('change', () => { escolher(entradaArquivo.files[0]); entradaArquivo.value = ''; });
   const botaoArquivo = h('button', { class: 'btn btn-pequeno', type: 'button', onclick: () => entradaArquivo.click() }, icone(ICONES.baixar), 'Enviar planilha (Excel ou CSV)');
-  const porProcuracao = procurador?.certificado ? h('input', { type: 'checkbox', id: 'lote-procuracao', checked: true }) : null;
+  let porProcuracao = null;
+  const caixaProcuracao = h('div');
+  // O certificado do escritório pode ser enviado com o lote já aberto: a opção aparece na volta.
+  function oferecerProcuracao() {
+    if (porProcuracao || !procurador?.certificado) return;
+    porProcuracao = h('input', { type: 'checkbox', id: 'lote-procuracao', checked: true });
+    caixaProcuracao.append(h('label', { class: 'caixa', for: 'lote-procuracao' }, porProcuracao,
+      h('span', {}, h('strong', {}, 'Usar o certificado do escritório (procuração eletrônica)'),
+        h('span', { class: 'ajuda' }, 'As empresas já nascem prontas para emitir e buscar notas. Desmarque se cada uma tiver o próprio certificado A1.'))));
+  }
+  oferecerProcuracao();
   const erroPasso1 = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
   const consultar = h('button', { class: 'btn btn-primario', type: 'submit' }, icone(ICONES.busca), 'Consultar CNPJs');
   const passo1 = h('form', { class: 'cartao lote-entrada', novalidate: true },
@@ -57,10 +82,7 @@ export async function tela() {
     cLista,
     h('div', { class: 'lote-arquivo' }, botaoArquivo, entradaArquivo, chipArquivo),
     h('p', { class: 'suave' }, 'Na planilha, o app procura a coluna CNPJ e, se houver, Regime (MEI, Simples, Presumido ou Real), Inscrição municipal, E-mail e Razão social. Até 300 empresas por vez.'),
-    porProcuracao ? h('label', { class: 'caixa', for: 'lote-procuracao' }, porProcuracao,
-      h('span', {}, h('strong', {}, 'Usar o certificado do escritório (procuração eletrônica)'),
-        h('span', { class: 'ajuda' }, 'As empresas já nascem prontas para emitir e buscar notas. Desmarque se cada uma tiver o próprio certificado A1.'))) : null,
-    erroPasso1, consultar);
+    caixaProcuracao, erroPasso1, consultar);
   // Arrastar a planilha para o cartão também funciona.
   passo1.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); passo1.classList.add('arrastando'); } });
   passo1.addEventListener('dragleave', () => passo1.classList.remove('arrastando'));
@@ -156,7 +178,7 @@ export async function tela() {
       h('progress', { max: total, value: feitas }), h('p', {}, h('strong', {}, texto)), ajuda ? h('p', { class: 'suave' }, ajuda) : null);
     if (revisando) {
       acoes.replaceChildren(andamento(revisando.feitas, revisando.total, `A IA está revisando: ${revisando.feitas} de ${plural(revisando.total, 'empresa', 'empresas')}…`,
-        `Ela confere ${POR_REVISAO} empresas por vez, ${REVISOES_SIMULTANEAS} grupos ao mesmo tempo; cada grupo leva de 20 segundos a 1 minuto. Não saia desta tela.`));
+        `Ela confere ${POR_REVISAO} empresas por vez, ${REVISOES_SIMULTANEAS} grupos ao mesmo tempo; cada grupo leva de 20 segundos a 1 minuto. Se você sair desta tela, os próximos grupos não são enviados.`));
       return;
     }
     const atencao = itens.filter(precisaAtencao).length;
@@ -203,13 +225,23 @@ export async function tela() {
     }
     atualizarCartao(it); atualizarAcoes();
   }
+  // Fora da tela as consultas param; na volta, `consultarFila` continua de onde parou, sem passar de SIMULTANEAS.
+  let consultando = 0;
+  async function consultarFila() {
+    const trabalhar = async () => {
+      consultando += 1;
+      try {
+        let it;
+        while (document.body.contains(lista) && (it = itens.find((x) => x.situacao === 'fila'))) await consultarUma(it);
+      } finally { consultando -= 1; }
+    };
+    await Promise.all(Array.from({ length: Math.max(0, SIMULTANEAS - consultando) }, trabalhar));
+    atualizarAcoes();
+  }
   async function consultarTodas(alvo) {
     for (const it of alvo) { it.situacao = 'fila'; atualizarCartao(it); }
     atualizarAcoes();
-    let proxima = 0;
-    const trabalhar = async () => { while (proxima < alvo.length && document.body.contains(lista)) await consultarUma(alvo[proxima++]); };
-    await Promise.all(Array.from({ length: Math.min(SIMULTANEAS, alvo.length) }, trabalhar));
-    atualizarAcoes();
+    await consultarFila();
   }
 
   async function revisar() {
@@ -223,7 +255,8 @@ export async function tela() {
     let erro = null;
     let proximo = 0;
     const trabalhar = async () => {
-      while (proximo < grupos.length && !erro) {
+      // Fora da tela, nenhum grupo novo é enviado: cada um é cobrado na chave de API da conta.
+      while (proximo < grupos.length && !erro && document.body.contains(lista)) {
         const grupo = grupos[proximo++];
         // O regime pode mudar enquanto a IA revisa: só vale a revisão do regime que foi enviado.
         const enviado = new Map(grupo.map((it) => [it, it.regime]));
@@ -248,6 +281,7 @@ export async function tela() {
     const c = { aprovar: 0, revisar: 0, bloquear: 0 };
     for (const it of itens) if (it.revisao) c[it.revisao.veredito] += 1;
     ultimaRevisao = c;
+    if (!document.body.contains(lista)) { atualizarAcoes(); return; } // o resultado está nos cartões, na volta
     if (erro) {
       aviso(`${erro.status === 0 ? 'Sem internet: a revisão da IA precisa de conexão.' : erro.message} As que já foram revisadas continuam; toque de novo para revisar o resto.`, 9000);
     } else {
@@ -274,6 +308,7 @@ export async function tela() {
         if (it && x.ok) { it.situacao = 'salva'; it.incluir = false; atualizarCartao(it); }
       }
       await carregarConta({ permitirOffline: false }).catch(() => {});
+      if (!falhas.length) guardado = null; // salvo: a próxima visita começa do zero
       passo3.hidden = false;
       passo3.replaceChildren(...[
         h('h2', { class: 'lote-titulo' }, '3. Pronto'),
@@ -302,6 +337,7 @@ export async function tela() {
       soAtencao = false;
       itens = r.linhas.map((l) => ({ entrada: l, preparada: null, situacao: l.jaCadastrada ? 'ja_cadastrada' : 'fila', incluir: false, regime: l.regimeDeclarado || null, revisao: null }));
       lista.replaceChildren(...itens.map(cartao));
+      guardado = { usuarioId, node, retomar };
       passo2.hidden = false;
       passo3.hidden = true;
       const extras = [r.invalidos?.length ? `${plural(r.invalidos.length, 'CNPJ inválido ignorado', 'CNPJs inválidos ignorados')} (${r.invalidos.slice(0, 3).join(', ')}${r.invalidos.length > 3 ? '…' : ''})` : null,
@@ -316,10 +352,17 @@ export async function tela() {
     } finally { consultar.disabled = false; }
   });
 
-  return {
-    titulo: 'Cadastrar empresas em lote', aba: 'empresas', voltar: true,
-    node: h('div', { class: 'lote-empresas' },
-      h('p', {}, 'Para escritórios: informe vários CNPJs de uma vez. O app busca razão social, município, atividade e enquadramento (MEI, Simples, Presumido ou Real) na base pública da Receita, a IA confere cada empresa e você salva só as que aprovar.'),
-      passo1, passo2, passo3),
-  };
+  function retomar([novoProcurador, novaIa]) {
+    if (!document.body.contains(lista)) return;
+    procurador = novoProcurador;
+    ia = novaIa;
+    oferecerProcuracao();
+    atualizarAcoes();
+    consultarFila();
+  }
+
+  const node = h('div', { class: 'lote-empresas' },
+    h('p', {}, 'Para escritórios: informe vários CNPJs de uma vez. O app busca razão social, município, atividade e enquadramento (MEI, Simples, Presumido ou Real) na base pública da Receita, a IA confere cada empresa e você salva só as que aprovar.'),
+    passo1, passo2, passo3);
+  return { ...TITULO, node };
 }

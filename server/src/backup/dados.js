@@ -61,14 +61,14 @@ export const TABELAS = [
   // Posição da leitura no ADN. O índice é HMAC de "nsu:<CNPJ consultado>": sai o CNPJ (para recalcular em outro servidor).
   { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice', 'tentativa_em'],
     colunas: [col('prestador_id', T, true), col('ambiente', T, true), col('documento_consulta'), col('indice_original'), col('ultimo_nsu', I, true, 0),
-      col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C)] },
+      col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C), col('certificado_cifrado', C)] },
   // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup, nem a confirmação da ACBr: depois de
   // restaurar, a leitura seguinte envia a configuração de novo.
   { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate', 'ultima_tentativa_em', 'acbr_confirmada_em'],
     colunas: [col('prestador_id', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'producao'), col('ciencia_automatica', I, true, 0),
       col('intervalo_horas', I, true, 24), col('cadastro_cifrado', CJ), col('empresa_cadastrada_em'), col('certificado_enviado_id'), col('certificado_enviado_em'),
       col('configurada_em'), col('ultima_sincronizacao_em'), col('ultimo_nsu', I, true, 0), col('cursor'), col('ultimo_erro_cifrado', C), col('ultimo_erro_em'),
-      col('criado_em', T, true), col('atualizado_em', T, true)] },
+      col('criado_em', T, true), col('atualizado_em', T, true), col('aceite_acbr_em'), col('aceite_acbr_versao')] },
   // Espera entre downloads e conferência do destinatário são técnicas: a leitura seguinte refaz a partir do XML.
   { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice', 'xml_tentativas', 'xml_proxima_em', 'terceiro'],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('acbr_id', T, true), col('nsu', I), col('esquema', T, true),

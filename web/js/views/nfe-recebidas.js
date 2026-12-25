@@ -75,14 +75,20 @@ function telaAtivacao(estado, { reabrir }) {
   const intervalo = campo({ rotulo: 'Buscar na SEFAZ a cada', valor: String(estado.intervaloHoras || 24), opcoes: INTERVALOS.map((x) => [String(x), x === 1 ? '1 hora' : `${x} horas`]),
     ajuda: 'A ACBr consulta a SEFAZ sozinha nesse intervalo (nunca menos de 1 hora, para evitar bloqueio por consumo indevido).' });
   const ciencia = h('input', { type: 'checkbox', id: 'nfe-ciencia-auto', checked: !!estado.cienciaAutomatica });
+  // Autorização própria: a chave privada da empresa passa a ficar guardada em um terceiro.
+  const aceite = h('input', { type: 'checkbox', id: 'nfe-aceite-acbr', checked: !!estado.aceiteAcbrEm, 'aria-describedby': 'nfe-aceite-erro' });
+  const erroAceite = h('p', { class: 'erro-campo', id: 'nfe-aceite-erro', role: 'alert', hidden: true }, 'Marque a autorização para continuar.');
+  aceite.addEventListener('change', () => { erroAceite.hidden = true; });
   const botao = h('button', { class: 'btn btn-primario', type: 'submit', disabled: pend.length > 0 }, estado.configurada ? 'Salvar e ativar' : 'Ativar a busca de NF-e');
   const erro = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
   const form = h('form', { novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
-    botao.disabled = true; erro.hidden = true;
+    erro.hidden = true;
+    if (!aceite.checked) { erroAceite.hidden = false; aceite.focus(); return; }
+    botao.disabled = true;
     try {
       await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, email: email.entrada.value.trim(), ambiente: ambiente.entrada.value,
-        intervaloHoras: Number(intervalo.entrada.value), cienciaAutomatica: ciencia.checked });
+        intervaloHoras: Number(intervalo.entrada.value), cienciaAutomatica: ciencia.checked, aceiteAcbr: aceite.checked });
       aviso('Busca de NF-e ativada. As notas aparecem aqui depois da primeira consulta da ACBr à SEFAZ.', 7000);
       reabrir();
     } catch (err) {
@@ -92,7 +98,8 @@ function telaAtivacao(estado, { reabrir }) {
   } }, email, ambiente, intervalo,
   h('label', { class: 'caixa', for: 'nfe-ciencia-auto' }, ciencia, h('span', {}, h('strong', {}, 'Ciência da Operação automática'),
     h('span', { class: 'ajuda' }, 'Registra a Ciência sozinha em toda nota que chegar: libera o XML completo e o DANFE. Não é a manifestação definitiva (confirmação ou desconhecimento), que continua com você. Cada Ciência consome 1 crédito da ACBr.'))),
-  erro, botao);
+  h('label', { class: 'caixa', for: 'nfe-aceite-acbr' }, aceite, h('span', {}, 'Autorizo o envio do certificado digital A1 desta empresa e da senha dele à ACBr API, uma empresa de fora que consulta a SEFAZ com eles. Os dois ficam guardados lá, e remover o certificado aqui no app não apaga essa cópia.')),
+  erroAceite, erro, botao);
   return h('div', {},
     h('section', { class: 'cartao' },
       h('h2', { style: 'font-size:19px;margin-top:0' }, 'NF-e recebidas (mercadorias)'),
@@ -290,6 +297,8 @@ export async function lista(_, query) {
       h('p', { class: 'resumo-lista' }, h('span', {}, estado.ultimaSincronizacaoEm ? `Lido da ACBr em ${dataHora(estado.ultimaSincronizacaoEm)}${estado.ativa ? ` · a ACBr consulta a SEFAZ a cada ${plural(estado.intervaloHoras, 'hora', 'horas')}.` : '.'}` : 'Ainda não lido da ACBr.'),
         atualizar, estado.ativa ? buscarSefaz : null),
       avisoErro,
+      // Busca ligada antes de a autorização existir: a pessoa fica sabendo sem a busca parar.
+      estado.aceiteAcbrEm ? null : h('p', { class: 'cartao cartao-alerta' }, 'O certificado A1 e a senha desta empresa são enviados à ACBr API e ficam guardados lá. Para registrar sua autorização, abra "Configuração da busca", no fim da tela, marque a caixa e salve.'),
       estado.certificadoDesatualizado && !pendencias.length && !estado.ultimoErro ? h('p', { class: 'cartao cartao-alerta' }, 'O certificado da empresa mudou: ele é enviado à ACBr na próxima atualização.') : null,
       urgentes ? h('p', { class: 'alerta-linha', role: 'alert' }, h('span', {}, `${plural(urgentes, 'nota vence', 'notas vencem')} em até 5 dias. Sem manifestação conclusiva, a operação passa a valer como confirmada.`)) : null,
       abas,

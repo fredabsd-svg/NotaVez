@@ -36,11 +36,18 @@ export function filtrarEmpresas(empresas, termo) {
   if (!t) return empresas;
   const dig = t.replace(/[^0-9a-z]/g, '');
   const palavras = t.split(/\s+/);
-  return empresas.filter((e) => {
-    const texto = `${semAcento(e.nome)} ${semAcento(e.municipio?.nome)}`;
-    return palavras.every((p) => texto.includes(p))
-      || (dig.length >= 3 && /\d/.test(dig) && semAcento(e.documentoFormatado).replace(/[^0-9a-z]/g, '').includes(dig));
-  });
+  // Quem casa pelo nome ou pelo CNPJ vem antes de quem só casa com a ajuda da cidade: o Enter abre a primeira, e
+  // "oficina sao" não pode abrir a OFICINA BOA VISTA só porque ela fica em São Paulo. Em cada grupo, a ordem recebida.
+  const peloNome = [];
+  const pelaCidade = [];
+  for (const e of empresas) {
+    const nome = semAcento(e.nome);
+    const texto = `${nome} ${semAcento(e.municipio?.nome)}`;
+    if (palavras.every((p) => nome.includes(p))
+      || (dig.length >= 3 && /\d/.test(dig) && semAcento(e.documentoFormatado).replace(/[^0-9a-z]/g, '').includes(dig))) peloNome.push(e);
+    else if (palavras.every((p) => texto.includes(p))) pelaCidade.push(e);
+  }
+  return [...peloNome, ...pelaCidade];
 }
 
 // ----- lista em memória, por conta -----

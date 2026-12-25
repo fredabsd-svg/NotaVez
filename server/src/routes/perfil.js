@@ -10,6 +10,7 @@ import { hojeBrasilia } from '../fiscal/dps.js';
 import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
 import { avisoFimDasRegras } from '../fiscal/regras/vigencia.js';
 import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
+import { respostaDoCertificado } from '../db/repositorio.js';
 
 export function exigirPrestador(req) {
   if (!req.prestador) throw new ErroApp(409, 'Escolha ou cadastre uma empresa primeiro.', { acao: 'empresas' });
@@ -146,7 +147,10 @@ export function lerPfxEnviado(b = {}, conferirCadeia = null) {
 // Como a Receita respondeu à última consulta das notas desta empresa (só leitura).
 export async function situacaoReceita(repo, p) {
   const d = await repo.distribuicao(p.id, p.ambiente, p.documento);
-  return { consultadaEm: d.sincronizadoEm, recusadaEm: d.recusadaEm, recusaMotivo: d.recusaMotivo };
+  const atual = (await repo.certificadoEmissao(p))?.documento;
+  // Outro certificado passou a assinar (procuração ligada, escritório trocado): a resposta antiga não diz nada sobre ele.
+  const r = respostaDoCertificado({ sincronizado_em: d.sincronizadoEm, falha_em: d.recusadaEm, certificado: d.certificado }, atual);
+  return { consultadaEm: r.sincronizadoEm, recusadaEm: r.recusadaEm, recusaMotivo: r.recusadaEm ? d.recusaMotivo : null };
 }
 
 export async function rotasPerfil(app) {

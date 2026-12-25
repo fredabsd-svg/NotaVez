@@ -143,7 +143,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
             throw new ErroApp(502, `A Receita não conseguiu responder agora (código ${r.http}). Tente novamente em alguns minutos.`, { erros: r.erros || [], http: r.http, detalhe: r.detalhe || null });
           }
           // A recusa fica guardada: as telas avisam que a empresa precisa de atenção até uma consulta dar certo.
-          if (motivo || naoAutorizada) await repo.registrarRecusaDistribuicao(prestador.id, ambiente, prestador.documento, motivo || 'A Receita não autorizou a consulta com este certificado.');
+          if (motivo || naoAutorizada) await repo.registrarRecusaDistribuicao(prestador.id, ambiente, prestador.documento, motivo || 'A Receita não autorizou a consulta com este certificado.', r.certificadoDocumento);
           throw new ErroApp(502, motivo ? `A Receita recusou a consulta das notas: ${motivo}${dica}`
             : naoAutorizada ? `A Receita não autorizou a consulta das notas com este certificado.${dica}`
               : r.http ? `A Receita recusou a consulta das notas (código ${r.http}). Tente novamente em alguns minutos; se continuar, envie este código ao suporte.`
@@ -196,7 +196,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
         await registrar({ usuarioId: prestador.usuarioId, prestadorId: prestador.id, acao: 'distribuicao.documento_ilegivel', entidade: 'distribuicao', detalhes: { ambiente, nsus: ilegiveis } });
       }
       // Backup restaurado (ou outra busca começada) no meio desta: a próxima continua da posição que está gravada.
-      if (!await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior, tentativa)) { incompleta = true; break; }
+      if (!await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior, tentativa, r.certificadoDocumento)) { incompleta = true; break; }
       if (maior <= ultimoNsu || r.documentos.length < 50) break;
       ultimoNsu = maior;
       duracao = Date.now() - inicioLote;

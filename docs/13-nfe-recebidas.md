@@ -12,6 +12,8 @@ nota e permite manifestar uma a uma ou em lote.
 - **Certificado:** a SEFAZ só entrega as NF-e ao certificado A1 do **próprio CNPJ** destinatário. A procuração eletrônica
   do escritório vale só para a NFS-e: empresas por procuração precisam enviar também o certificado próprio
   (Dados da empresa › Certificado). O certificado é enviado à ACBr uma vez e de novo só quando muda.
+  Antes do envio, a pessoa marca uma autorização própria na ativação (o certificado e a senha ficam guardados na ACBr);
+  o app registra a data e a versão do texto, na empresa e na auditoria.
 - **Cadastro na ACBr:** razão social, endereço e e-mail vêm da base pública do CNPJ na ativação; o e-mail pode ser trocado.
 - **Notas de terceiros:** a SEFAZ também entrega a NF-e à transportadora e aos CNPJ autorizados a baixar o XML (autXML, comum
   em escritórios de contabilidade). Quando o XML completo traz outro destinatário, a nota fica em "Todas" com o selo "De

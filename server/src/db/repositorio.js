@@ -30,6 +30,15 @@ export const CAMPOS_CONTATO = ['email', 'fone'];
 export const CAMPOS_FISCAIS = ['regApTribSN', 'pTotTribSN', 'aliqIssSN', 'apuracao', 'cstPisCofins', 'aliqPis', 'aliqCofins', 'pTotTribFed', 'pTotTribEst', 'pTotTribMun', 'aliqIss'];
 const somente = (campos, o) => Object.fromEntries(campos.filter((c) => o?.[c] !== undefined).map((c) => [c, o[c]]));
 
+// O que de uma consulta guardada vale para o certificado que assina hoje (`atual`, o CPF/CNPJ dele; `d.certificado`, o de
+// quem consultou). Aceite só com o mesmo.
+// Recusa anterior à coluna (sem certificado anotado) continua à vista até a consulta seguinte: é o lado seguro.
+export function respostaDoCertificado(d, atual) {
+  const mesmo = !!atual && d.certificado === atual;
+  const recusaVale = mesmo || !d.certificado;
+  return { sincronizadoEm: mesmo ? d.sincronizado_em : null, recusadaEm: recusaVale ? d.falha_em : null, falhaCifrada: d.falha_cifrada };
+}
+
 export function criarRepositorio(db) {
   const prestadorDe = (row) => row && {
     id: row.id,
@@ -108,8 +117,8 @@ export function criarRepositorio(db) {
     contarPrestadores: async (usuarioId) => (await db.get('SELECT count(*) n FROM prestadores WHERE usuario_id = ?', usuarioId)).n,
     // Lista de empresas da conta com os números de cada uma (uma consulta por tabela, não por empresa).
     async listarPrestadores(usuarioId) {
-      const certs = new Map((await db.all(`SELECT c.prestador_id, c.valido_ate FROM certificados c JOIN prestadores p ON p.id = c.prestador_id
-        WHERE p.usuario_id = ? AND c.removido_em IS NULL`, usuarioId)).map((r) => [r.prestador_id, r.valido_ate]));
+      const certs = new Map((await db.all(`SELECT c.prestador_id, c.valido_ate, c.documento_cifrado FROM certificados c JOIN prestadores p ON p.id = c.prestador_id
+        WHERE p.usuario_id = ? AND c.removido_em IS NULL`, usuarioId)).map((r) => [r.prestador_id, r]));
       const notas = new Map((await db.all(`SELECT n.prestador_id,
           count(*) FILTER (WHERE n.situacao = 'rascunho') rascunhos, count(*) FILTER (WHERE n.situacao IN ('pendente','enviando')) pendentes,
           count(*) FILTER (WHERE n.situacao = 'rejeitada') rejeitadas,
@@ -120,29 +129,31 @@ export function criarRepositorio(db) {
       // Mesmo critério da tela de tomadas: só as do ambiente atual da empresa.
       const tomadas = new Map((await db.all(`SELECT t.prestador_id, count(*) n FROM notas_tomadas t JOIN prestadores p ON p.id = t.prestador_id
         WHERE p.usuario_id = ? AND t.ambiente = p.ambiente GROUP BY t.prestador_id`, usuarioId)).map((r) => [r.prestador_id, r.n]));
-      const procurador = await db.get('SELECT valido_ate FROM certificados_procurador WHERE usuario_id = ? AND removido_em IS NULL ORDER BY criado_em DESC LIMIT 1', usuarioId);
+      const procurador = await db.get('SELECT valido_ate, documento_cifrado FROM certificados_procurador WHERE usuario_id = ? AND removido_em IS NULL ORDER BY criado_em DESC LIMIT 1', usuarioId);
       // Última consulta ao ADN (notas tomadas e emitidas fora do app), no ambiente atual de cada empresa.
       // A chave inclui o documento consultado: depois de corrigir o CNPJ, as linhas do antigo não valem mais.
-      const chaveAdn = (r) => `${r.prestador_id}:${r.documento_indice}`;
-      const sincronizacoes = new Map((await db.all(`SELECT d.prestador_id, d.documento_indice, d.sincronizado_em em FROM distribuicao_dfe d JOIN prestadores p ON p.id = d.prestador_id
-        WHERE p.usuario_id = ? AND d.ambiente = p.ambiente`, usuarioId)).map((r) => [chaveAdn(r), r.em]));
-      // Recusa da Receita ainda em aberto (some quando uma consulta volta a dar certo).
-      const recusas = new Map((await db.all(`SELECT d.prestador_id, d.documento_indice, d.falha_em, d.falha_cifrada FROM distribuicao_dfe d JOIN prestadores p ON p.id = d.prestador_id
-        WHERE p.usuario_id = ? AND d.ambiente = p.ambiente AND d.falha_em IS NOT NULL`, usuarioId)).map((r) => [chaveAdn(r), r]));
+      const chaveAdn = (id, documentoIndice) => `${id}:${documentoIndice}`;
+      const consultas = new Map((await db.all(`SELECT d.prestador_id, d.documento_indice, d.sincronizado_em, d.falha_em, d.falha_cifrada, d.certificado_cifrado FROM distribuicao_dfe d JOIN prestadores p ON p.id = d.prestador_id
+        WHERE p.usuario_id = ? AND d.ambiente = p.ambiente`, usuarioId)).map((d) => [chaveAdn(d.prestador_id, d.documento_indice), d]));
       // Por procuração, o certificado próprio da empresa ainda serve à NF-e: se ela está ligada, o vencimento dele importa.
       const certsNfe = new Map((await db.all(`SELECT c.prestador_id, c.valido_ate FROM certificados c JOIN prestadores p ON p.id = c.prestador_id
         JOIN nfe_distribuicao n ON n.prestador_id = p.id AND n.ativa = 1
         WHERE p.usuario_id = ? AND p.usa_procuracao = 1 AND c.removido_em IS NULL`, usuarioId)).map((r) => [r.prestador_id, r.valido_ate]));
+      const documentoProcurador = procurador ? decifrar(procurador.documento_cifrado) : null;
       return (await db.all('SELECT * FROM prestadores WHERE usuario_id = ? ORDER BY lower(nome), criado_em', usuarioId)).map((row) => {
         const n = notas.get(row.id) || {};
         const empresa = prestadorDe(row);
-        const adn = `${row.id}:${indiceCego(`nsu:${empresa.documento}`)}`;
-        const recusa = recusas.get(adn);
+        const proprio = certs.get(row.id);
+        // "Aceita" ou "recusada" só vale se a Receita respondeu ao certificado que assina hoje.
+        const atual = row.usa_procuracao ? documentoProcurador : proprio ? decifrar(proprio.documento_cifrado) : null;
+        const d = consultas.get(chaveAdn(row.id, indiceCego(`nsu:${empresa.documento}`)));
+        const resposta = d ? respostaDoCertificado({ ...d, certificado: d.certificado_cifrado ? decifrar(d.certificado_cifrado) : null }, atual) : {};
         return {
-          ...empresa, certificadoNfeValidoAte: certsNfe.get(row.id) || null, certificadoValidoAte: (row.usa_procuracao ? procurador?.valido_ate : certs.get(row.id)) || null,
+          ...empresa, certificadoNfeValidoAte: certsNfe.get(row.id) || null, certificadoValidoAte: (row.usa_procuracao ? procurador?.valido_ate : proprio?.valido_ate) || null,
           rascunhos: n.rascunhos || 0, pendentes: n.pendentes || 0, rejeitadas: n.rejeitadas || 0, emitidasNoMes: n.emitidas_mes || 0, ultimaEmissao: n.ultima_emissao || null,
-          tomadas: tomadas.get(row.id) || 0, certificadoProprio: certs.has(row.id), sincronizadoEm: sincronizacoes.get(adn) || null,
-          consultaRecusadaEm: recusa?.falha_em || null, consultaRecusadaMotivo: recusa ? decifrar(recusa.falha_cifrada) : null,
+          tomadas: tomadas.get(row.id) || 0, certificadoProprio: certs.has(row.id), sincronizadoEm: resposta.sincronizadoEm || null,
+          // Recusa da Receita ainda em aberto (some quando uma consulta volta a dar certo).
+          consultaRecusadaEm: resposta.recusadaEm || null, consultaRecusadaMotivo: resposta.recusadaEm ? decifrar(resposta.falhaCifrada) : null,
         };
       });
     },
@@ -450,20 +461,21 @@ export function criarRepositorio(db) {
 
     // ---------- notas tomadas (recebidas pela empresa) ----------
     async distribuicao(prestadorId, ambiente, documento) {
-      const r = await db.get('SELECT ultimo_nsu, sincronizado_em, leitura, falha_em, falha_cifrada FROM distribuicao_dfe WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ?', prestadorId, ambiente, indiceCego(`nsu:${documento}`));
+      const r = await db.get('SELECT ultimo_nsu, sincronizado_em, leitura, falha_em, falha_cifrada, certificado_cifrado FROM distribuicao_dfe WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ?', prestadorId, ambiente, indiceCego(`nsu:${documento}`));
       return { ultimoNsu: r?.ultimo_nsu ?? 0, sincronizadoEm: r?.sincronizado_em ?? null, leitura: r?.leitura ?? 2,
         // A Receita recusou a última consulta (por procuração: sinal de procuração não vigente).
-        recusadaEm: r?.falha_em ?? null, recusaMotivo: r?.falha_em ? decifrar(r.falha_cifrada) : null };
+        recusadaEm: r?.falha_em ?? null, recusaMotivo: r?.falha_em ? decifrar(r.falha_cifrada) : null,
+        certificado: r?.certificado_cifrado ? decifrar(r.certificado_cifrado) : null };
     },
     // Avança a posição só se a consulta ainda for a de `tentativa` (abaixo). Uma restauração de backup no meio dela apaga
     // as notas já lidas e volta a posição: avançar por cima deixaria essas notas de fora para sempre.
-    gravarDistribuicao: async (prestadorId, ambiente, documento, ultimoNsu, tentativa) => (await db.run(`UPDATE distribuicao_dfe SET ultimo_nsu = GREATEST(ultimo_nsu, ?), sincronizado_em = ?,
-        falha_em = NULL, falha_cifrada = NULL WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND tentativa_em = ?`,
-    ultimoNsu, agora(), prestadorId, ambiente, indiceCego(`nsu:${documento}`), tentativa)).changes === 1,
+    gravarDistribuicao: async (prestadorId, ambiente, documento, ultimoNsu, tentativa, certificado) => (await db.run(`UPDATE distribuicao_dfe SET ultimo_nsu = GREATEST(ultimo_nsu, ?), sincronizado_em = ?,
+        falha_em = NULL, falha_cifrada = NULL, certificado_cifrado = ? WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND tentativa_em = ?`,
+    ultimoNsu, agora(), certificado ? cifrar(certificado) : null, prestadorId, ambiente, indiceCego(`nsu:${documento}`), tentativa)).changes === 1,
     // A Receita respondeu recusando a consulta: guarda o motivo (cifrado) até a próxima consulta que der certo.
-    registrarRecusaDistribuicao: async (prestadorId, ambiente, documento, motivo) => await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, leitura, falha_em, falha_cifrada) VALUES (?,?,?,0,2,?,?)
-      ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET falha_em = excluded.falha_em, falha_cifrada = excluded.falha_cifrada`,
-    prestadorId, ambiente, indiceCego(`nsu:${documento}`), agora(), cifrar(String(motivo || '').slice(0, 500))),
+    registrarRecusaDistribuicao: async (prestadorId, ambiente, documento, motivo, certificado) => await db.run(`INSERT INTO distribuicao_dfe (prestador_id, ambiente, documento_indice, ultimo_nsu, leitura, falha_em, falha_cifrada, certificado_cifrado) VALUES (?,?,?,0,2,?,?,?)
+      ON CONFLICT (prestador_id, ambiente, documento_indice) DO UPDATE SET falha_em = excluded.falha_em, falha_cifrada = excluded.falha_cifrada, certificado_cifrado = excluded.certificado_cifrado`,
+    prestadorId, ambiente, indiceCego(`nsu:${documento}`), agora(), cifrar(String(motivo || '').slice(0, 500)), certificado ? cifrar(certificado) : null),
     // Começo de cada consulta: anota e devolve a hora, que identifica a consulta. Se ela ficar sem resposta (rede, tempo
     // esgotado, 5xx), a empresa vai para o fim da fila da próxima rodada, em vez de segurar as outras; as telas não mostram como recusa.
     async registrarTentativaAdn(prestadorId, ambiente, documento) {

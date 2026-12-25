@@ -148,6 +148,8 @@ export function mostrarErros(campos, erros = {}) {
     c.erro(erros[k]);
     if (erros[k] && !primeiro) primeiro = c.entrada;
   }
+  // Campo dentro de um <details> fechado: abre, senão o erro fica escondido e o Salvar parece não fazer nada.
+  for (let d = primeiro?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
   primeiro?.focus();
 }
 

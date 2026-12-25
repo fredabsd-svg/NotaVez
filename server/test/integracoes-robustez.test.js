@@ -81,7 +81,7 @@ async function empresa(usuarioId, { documento = cnpjNovo(), nome = `EMPRESA ${ra
   // O certificado fictício é um só para todos os CNPJs daqui: a posse do CNPJ na ACBr (nfe-titularidade.test.js) entra pronta.
   await db.run(`INSERT INTO nfe_titulares (documento_indice, usuario_id, desde) SELECT documento_indice, usuario_id, '2026-01-01' FROM prestadores WHERE id = ?
     ON CONFLICT (documento_indice) DO UPDATE SET usuario_id = EXCLUDED.usuario_id`, id);
-  if (ativar) await nfe.configurar(usuarioId, p, { ativa: true, intervaloHoras: 1, ...ativar });
+  if (ativar) await nfe.configurar(usuarioId, p, { ativa: true, aceiteAcbr: true, intervaloHoras: 1, ...ativar });
   return p;
 }
 const naAcbr = (p) => acbr.estado.configuracoes.get(p.documento);
@@ -166,7 +166,7 @@ test('backup restaurado: a leitura seguinte deixa a ACBr igual à configuração
   const conteudo = await exportarConta(db, usuarioId);
   // Uma saiu da conta (a ACBr foi desligada); na outra a Ciência automática foi ligada depois do backup.
   assert.equal((await api('DELETE', `/api/empresas/${p.id}`)).status, 200);
-  await nfe.configurar(usuarioId, q, { ativa: true, intervaloHoras: 1, cienciaAutomatica: true });
+  await nfe.configurar(usuarioId, q, { ativa: true, aceiteAcbr: true, intervaloHoras: 1, cienciaAutomatica: true });
   assert.deepEqual([automacao(p), automacao(q)], [[false, false], [true, true]]);
   await restaurar(usuarioId, conteudo);
   await nfe.sincronizarTodas({ ateMs: Date.now() + 30_000 });
@@ -198,14 +198,14 @@ test('ativação com a resposta perdida: a automação que a ACBr ligou é desli
   const { usuarioId } = await conta();
   const p = await empresa(usuarioId, { ativar: null });
   naChamada = async (url, op, seguir) => { const r = await seguir(); if (configuracao(url, op)) throw new TypeError('fetch failed'); return r; };
-  await assert.rejects(nfe.configurar(usuarioId, p, { ativa: true, intervaloHoras: 1, cienciaAutomatica: true }), (e) => e.status === 503);
+  await assert.rejects(nfe.configurar(usuarioId, p, { ativa: true, aceiteAcbr: true, intervaloHoras: 1, cienciaAutomatica: true }), (e) => e.status === 503);
   naChamada = null;
   assert.deepEqual([(await nfe.estado(p)).ativa, automacao(p)], [false, [true, true]]);
   await db.run('UPDATE acbr_desligamentos SET proxima_em = ?', new Date(Date.now() - 1000).toISOString());
   await nfe.desligarRemovidas();
   assert.deepEqual(automacao(p), [false, false]);
   acbr.falhar((m, c) => m === 'PUT' && c.endsWith('/distnfe'), 422);
-  await assert.rejects(nfe.configurar(usuarioId, p, { ativa: true, intervaloHoras: 1 }), (e) => e.status === 422);
+  await assert.rejects(nfe.configurar(usuarioId, p, { ativa: true, aceiteAcbr: true, intervaloHoras: 1 }), (e) => e.status === 422);
   assert.equal((await db.all('SELECT * FROM acbr_desligamentos')).length, 0);
 });
 
@@ -354,7 +354,7 @@ test('backup restaurado (ou ambiente trocado) no meio da leitura: o NSU da leitu
   await db.run('DELETE FROM nfe_documentos WHERE prestador_id = ?', p.id);
   await ler(p);
   assert.equal((await nfe.listar(p, {})).total, docs.length);
-  noMeio(() => nfe.configurar(usuarioId, p, { ativa: true, ambiente: 'homologacao', intervaloHoras: 1 }));
+  noMeio(() => nfe.configurar(usuarioId, p, { ativa: true, aceiteAcbr: true, ambiente: 'homologacao', intervaloHoras: 1 }));
   await ler(p);
   assert.equal(Number((await db.get('SELECT ultimo_nsu AS x FROM nfe_distribuicao WHERE prestador_id = ?', p.id)).x), 0);
 });
@@ -438,9 +438,9 @@ test('trocar o ambiente da busca de NF-e recomeça a leitura (o NSU é de cada a
   const { usuarioId } = await conta();
   const p = await empresa(usuarioId, { ativar: { ambiente: 'homologacao' } });
   await db.run(`UPDATE nfe_distribuicao SET ultimo_nsu = 900000, cursor = '{"nsu":900000,"pular":0,"maiorNsu":900000}' WHERE prestador_id = ?`, p.id);
-  await nfe.configurar(usuarioId, p, { ativa: true, ambiente: 'homologacao', intervaloHoras: 2 });
+  await nfe.configurar(usuarioId, p, { ativa: true, aceiteAcbr: true, ambiente: 'homologacao', intervaloHoras: 2 });
   assert.equal((await db.get('SELECT ultimo_nsu AS x FROM nfe_distribuicao WHERE prestador_id = ?', p.id)).x, 900000, 'sem trocar o ambiente, continua de onde parou');
-  await nfe.configurar(usuarioId, p, { ativa: true, ambiente: 'producao', intervaloHoras: 1 });
+  await nfe.configurar(usuarioId, p, { ativa: true, aceiteAcbr: true, ambiente: 'producao', intervaloHoras: 1 });
   for (let i = 0; i < 80; i++) acbr.novaNota(p.documento, { numero: 5000 + i });
   assert.equal((await ler(p)).documentosNovos, 80);
 });

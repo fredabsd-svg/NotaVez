@@ -517,7 +517,8 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     if (!certificado) throw new ErroApp(409, 'Envie o certificado A1 desta empresa (ou use o do escritório, por procuração eletrônica) para baixar as notas tomadas.', { acao: 'certificado' });
     const cliente = await clienteSefin(prestador, certificado);
     if (typeof cliente.distribuirDfe !== 'function') throw new ErroApp(503, 'Consulta de notas tomadas indisponível neste servidor.');
-    return cliente.distribuirDfe(nsu, prestador.documento);
+    // Quem perguntou vai junto: a resposta da Receita só vale para esse certificado.
+    return { ...await cliente.distribuirDfe(nsu, prestador.documento), certificadoDocumento: certificado.documento };
   }
 
   // Tarefa periódica: verifica notas pendentes (consulta primeiro, sempre).

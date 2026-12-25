@@ -39,7 +39,7 @@ async function conta(email, cert) {
   if (cert) assert.equal((await api('POST', '/api/certificado', { pfxBase64: cert.pfx.toString('base64'), senha: cert.senha, consentimento: true })).status, 200);
   return api;
 }
-const ligar = (api, ativa = true) => api('PUT', '/api/nfe/recebidas/configuracao', { ativa, ambiente: 'producao', intervaloHoras: 24 });
+const ligar = (api, ativa = true) => api('PUT', '/api/nfe/recebidas/configuracao', { ativa, aceiteAcbr: true, ambiente: 'producao', intervaloHoras: 24 });
 
 test('certificado feito em casa não passa por ICP-Brasil só porque escreve o nome', () => {
   const i = lerCertificado(verdadeiro.pfx, verdadeiro.senha);
