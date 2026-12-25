@@ -202,7 +202,9 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
       duracao = Date.now() - inicioLote;
       if (lote === LOTES_POR_SINCRONIZACAO - 1) incompleta = true;
     }
-    return { ...resultado, incompleta, ...(await repo.distribuicao(prestador.id, ambiente, prestador.documento)) };
+    // O CPF/CNPJ de quem consultou é só para conferência interna: não sai na resposta da rota.
+    const { certificado, ...posicao } = await repo.distribuicao(prestador.id, ambiente, prestador.documento);
+    return { ...resultado, incompleta, ...posicao };
   }
 
   // Uma sincronização por empresa por vez, e no máximo uma por minuto (o ADN limita o consumo).

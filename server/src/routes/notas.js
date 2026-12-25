@@ -11,6 +11,7 @@ import { exigirPrestador, perfilPublico } from './perfil.js';
 import { roteiroEmissor, lerNfseImportada, manterVinculos } from '../fiscal/assistida.js';
 import { MOTIVOS_CANCELAMENTO } from '../fiscal/dps.js';
 import { MOTIVOS_SUBSTITUICAO } from '../util/entrada.js';
+import { respostaDoCertificado } from '../db/repositorio.js';
 
 const ROTULOS = {
   rascunho: { rotulo: 'Rascunho', aviso: 'Ainda não é nota fiscal.' },
@@ -25,7 +26,11 @@ const ROTULOS = {
 // O que as telas mostram sobre a busca na Receita: quando deu certo e, se a última foi recusada, o motivo.
 export async function sincronizacaoPublica(repo, p) {
   const d = await repo.distribuicao(p.id, p.ambiente, p.documento);
-  return { ultimoNsu: d.ultimoNsu, sincronizadoEm: d.sincronizadoEm, recusadaEm: d.recusadaEm, recusaMotivo: d.recusaMotivo };
+  const atual = (await repo.certificadoEmissao(p))?.documento;
+  // A data da última busca vale sempre; a recusa e o "por procuração", só para o certificado que assina hoje.
+  const { recusadaEm } = respostaDoCertificado({ falha_em: d.recusadaEm, certificado: d.certificado }, atual);
+  return { ultimoNsu: d.ultimoNsu, sincronizadoEm: d.sincronizadoEm, recusadaEm, recusaMotivo: recusadaEm ? d.recusaMotivo : null,
+    certificadoAtual: !!atual && d.certificado === atual };
 }
 
 // Há certificado para falar com a Receita? Vencido, a busca automática para (a tela precisa dizer isso).

@@ -159,7 +159,7 @@ export async function tela(_, query) {
   const linhaReceita = temCertificado ? h('p', { class: 'resumo-lista' },
     sincronizacao?.recusadaEm
       ? h('span', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a consulta de ${dataHora(sincronizacao.recusadaEm)}${sincronizacao.recusaMotivo ? `: ${sincronizacao.recusaMotivo}` : '.'}${porProcuracao ? ' Confira a procuração desta empresa.' : ''}`)
-      : h('span', {}, sincronizacao?.sincronizadoEm ? `Receita consultada em ${dataHora(sincronizacao.sincronizadoEm)}${porProcuracao ? ', por procuração' : ''}.` : 'A Receita ainda não foi consultada para esta empresa.'),
+      : h('span', {}, sincronizacao?.sincronizadoEm ? `Receita consultada em ${dataHora(sincronizacao.sincronizadoEm)}${porProcuracao && sincronizacao.certificadoAtual ? ', por procuração' : ''}.` : 'A Receita ainda não foi consultada para esta empresa.'),
     buscarNaReceita) : null;
   const busca = campo({ rotulo: 'Pesquisar notas', rotuloOculto: true,
     atributos: { type: 'search', autocomplete: 'off', placeholder: 'Buscar cliente, número ou chave' }, oninput: (e) => { termo = e.target.value; mostrar(); } });

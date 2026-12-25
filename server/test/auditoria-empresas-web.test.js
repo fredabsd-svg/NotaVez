@@ -70,7 +70,9 @@ test('A084: resposta dada a outro certificado não vira "procuração aceita" (n
   const procuracao = (ativa) => api('PUT', '/api/procurador/empresas', { empresas: [empresaId], ativa });
 
   receita = { tipo: 'ok', http: 200, documentos: [] };
-  await sincronizar(); // com o certificado da própria empresa
+  const resposta = await api('POST', '/api/notas/sincronizar', {}); // com o certificado da própria empresa
+  assert.equal(resposta.status, 200);
+  assert.equal(resposta.body.certificado, undefined, 'o CPF/CNPJ de quem assina não sai na resposta');
   assert.ok((await empresa()).sincronizadoEm);
 
   assert.equal((await api('POST', '/api/procurador/certificado', pfx(certEscritorio))).status, 200);
@@ -91,10 +93,17 @@ test('A084: resposta dada a outro certificado não vira "procuração aceita" (n
   await assert.rejects(sincronizar());
   assert.ok((await empresa()).consultaRecusadaEm);
   assert.match((await situacao()).recusaMotivo, /não localizada/);
+  // O sucesso anterior foi com outro certificado: a recusa de agora não o transforma em aceite deste.
+  assert.equal((await situacao()).consultadaEm, null);
+  assert.equal((await empresa()).sincronizadoEm, null);
+  assert.ok((await api('GET', '/api/notas')).body.sincronizacao.recusadaEm);
   // A recusa foi ao escritório: voltando ao certificado próprio, ela não se aplica.
   assert.equal((await procuracao(false)).status, 200);
   assert.equal((await empresa()).consultaRecusadaEm, null);
   assert.equal((await situacao()).recusadaEm, null);
+  // As telas de Notas e Tomadas seguem o mesmo critério.
+  const { sincronizacao } = (await api('GET', '/api/notas')).body;
+  assert.deepEqual([sincronizacao.recusadaEm, sincronizacao.recusaMotivo, sincronizacao.certificadoAtual], [null, null, false]);
 });
 
 test('A214: a busca em todas conta todas as falhas, mesmo listando só 50', async () => {

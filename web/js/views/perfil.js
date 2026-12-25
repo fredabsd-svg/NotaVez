@@ -118,6 +118,10 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
   const trocarSeAutomatico = (cmp, chave, valor) => {
     if (!cmp.entrada.value || cmp.entrada.value === preenchido[chave]) { cmp.entrada.value = valor || ''; preenchido[chave] = cmp.entrada.value || null; }
   };
+  // Lucro Presumido/Real com o PIS/COFINS em branco: entra o padrão do regime.
+  const preencherAliquotas = () => {
+    if (regime.entrada.value === '1' && cstPisCofins.entrada.value === '01' && !aliqPis.entrada.value && !aliqCofins.entrada.value) padroes.click();
+  };
   // Empresa já salva: nome e regime podem ter sido ajustados à mão (e a base pública atrasa semanas). O que diferir
   // aparece aqui e só entra se a pessoa pedir.
   const divergencia = h('div', { role: 'status' });
@@ -129,7 +133,7 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
       if (preenchido.apuracao && apuracao.entrada.value === preenchido.apuracao) apuracao.entrada.value = apuracaoInicial;
     }
     preenchido.nome = null; preenchido.regime = null; preenchido.apuracao = null;
-    if (!nome.entrada.value) nome.entrada.value = d.razaoSocial;
+    if (!nome.entrada.value) nome.entrada.value = p.nome || d.razaoSocial;
     const nomeDe = (campoDeEscolha, v) => [...campoDeEscolha.entrada.options].find((o) => o.value === v)?.textContent;
     const difere = [];
     if (d.razaoSocial && d.razaoSocial !== nome.entrada.value) difere.push(['Nome', d.razaoSocial, () => { nome.entrada.value = d.razaoSocial; }]);
@@ -140,7 +144,7 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
     divergencia.replaceChildren(...(difere.length ? [h('div', { class: 'cartao cartao-alerta' },
       h('p', {}, h('strong', {}, 'A base pública está diferente do que está aqui. '), 'Mantivemos o seu cadastro.'),
       h('ul', {}, difere.map(([rotulo, valor]) => h('li', {}, `${rotulo} na base pública: ${valor}`))),
-      h('button', { class: 'btn btn-pequeno', type: 'button', onclick: () => { for (const [,, aplicar] of difere) aplicar(); divergencia.replaceChildren(); } }, 'Usar os dados da base pública'))] : []));
+      h('button', { class: 'btn btn-pequeno', type: 'button', onclick: () => { for (const [,, aplicar] of difere) aplicar(); preencherAliquotas(); divergencia.replaceChildren(); } }, 'Usar os dados da base pública'))] : []));
   };
   // CNPJ completo: razão social, município e enquadramento vêm da base pública.
   const consulta = consultaAutomatica(cnpj.entrada, {
@@ -174,7 +178,7 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
         if (d.enquadramento?.apuracao) { apuracao.entrada.value = d.enquadramento.apuracao; preenchido.apuracao = apuracao.entrada.value; }
         else if (preenchido.apuracao && apuracao.entrada.value === preenchido.apuracao) { apuracao.entrada.value = apuracaoInicial; preenchido.apuracao = null; }
       }
-      if (regime.entrada.value === '1' && cstPisCofins.entrada.value === '01' && !aliqPis.entrada.value && !aliqCofins.entrada.value) padroes.click();
+      preencherAliquotas();
       trocarSeAutomatico(email, 'email', d.email);
       trocarSeAutomatico(fone, 'fone', d.fone);
     },

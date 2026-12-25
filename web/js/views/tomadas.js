@@ -122,7 +122,7 @@ export async function lista(_, query) {
             ? h('p', { class: 'erro-campo', role: 'alert' }, `A busca automática parou porque o certificado ${dados.porProcuracao ? 'do escritório ' : ''}venceu em ${data(dados.certificadoVencidoEm)}. Envie o novo. `,
               h('a', { href: dados.porProcuracao ? '#/procurador' : '#/perfil' }, 'Enviar certificado'),
               s.sincronizadoEm ? ` Última busca: ${dataHora(s.sincronizadoEm)}.` : null)
-            : h('p', { class: 'suave' }, s.sincronizadoEm ? `Última busca: ${dataHora(s.sincronizadoEm)}${dados.porProcuracao ? ', por procuração' : ''}. O app busca sozinho de hora em hora.`
+            : h('p', { class: 'suave' }, s.sincronizadoEm ? `Última busca: ${dataHora(s.sincronizadoEm)}${dados.porProcuracao && s.certificadoAtual ? ', por procuração' : ''}. O app busca sozinho de hora em hora.`
           : `Ainda não buscamos as notas desta empresa${dados.porProcuracao ? ' (a busca usa o certificado do escritório, por procuração)' : ''}. A busca automática acontece de hora em hora, ou toque no botão acima.`))
         : dados.porProcuracao
           // Empresa por procuração: quem falta é o certificado do escritório, não o da empresa.

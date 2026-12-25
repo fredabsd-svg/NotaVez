@@ -33,10 +33,11 @@ const somente = (campos, o) => Object.fromEntries(campos.filter((c) => o?.[c] !=
 // O que de uma consulta guardada vale para o certificado que assina hoje (`atual`, o CPF/CNPJ dele; `d.certificado`, o de
 // quem consultou). Aceite só com o mesmo.
 // Recusa anterior à coluna (sem certificado anotado) continua à vista até a consulta seguinte: é o lado seguro.
+// Com recusa em aberto, o certificado anotado é o dela: o sucesso mais antigo pode ter sido de outro e não conta.
 export function respostaDoCertificado(d, atual) {
   const mesmo = !!atual && d.certificado === atual;
   const recusaVale = mesmo || !d.certificado;
-  return { sincronizadoEm: mesmo ? d.sincronizado_em : null, recusadaEm: recusaVale ? d.falha_em : null, falhaCifrada: d.falha_cifrada };
+  return { sincronizadoEm: mesmo && !d.falha_em ? d.sincronizado_em : null, recusadaEm: recusaVale ? d.falha_em : null, falhaCifrada: d.falha_cifrada };
 }
 
 export function criarRepositorio(db) {
