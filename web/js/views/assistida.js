@@ -1,7 +1,7 @@
 // Emitir pelo Emissor Nacional (site oficial, com usuário e senha ou gov.br), para
 // quem não tem certificado A1: o app mostra os dados na ordem das telas do site,
 // com botão de copiar, e depois recebe o XML da NFS-e emitida.
-import { h, aviso, icone, ICONES, copiarTexto } from '../ui.js';
+import { h, aviso, icone, ICONES, copiarTexto, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { rascunhoLocal, removerLocal } from '../store.js';
 import { salvarAgora } from '../rascunho.js';
@@ -16,14 +16,22 @@ export function botaoImportarXml({ notaId = null, texto = 'Enviar o XML da nota 
     arquivo.value = '';
     if (!f) return;
     botao.disabled = true;
+    limparAvisoErro();
     try {
-      const { nota, aviso: alerta } = await api('POST', '/api/notas/importar', { xml: await f.text(), ...(notaId ? { notaId } : {}) });
+      const corpo = { xml: await f.text(), ...(notaId ? { notaId } : {}) };
+      const resposta = await api('POST', '/api/notas/importar', corpo).catch((e) => {
+        // O XML é de outro cliente: só segue se a pessoa disser que é esse mesmo.
+        if (e.dados?.codigo !== 'TOMADOR_DIFERENTE') throw e;
+        return confirm(`${e.message}\n\nGuardar este XML neste rascunho mesmo assim?`) ? api('POST', '/api/notas/importar', { ...corpo, confirmar: true }) : null;
+      });
+      if (!resposta) return;
+      const { nota, aviso: alerta } = resposta;
       if (notaId) await removerLocal(notaId).catch(() => {});
       aviso(alerta || `NFS-e nº ${nota.nNfse || ''} guardada no histórico.`, alerta ? 15000 : undefined);
       ir(`/notas/${nota.id}`, { substituir: !!notaId });
     } catch (e) {
       if (e instanceof ErroApi && e.dados?.notaId) { aviso(e.message); ir(`/notas/${e.dados.notaId}`); return; }
-      aviso(e instanceof ErroApi && e.status === 0 ? 'Sem internet: envie o XML quando tiver conexão.' : e.message, 9000);
+      avisoErro(e instanceof ErroApi && e.status === 0 ? 'Sem internet: envie o XML quando tiver conexão.' : e.message);
     } finally { botao.disabled = false; }
   });
   return h('span', {}, botao, arquivo);

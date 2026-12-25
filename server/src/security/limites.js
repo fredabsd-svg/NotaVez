@@ -1,5 +1,6 @@
-import { createHash } from 'node:crypto';
 import { ErroApp } from '../util/erros.js';
+import { hashToken } from './cripto.js';
+import { chaveIdentificador } from './autenticacao.js';
 
 // Persistência no mesmo banco: limites sobrevivem a restart e são compartilhados
 // por processos que usam este banco. Não substitui proteção de volume no ingress.
@@ -11,7 +12,8 @@ export function criarLimites(db, { agora = Date.now } = {}) {
     // Vencidos saem de vez em quando (na primeira chamada deste processo e a cada 200): a contagem não depende disso.
     if (usos++ % 200 === 0) await db.run('DELETE FROM limites_requisicoes WHERE expira_em <= ?', instante).catch(() => {});
     // Nunca guarda e-mail ou IP literal nesta tabela temporária.
-    const hash = createHash('sha256').update(chave).digest('hex');
+    // Hash com a chave do servidor: um dump do banco não permite testar CPFs e e-mails até achar a linha.
+    const hash = hashToken(`limite:${chave}`);
     // Um comando só, atômico: pedidos simultâneos (até de contas diferentes) não disputam uma transação.
     const { quantidade } = await db.get(`INSERT INTO limites_requisicoes (chave, quantidade, expira_em) VALUES (?,1,?)
       ON CONFLICT (chave) DO UPDATE SET quantidade = CASE WHEN limites_requisicoes.expira_em <= ? THEN 1 ELSE limites_requisicoes.quantidade + 1 END,
@@ -30,7 +32,7 @@ export function criarLimites(db, { agora = Date.now } = {}) {
       const identificador = req.body?.usuario ?? req.body?.email;
       if (typeof identificador === 'string') {
         // Qualquer grafia do mesmo CPF/CNPJ conta como a mesma identidade.
-        const chave = identificador.includes('@') ? identificador.trim().toLowerCase() : identificador.toUpperCase().replace(/[^0-9A-Z]/g, '');
+        const chave = chaveIdentificador(identificador);
         if (rota.endsWith('/entrar')) {
           // Por identidade E IP: tentativas de outro lugar não trancam o dono. O teto global da
           // conta fica na autenticação, que conta só erros e isenta o aparelho do dono.

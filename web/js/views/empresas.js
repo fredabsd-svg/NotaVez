@@ -1,5 +1,5 @@
 // Lista de empresas da conta (escritórios cuidam de dezenas) e cadastro de nova empresa.
-import { h, campo, aviso, data, dataHora, icone, ICONES, plural } from '../ui.js';
+import { h, campo, aviso, dataHora, icone, ICONES, plural, dataDeInstante } from '../ui.js';
 import { avatarEmpresa, sinalDaEmpresa, precisaAtencao, filtrarEmpresas, lembrarLista } from '../trocar-empresa.js';
 import { api } from '../api.js';
 import { comCache } from '../store.js';
@@ -23,6 +23,12 @@ function marcadores(e) {
 }
 
 let todasEmTestes = false;
+
+// Resultado da última busca em todas as empresas. Na Vercel ele só vem na resposta do pedido (outra instância não o
+// conhece), então fica guardado aqui para a tela nova mostrar, só para quem pediu.
+let ultimaBusca = null; // { usuarioId, s }
+export function guardarBusca(s) { if (s?.terminadaEm && s.total) ultimaBusca = { usuarioId: estado.conta?.usuarioId, s }; }
+const buscaGuardada = () => (ultimaBusca && ultimaBusca.usuarioId === estado.conta?.usuarioId ? ultimaBusca.s : null);
 
 export async function lista(_, query) {
   const { empresas, producaoLiberada, procurador } = await comCache('empresas', () => api('GET', '/api/empresas'));
@@ -82,9 +88,9 @@ export async function lista(_, query) {
   const botaoLote = h('button', { class: 'btn btn-pequeno', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas de todas na Receita');
   function mostrarResultado(s) {
     if (!s.terminadaEm) return;
-    andamento.textContent = `Última busca em todas as empresas (${dataHora(s.terminadaEm)}): ${resumoDaBusca({ novas: s.tomadas, emitidas: s.emitidas, canceladas: s.canceladas })}${s.faltaram ? ` ${plural(s.faltaram, 'empresa ficou', 'empresas ficaram')} para a busca automática (de hora em hora), por causa do tempo.` : ''}`;
+    andamento.textContent = `Última busca em todas as empresas (${dataHora(s.terminadaEm)}): ${resumoDaBusca({ novas: s.tomadas, emitidas: s.emitidas, canceladas: s.canceladas, ilegiveis: s.ilegiveis, incompletas: s.incompletas })}${s.faltaram ? ` ${plural(s.faltaram, 'empresa ficou', 'empresas ficaram')} para a busca automática (de hora em hora), por causa do tempo.` : ''}`;
     falhas.replaceChildren(...(s.falhas.length ? [h('div', { class: 'cartao cartao-alerta' },
-      h('strong', {}, `${plural(s.falhas.length, 'empresa não pôde ser consultada', 'empresas não puderam ser consultadas')}:`),
+      h('strong', {}, `${plural(s.falharam ?? s.falhas.length, 'empresa não pôde ser consultada', 'empresas não puderam ser consultadas')}${s.falharam > s.falhas.length ? ` (a lista mostra as ${s.falhas.length} primeiras; o filtro "Precisam de atenção" mostra as recusadas)` : ''}:`),
       h('ul', {}, s.falhas.map((f) => h('li', {}, h('strong', {}, f.empresa), ': ', f.motivo))))] : []));
   }
   let acompanhando = false;
@@ -100,6 +106,7 @@ export async function lista(_, query) {
       }
       // Terminou com a tela aberta: recarrega a lista (pendências e contagens podem ter mudado).
       // Com a pessoa no meio de uma busca por nome, só o resultado aparece: o que ela digitou não se perde.
+      if (!s.emAndamento) guardarBusca(s);
       if (!s.emAndamento && document.body.contains(andamento)) {
         if (termo.trim()) mostrarResultado(s); else window.dispatchEvent(new HashChangeEvent('hashchange'));
       }
@@ -107,11 +114,13 @@ export async function lista(_, query) {
   }
   botaoLote.addEventListener('click', async () => {
     botaoLote.disabled = true;
+    // Na Vercel a resposta só chega no fim (pode levar minutos): a espera precisa de texto.
+    andamento.textContent = 'Consultando a Receita…';
     try {
       const s = await api('POST', '/api/empresas/sincronizar', {});
-      if (!s.total) { aviso('Nenhuma empresa com certificado válido para consultar a Receita.'); botaoLote.disabled = false; return; }
+      if (!s.total) { andamento.textContent = ''; aviso('Nenhuma empresa com certificado válido para consultar a Receita.'); botaoLote.disabled = false; return; }
       acompanhar(s);
-    } catch (e) { aviso(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message, 7000); botaoLote.disabled = false; }
+    } catch (e) { andamento.textContent = ''; aviso(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message, 7000); botaoLote.disabled = false; }
   });
   // O escritório trabalha por procuração: o certificado dele abre a tela, com quantas empresas o usam.
   const porProcuracao = empresas.filter((e) => e.porProcuracao).length;
@@ -121,7 +130,7 @@ export async function lista(_, query) {
       h('div', { class: 'item-corpo' },
         h('div', { class: 'item-titulo' }, 'Certificado do escritório (procuração)'),
         h('div', { class: 'item-sub' }, [
-          vencimento <= 0 ? `Venceu em ${data(procurador.validoAte)}: envie o novo` : `Válido até ${data(procurador.validoAte)}`,
+          vencimento <= 0 ? `Venceu em ${dataDeInstante(procurador.validoAte)}: envie o novo` : `Válido até ${dataDeInstante(procurador.validoAte)}`,
           empresas.length ? `${porProcuracao} de ${plural(empresas.length, 'empresa', 'empresas')} por procuração` : null,
         ].filter(Boolean).join(' · '))))
     : h('a', { class: 'item item-seta cartao-escritorio', href: '#/procurador' },
@@ -147,14 +156,22 @@ export async function lista(_, query) {
     passarParaProducao) : null;
 
   // Ao abrir a tela: retoma uma busca em andamento ou mostra o resultado da última.
-  if (comCertificado > 1 && navigator.onLine) api('GET', '/api/empresas/sincronizacao').then((s) => (s.emAndamento ? acompanhar(s) : mostrarResultado(s))).catch(() => {});
+  const guardada = buscaGuardada();
+  if (guardada) mostrarResultado(guardada);
+  if (comCertificado > 1 && navigator.onLine) {
+    api('GET', '/api/empresas/sincronizacao').then((s) => {
+      if (s.emAndamento) acompanhar(s);
+      // O servidor pode conhecer uma busca mais nova; uma mais antiga não troca a que está na tela.
+      else if (!guardada || s.terminadaEm > guardada.terminadaEm) mostrarResultado(s);
+    }).catch(() => {});
+  }
   const node = h('div', {},
     // Conta sem empresas: o escritório começa pelo certificado dele e depois cadastra as empresas.
     empresas.length ? cartaoEscritorio
       : h('section', { class: 'cartao' }, h('h2', { style: 'margin-top:0' }, 'Comece por aqui'),
         h('ol', { class: 'passos' },
           h('li', {}, h('strong', {}, 'Certificado do escritório. '), procurador
-            ? `Enviado: válido até ${data(procurador.validoAte)}.`
+            ? `Enviado: válido até ${dataDeInstante(procurador.validoAte)}.`
             : 'Envie uma única vez o certificado do escritório (ou do contador): ele emite e busca as notas de todas as empresas que concederam a procuração eletrônica NFS-e na Receita. ',
           procurador ? null : h('a', { class: 'btn btn-pequeno', href: '#/procurador' }, 'Enviar certificado do escritório')),
           h('li', {}, h('strong', {}, 'Empresas. '), 'Digite o CNPJ de cada empresa (ou cole a lista toda em "Cadastrar em lote"): buscamos razão social, município e enquadramento (MEI, Simples, Presumido ou Real) na Receita para você. ',
@@ -171,10 +188,10 @@ export async function lista(_, query) {
       class: 'chip', type: 'button', dataset: { foco: `filtro:${v}` }, 'aria-pressed': String(v === filtro),
       onclick: () => { location.replace(endereco(v)); },
     }, v === 'atencao' ? `${t} (${atencao})` : t))) : null,
-    comCertificado > 1 ? h('div', { class: 'cabecalho-acoes' }, andamento, botaoLote) : null,
+    comCertificado > 1 || guardada ? h('div', { class: 'cabecalho-acoes' }, andamento, comCertificado > 1 ? botaoLote : null) : null,
     falhas,
     ul,
-    h('h3', {}, 'Conta'),
+    h('h2', { class: 'secao' }, 'Conta'),
     h('a', { class: 'item item-seta', href: '#/conta' }, h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, 'Minha conta'),
       h('div', { class: 'item-sub' }, estado.conta?.documentoFormatado || estado.conta?.email || ''))),
     h('button', { class: 'btn btn-texto', type: 'button', onclick: sair }, 'Sair da conta'));
@@ -182,13 +199,12 @@ export async function lista(_, query) {
 }
 
 export async function nova() {
-  const [{ producaoLiberada, ambientePadrao }, procurador] = await Promise.all([
-    api('GET', '/api/perfil').catch(() => ({ producaoLiberada: false })),
-    api('GET', '/api/procurador').catch(() => null),
-  ]);
+  // Sem estas respostas, não dá para cadastrar: chutar "testes" faria a empresa nascer emitindo nota sem validade, e
+  // esconderia a procuração. A falha leva à tela com "Tentar de novo".
+  const [{ producaoLiberada, ambientePadrao }, procurador] = await Promise.all([api('GET', '/api/perfil'), api('GET', '/api/procurador')]);
   // Escritório com certificado: a empresa nova já nasce por procuração (é como o escritório trabalha);
   // quem tiver o certificado A1 da própria empresa desmarca.
-  const porProcuracao = procurador?.certificado ? h('input', { type: 'checkbox', id: 'nova-por-procuracao', checked: true }) : null;
+  const porProcuracao = procurador.certificado ? h('input', { type: 'checkbox', id: 'nova-por-procuracao', checked: true }) : null;
   const form = formularioEmpresa({
     producaoLiberada, ambientePadrao, textoBotao: 'Cadastrar empresa',
     salvarDados: async (corpo) => {
@@ -209,10 +225,10 @@ export async function nova() {
         h('span', {}, h('strong', {}, 'Usar o certificado do escritório (procuração eletrônica)'),
           h('span', { class: 'ajuda' }, 'Para empresas que concederam a procuração NFS-e ao escritório no Portal de Serviços da Receita. Sem marcar, a empresa precisa do próprio certificado A1.')))
         // Sem o certificado do escritório, a procuração começa por ele.
-        : procurador ? h('div', { class: 'cartao' },
+        : h('div', { class: 'cartao' },
           h('strong', {}, 'Vai atender esta empresa por procuração?'),
           h('p', { class: 'suave' }, 'Envie antes o certificado do escritório (ou do contador): as empresas já nascem prontas para emitir e buscar notas, sem o certificado de cada uma.'),
-          h('a', { class: 'btn btn-pequeno', href: '#/procurador' }, 'Enviar certificado do escritório')) : null,
+          h('a', { class: 'btn btn-pequeno', href: '#/procurador' }, 'Enviar certificado do escritório')),
       form),
   };
 }

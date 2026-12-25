@@ -39,7 +39,8 @@ const F = { rotulo: 'Helvetica-Bold', conteudo: 'Helvetica' };
 // ---------- leitura do XML ----------
 
 export function lerXmlNfse(xml) {
-  const p = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, trimValues: true });
+  // htmlEntities: sem isso as referências numéricas (&#xE7;, &#195;) saem literais no PDF. O mesmo nos demais parsers.
+  const p = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, trimValues: true, htmlEntities: true });
   const inf = p.parse(xml)?.NFSe?.infNFSe;
   if (!inf) throw new Error('XML sem NFSe/infNFSe: não é uma NFS-e.');
   return inf;
@@ -433,7 +434,8 @@ export async function gerarDanfse(xml, { marcaDagua = null } = {}) {
   doc.font(F.conteudo).fontSize(7);
   const medir = (texto) => (doc.heightOfString(texto, { width: (LARG - 0.16) * CM, lineGap: 0.4 }) / CM) + 0.40;
   const precisaInfo = medir(`${c.informacoes.texto}\n${c.informacoes.totais}`) + 0.1;
-  const minInfo = Math.min(Math.max(precisaInfo, 1.2), livre - LINHA);
+  // Informações longas não espremem a descrição: ela fica com o que precisa, até metade do espaço.
+  const minInfo = Math.min(Math.max(precisaInfo, 1.2), Math.max(livre - Math.min(medir(s.descricao), livre / 2), 1.2), livre - LINHA);
   let alturaDescricao = Math.max(LINHA, Math.min(medir(s.descricao), livre - minInfo));
   const alturaInfo = livre - alturaDescricao;
 

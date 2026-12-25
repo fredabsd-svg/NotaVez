@@ -59,7 +59,7 @@ test('sem a ACBr configurada no servidor: a tela explica e a ativação é recus
   assert.equal(e.integracaoConfigurada, false);
   assert.ok(e.pendencias.some((p) => p.id === 'servidor'));
   assert.deepEqual(e.prazos, { conclusivaDias: 90, cienciaDias: 10 });
-  const r = await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, ambiente: 'producao', intervaloHoras: 24 });
+  const r = await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, aceiteAcbr: true, ambiente: 'producao', intervaloHoras: 24 });
   assert.equal(r.status, 422);
   assert.equal(acbr.estado.chamadas.length, 0, 'nada foi pedido à ACBr');
 });
@@ -83,7 +83,7 @@ test('ativação: cadastra a empresa na ACBr, envia o certificado uma vez e conf
   comAcbr();
   api = await contaPronta('nfe@exemplo.com');
   const antes = acbr.estado.tokens;
-  const r = await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, ambiente: 'producao', cienciaAutomatica: false, intervaloHoras: 24 });
+  const r = await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, aceiteAcbr: true, ambiente: 'producao', cienciaAutomatica: false, intervaloHoras: 24 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.estado.ativa, true);
   assert.equal(r.body.estado.email, 'contato@empresa-teste.example', 'e-mail da base pública do CNPJ');
@@ -96,7 +96,7 @@ test('ativação: cadastra a empresa na ACBr, envia o certificado uma vez e conf
   // Salvar de novo não reenvia o certificado (o mesmo já está na ACBr) e não pede outro token.
   const envios = () => acbr.estado.chamadas.filter((c) => c.caminho.endsWith('/certificado')).length;
   const antesEnvios = envios();
-  assert.equal((await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, ambiente: 'producao', cienciaAutomatica: false, intervaloHoras: 12 })).status, 200);
+  assert.equal((await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, aceiteAcbr: true, ambiente: 'producao', cienciaAutomatica: false, intervaloHoras: 12 })).status, 200);
   assert.equal(envios(), antesEnvios);
   assert.equal(acbr.estado.tokens - antes, 1, 'um só token para tudo (a ACBr limita a 4 por hora)');
 });
@@ -253,7 +253,7 @@ test('rodada automática (de hora em hora) lê todas as empresas ativas; outra c
   assert.equal((await outro('GET', `/api/nfe/recebidas/${ids.doc}`)).status, 404);
   assert.equal((await outro('GET', `/api/nfe/documentos/${ids.doc}/xml`)).status, 404);
   // O mesmo CNPJ não pode ficar ativo em duas contas (a conta ACBr do servidor é uma só).
-  const dup = await outro('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, ambiente: 'producao', intervaloHoras: 24 });
+  const dup = await outro('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, aceiteAcbr: true, ambiente: 'producao', intervaloHoras: 24 });
   assert.equal(dup.status, 409);
 });
 

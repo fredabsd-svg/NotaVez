@@ -58,7 +58,7 @@
 | **Funciona sem internet** | Prepara a nota offline como rascunho e avisa que ela **ainda não foi emitida**. |
 | **Assistente fiscal com IA** | Um chat que já conhece os parâmetros do emissor (empresa, regime, alíquotas, certificado, clientes, serviços, faturamento) e tem no System Prompt as regras da NFS-e Nacional, ISS, Simples, MEI, Presumido/Real, retenções e IBS/CBS. Ele **emite a nota sozinho** pelas mesmas regras e máquina de estados das telas: por padrão mostra o resumo com o botão "Emitir agora"; o modo autônomo envia direto. Funciona com Anthropic, OpenAI, xAI (Grok), OpenRouter, DeepSeek, Qwen, Kimi, GLM, MiniMax, Doubao, ERNIE, StepFun e qualquer API compatível com OpenAI. [Detalhes](#assistente-de-ia) |
 | **Backup e restauração** | Conta › Backup e Restauração: um arquivo `.nsbackup` cifrado com a sua senha (AES-256-GCM) com tudo da conta, conferido pelo servidor e pelo aparelho antes de dizer "pronto". A restauração confere o arquivo, guarda um backup de segurança do estado atual e troca os dados numa operação única que se desfaz sozinha se algo falhar. [Detalhes](docs/10-backup-e-restauracao.md) |
-| **Dados protegidos** | Não pede nem guarda a senha gov.br. Certificado A1, CPF, CNPJ e dados dos clientes ficam cifrados (AES-256-GCM), e toda operação fica registrada. |
+| **Dados protegidos** | Não pede nem guarda a senha gov.br. Certificado A1, CPF, CNPJ e dados dos clientes ficam cifrados (AES-256-GCM), e toda operação fica registrada. O nome da empresa é gravado como foi informado: se a razão social traz o CPF (MEI antigo), ele aparece nesse nome. |
 
 ## Para quem
 
@@ -78,7 +78,7 @@ Em **Assistente › Configurar**, cada conta escolhe o provedor, o modelo e info
 - **Ao vivo:** a resposta é transmitida (Server-Sent Events) enquanto é escrita: o resumo do raciocínio, cada consulta com o que foi procurado e encontrado, e o texto. **Parar** interrompe entre um passo e outro (um envio à Receita em curso termina). Fechou o app no meio? A resposta termina no servidor e aparece ao voltar.
 - **Conversas por empresa:** cada conversa pertence à empresa em que começou, e o histórico mostra só as da empresa aberta. Com outra empresa aberta, o servidor recusa a mensagem, para nada sair pela empresa errada.
 - **Provedores:** Anthropic pela SDK oficial (`@anthropic-ai/sdk`, com cache do prompt fixo, raciocínio devolvido intacto e fallback do servidor nos modelos que aceitam); os demais pelo formato Chat Completions da OpenAI. "Outro compatível com OpenAI" aceita um endereço próprio, só `https` e servidor público.
-- **Padrão da instalação (opcional):** `NOTAVEZ_IA_PROVEDOR`, `NOTAVEZ_IA_MODELO`, `NOTAVEZ_IA_CHAVE` e `NOTAVEZ_IA_BASE_URL` servem às contas que não configuraram a própria chave.
+- **Padrão da instalação (opcional):** `NOTAVEZ_IA_PROVEDOR`, `NOTAVEZ_IA_MODELO`, `NOTAVEZ_IA_CHAVE` e `NOTAVEZ_IA_BASE_URL` servem às contas que não configuraram a própria chave. Como o cadastro é aberto, cada uma dessas contas tem um teto de pedidos por dia: `NOTAVEZ_IA_COTA_DIARIA` (padrão 100; 0 = a chave do servidor não é usada).
 
 > [!NOTE]
 > As mensagens e os dados que o assistente consulta (nomes, CPF/CNPJ, valores) são enviados ao provedor escolhido. As conversas ficam cifradas no banco (AES-256-GCM); ficam guardadas as 50 mais recentes de cada empresa.
@@ -123,7 +123,7 @@ O repositório já vem pronto para a Vercel (`vercel.json`): o PWA (`web/`) sai 
 2. No projeto, em **Storage › Create Database › Neon**, crie o banco e ligue-o ao projeto. Isso cria a variável `DATABASE_URL`.
 3. Em **Settings › Environment Variables**, para *Production*:
    - `NOTAVEZ_MASTER_KEY` (**obrigatória**): 32 bytes em base64, gerados uma única vez com `npm run gerar-chave` (na pasta `server`) ou `openssl rand -base64 32`. Ela cifra certificados A1, CPF/CNPJ, clientes, notas e chaves de IA. **Guarde uma cópia num cofre**: sem ela, os dados do banco não podem ser lidos; nunca a troque num banco em uso.
-   - `CRON_SECRET` (recomendada): um texto longo e aleatório. Protege as tarefas agendadas (verificar notas pendentes e buscar notas na Receita).
+   - `CRON_SECRET` (**obrigatória**): um texto longo e aleatório. É a senha das tarefas agendadas: **sem ela nenhuma roda** (verificar notas pendentes, buscar notas na Receita, ler as NF-e recebidas e copiar para o OneDrive); os registros mostram só erro 401.
    - Opcionais: `NOTAVEZ_PRODUCAO_LIBERADA=0` para um servidor só de ensaio (ambiente de testes da Receita); `NOTAVEZ_IA_PROVEDOR`, `NOTAVEZ_IA_MODELO` e `NOTAVEZ_IA_CHAVE` para um assistente de IA padrão; as do gov.br e da recuperação de senha por e-mail (veja `ops/notavez.env.example`).
 4. Faça um novo deploy (**Deployments › Redeploy**). O build de produção cria e atualiza as tabelas no Neon (`server/scripts/migrar.mjs`). Os deploys de pré-visualização **não** mexem no banco: como eles usam o mesmo `DATABASE_URL` da produção por padrão, ligue a eles um banco separado (variável `DATABASE_URL` só para *Preview*) e, nele, `NOTAVEZ_MIGRAR_PREVIEW=1`.
 5. Abra o endereço do projeto (ex.: `https://nota-sem-stress.vercel.app`), crie a conta e siga o roteiro do escritório abaixo.
@@ -132,7 +132,7 @@ O repositório já vem pronto para a Vercel (`vercel.json`): o PWA (`web/`) sai 
 > Na Vercel a produção é o padrão: **as notas emitidas são notas fiscais de verdade**. Comece por "Conferir todas na Receita" (só leitura) e acompanhe a primeira emissão de cada regime.
 
 **O que muda na Vercel em relação a um servidor próprio**
-- **Tarefas agendadas** (`crons` no `vercel.json`): a busca na Receita das notas emitidas e tomadas de todas as empresas roda **de hora em hora** — são 24 agendamentos diários (um por hora), porque no plano gratuito (Hobby) cada agendamento roda uma vez por dia, em qualquer minuto da hora marcada. A fila anda em rodízio (quem está há mais tempo sem consulta vai primeiro), pula empresa consultada há menos de 30 minutos e para antes do tempo máximo da função; o que faltar fica para a hora seguinte. A verificação de notas pendentes roda uma vez por dia; uma nota pendente também se resolve na hora pelo botão "Verificar situação". Num servidor contínuo (`npm start`), a busca roda de hora em hora sozinha (`NOTAVEZ_SINCRONIZACAO_HORAS`).
+- **Tarefas agendadas** (`crons` no `vercel.json`): a busca na Receita das notas emitidas e tomadas de todas as empresas roda **de hora em hora** — são 24 agendamentos diários (um por hora), porque no plano gratuito (Hobby) cada agendamento roda uma vez por dia, em qualquer minuto da hora marcada. A fila anda em rodízio (quem está há mais tempo sem consulta vai primeiro), pula empresa consultada há menos de 30 minutos e para antes do tempo máximo da função; o que faltar fica para a hora seguinte. A verificação de notas pendentes roda junto, de hora em hora (e há um agendamento diário só dela); uma nota pendente também se resolve na hora pelo botão "Verificar situação". Num servidor contínuo (`npm start`), a busca roda de hora em hora sozinha (`NOTAVEZ_SINCRONIZACAO_HORAS`).
 - **"Conferir todas na Receita"** responde quando a busca termina (a função tem até 300 s). Com muitas empresas, o que não couber fica para a tarefa agendada.
 - **Backup:** o Neon guarda o histórico e restaura o banco num ponto do tempo pelo painel. Para uma cópia própria: `DATABASE_URL=... node server/scripts/backup.mjs /pasta/nova` (os dados saem cifrados; a chave mestra fica fora).
 
@@ -140,7 +140,12 @@ O repositório já vem pronto para a Vercel (`vercel.json`): o PWA (`web/`) sai 
 <summary><strong>Colocar em produção num servidor próprio</strong></summary>
 
 ```bash
-export NOTAVEZ_MASTER_KEY=$(npm run -s gerar-chave)   # guarde num cofre/KMS; protege certificados e dados
+cd server
+npm ci --omit=dev
+# Só na primeira instalação: gera a chave mestra num arquivo que só você lê (nunca sobrescreve um que já existe).
+(umask 077; set -C; npm run -s gerar-chave > ~/.notavez-chave)
+# Guarde uma cópia do conteúdo num cofre e NUNCA gere outra: sem esta chave, o que está no banco não abre mais.
+export NOTAVEZ_MASTER_KEY=$(cat ~/.notavez-chave)    # em todas as subidas
 export DATABASE_URL=postgres://usuario:senha@servidor/notavez   # ou, sem Postgres: NOTAVEZ_DB=/dados/banco (PGlite numa pasta)
 npm start                                             # produção: as notas emitidas são notas fiscais de verdade
 # Servidor só de ensaio, no ambiente de testes da Receita (produção restrita):

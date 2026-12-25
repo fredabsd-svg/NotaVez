@@ -5,6 +5,9 @@
 process.env.NOTAVEZ_DEV = '1';
 process.env.NOTAVEZ_DEMO = '1';
 process.env.NOTAVEZ_ESPERA_REENVIO_MS ??= '5000';
+// A demonstração grava contas e empresas fictícias: nunca no banco do app, mesmo com DATABASE_URL no terminal.
+if (process.env.DATABASE_URL) console.warn('DATABASE_URL ignorada: a demonstração usa só o banco da própria pasta de dados.');
+delete process.env.DATABASE_URL;
 
 const { writeFileSync, readFileSync, existsSync, mkdirSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
@@ -20,8 +23,10 @@ if (!process.env.NOTAVEZ_MASTER_KEY) {
   if (!existsSync(arquivoChave)) writeFileSync(arquivoChave, randomBytes(32).toString('base64'), { mode: 0o600 });
   process.env.NOTAVEZ_MASTER_KEY = readFileSync(arquivoChave, 'utf8').trim();
 }
-// Banco Postgres embutido (PGlite) numa pasta: continua depois de reiniciar.
-process.env.NOTAVEZ_DB ??= join(pastaDados, 'banco');
+// Banco Postgres embutido (PGlite) numa pasta: continua depois de reiniciar. Um NOTAVEZ_DB do terminal é o banco
+// do app num servidor próprio: não vale aqui (para mudar a pasta da demonstração, NOTAVEZ_DEMO_DADOS).
+if (process.env.NOTAVEZ_DB && process.env.NOTAVEZ_DB !== ':memory:') console.warn('NOTAVEZ_DB ignorada: a demonstração usa só o banco da própria pasta de dados.');
+if (process.env.NOTAVEZ_DB !== ':memory:') process.env.NOTAVEZ_DB = join(pastaDados, 'banco');
 const { gerarCertificadoTeste } = await import('../test/apoio/certificado-teste.js');
 const { iniciarSefinSimulada } = await import('../test/apoio/sefin-simulada.js');
 const { criarApp } = await import('../src/app.js');

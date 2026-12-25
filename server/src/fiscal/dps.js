@@ -28,6 +28,8 @@ export function dataHoraBrasilia(d = new Date(), recuoMs = 60_000) {
   return `${t.toISOString().slice(0, 19)}-03:00`;
 }
 export const hojeBrasilia = (d = new Date()) => new Date(d.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
+// Dia de um instante no horário de Brasília (cortar o texto em UTC daria o dia seguinte à noite). Data pura fica como está.
+export const diaBrasilia = (iso) => (/T/.test(String(iso || '')) && !Number.isNaN(Date.parse(iso)) ? hojeBrasilia(new Date(iso)) : String(iso || '').slice(0, 10));
 
 export const formatarValor = (v) => Number(v).toFixed(2);
 

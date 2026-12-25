@@ -138,7 +138,7 @@ export function roteiroEmissor({ prestador, nota, validacao }) {
 }
 
 // ---------- Importação do XML emitido no Emissor Nacional ----------
-const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false });
+const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, htmlEntities: true });
 const txt = (v) => (v === undefined || v === null ? null : String(typeof v === 'object' ? v['#text'] ?? '' : v).trim() || null);
 const docDe = (o) => (o?.CNPJ ? { tipo: 'CNPJ', documento: txt(o.CNPJ) } : o?.CPF ? { tipo: 'CPF', documento: txt(o.CPF) } : null);
 
@@ -278,7 +278,7 @@ export async function lerNfseImportada(xml, { exigirAssinatura = true, fonteOfic
   }
   const assinatura = assinaturaNfse(xml, chave);
   if (!fonteOficial && assinatura.presente && !assinatura.valida) throw new ErroApp(422, 'A assinatura deste XML não confere: o arquivo foi alterado depois de emitido. Baixe de novo no Emissor Nacional.');
-  if (!fonteOficial && !assinatura.presente && exigirAssinatura) throw new ErroApp(422, 'Este XML não tem a assinatura da Receita. Baixe o XML da nota emitida no Emissor Nacional (não o da DPS).');
+  if (!fonteOficial && !assinatura.presente && exigirAssinatura) throw new ErroApp(422, 'Este XML não está assinado. Baixe o XML da nota emitida no Emissor Nacional (não o da DPS).');
 
   const toma = dps.toma || {};
   const tomDoc = docDe(toma);

@@ -1,7 +1,7 @@
 // Troca rápida de empresa: um painel sobre a tela atual (clique na empresa aberta ou Ctrl/⌘ + K).
 // A lista abre na hora com a última cópia em memória e se atualiza por trás. A pessoa continua na
 // mesma área (e no mesmo período) em que estava: Notas de novembro de uma → Notas de novembro da outra.
-import { h, aviso, data, icone, iniciais, plural, semAcento } from './ui.js';
+import { h, aviso, icone, iniciais, plural, semAcento, dataDeInstante } from './ui.js';
 import { api } from './api.js';
 import { comCache } from './store.js';
 import { estado, entrarNaEmpresa, cancelarTroca, empresasRecentes, destinoDaTroca } from './app.js';
@@ -13,7 +13,9 @@ export const avatarEmpresa = (e, classe = '') => h('span', { class: `avatar-empr
 // ----- situação de uma empresa em uma etiqueta: só o mais urgente -----
 const MES = 30 * 86400_000;
 export const venceEmBreve = (e) => !!e.certificadoValidoAte && !e.certificadoVencido && new Date(e.certificadoValidoAte) - Date.now() < MES;
-export const precisaAtencao = (e) => e.pendentes > 0 || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm || venceEmBreve(e);
+// Certificado próprio de quem emite por procuração, usado só na NF-e.
+const nfeVencendo = (e) => !!e.certificadoNfeValidoAte && new Date(e.certificadoNfeValidoAte) - Date.now() < MES;
+export const precisaAtencao = (e) => e.pendentes > 0 || e.rejeitadas > 0 || nfeVencendo(e) || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm || venceEmBreve(e);
 export function sinalDaEmpresa(e) {
   if (e.pendentes) return [plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'marcador-alerta'];
   if (e.certificadoVencido) return ['Certificado vencido', 'marcador-erro'];
@@ -21,7 +23,10 @@ export function sinalDaEmpresa(e) {
   if (e.consultaRecusadaEm) return [e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita', 'marcador-erro'];
   // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
   if (!e.certificadoValidoAte) return [e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'marcador-alerta'];
-  if (venceEmBreve(e)) return [`Certificado vence ${data(e.certificadoValidoAte)}`, 'marcador-alerta'];
+  if (e.rejeitadas) return [plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas'), 'marcador-erro'];
+  if (venceEmBreve(e)) return [`Certificado vence ${dataDeInstante(e.certificadoValidoAte)}`, 'marcador-alerta'];
+  if (e.certificadoNfeVencido) return ['Certificado da NF-e vencido', 'marcador-erro'];
+  if (nfeVencendo(e)) return [`Certificado da NF-e vence ${dataDeInstante(e.certificadoNfeValidoAte)}`, 'marcador-alerta'];
   return null;
 }
 
@@ -31,11 +36,18 @@ export function filtrarEmpresas(empresas, termo) {
   if (!t) return empresas;
   const dig = t.replace(/[^0-9a-z]/g, '');
   const palavras = t.split(/\s+/);
-  return empresas.filter((e) => {
-    const texto = `${semAcento(e.nome)} ${semAcento(e.municipio?.nome)}`;
-    return palavras.every((p) => texto.includes(p))
-      || (dig.length >= 3 && /\d/.test(dig) && semAcento(e.documentoFormatado).replace(/[^0-9a-z]/g, '').includes(dig));
-  });
+  // Quem casa pelo nome ou pelo CNPJ vem antes de quem só casa com a ajuda da cidade: o Enter abre a primeira, e
+  // "oficina sao" não pode abrir a OFICINA BOA VISTA só porque ela fica em São Paulo. Em cada grupo, a ordem recebida.
+  const peloNome = [];
+  const pelaCidade = [];
+  for (const e of empresas) {
+    const nome = semAcento(e.nome);
+    const texto = `${nome} ${semAcento(e.municipio?.nome)}`;
+    if (palavras.every((p) => nome.includes(p))
+      || (dig.length >= 3 && /\d/.test(dig) && semAcento(e.documentoFormatado).replace(/[^0-9a-z]/g, '').includes(dig))) peloNome.push(e);
+    else if (palavras.every((p) => texto.includes(p))) pelaCidade.push(e);
+  }
+  return [...peloNome, ...pelaCidade];
 }
 
 // ----- lista em memória, por conta -----

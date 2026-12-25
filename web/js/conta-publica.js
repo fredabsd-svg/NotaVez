@@ -4,10 +4,14 @@ async function requisitar(metodo, url, corpo, identidade) {
   const r = await fetch(url, { method: metodo, credentials: 'same-origin', headers: {
     Accept: 'application/json', ...(identidade ? { 'X-NotaVez-Usuario': identidade.usuarioId, 'X-NotaVez-Prestador': identidade.prestadorId || '' } : {}), ...(metodo !== 'GET' ? { 'Content-Type': 'application/json', 'X-NotaVez': '1' } : {}),
   }, body: corpo === undefined ? undefined : JSON.stringify(corpo) });
-  const dados = await r.json();
-  if (!r.ok) throw new Error(dados.erro || 'Não foi possível concluir.');
+  // Falha da hospedagem (502, 504) não vem em JSON: sem isto, a tela mostrava um erro técnico em inglês.
+  const dados = await r.json().catch(() => null);
+  if (!r.ok || !dados) {
+    throw Object.assign(new Error(dados?.erro || 'O servidor não respondeu como esperado. Não foi possível confirmar o que aconteceu. Aguarde alguns minutos e confira antes de repetir.'), { status: r.status });
+  }
   return dados;
 }
+const DEPOIS_DE_REDEFINIR = 'Por segurança, a emissão automática pelo assistente fica desligada e um provedor de IA com endereço próprio, se houvesse, é apagado. Em Conta, confira o e-mail de envio e o OneDrive conectados.';
 function configurarForm(id, acao) {
   const form = document.getElementById(id);
   if (!form) return;
@@ -19,15 +23,27 @@ function configurarForm(id, acao) {
     resultado.textContent = 'Aguarde…';
     try { await acao(form, resultado); }
     catch (err) { resultado.textContent = err instanceof TypeError ? 'Sem conexão. Tente novamente quando estiver online.' : err.message; }
-    finally { botao.disabled = false; }
+    finally {
+      botao.disabled = false;
+      // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+      if (document.activeElement === document.body) botao.focus();
+    }
   });
 }
 configurarForm('excluir-conta', async (form, resultado) => {
   // Não usa sessão anterior: a identidade é sempre a do e-mail informado.
-  const entrada = await requisitar('POST', '/api/conta/entrar', { email: form.elements.email.value, senha: form.elements.senha.value });
-  const conta = await requisitar('GET', '/api/conta');
-  if (conta.usuarioId !== entrada.usuarioId) throw new Error('A conta mudou em outra aba. Confirme novamente o e-mail da conta que deseja excluir.');
-  await requisitar('DELETE', '/api/conta', { senha: form.elements.senha.value }, conta);
+  // Sessão curta, só para excluir: se a exclusão não sair, ela é encerrada e não fica aberta neste navegador.
+  const entrada = await requisitar('POST', '/api/conta/entrar', { email: form.elements.email.value, senha: form.elements.senha.value, lembrar: false });
+  let conta;
+  let excluida = false;
+  try {
+    conta = await requisitar('GET', '/api/conta');
+    if (conta.usuarioId !== entrada.usuarioId) throw new Error('A conta mudou em outra aba. Confirme novamente o e-mail da conta que deseja excluir.');
+    await requisitar('DELETE', '/api/conta', { senha: form.elements.senha.value }, conta);
+    excluida = true;
+  } finally {
+    if (!excluida) await requisitar('POST', '/api/conta/sair', {}).catch(() => {});
+  }
   form.elements.senha.value = '';
   form.hidden = true;
   try {
@@ -43,14 +59,16 @@ configurarForm('redefinir-codigo', async (form, resultado) => {
   form.reset();
   document.getElementById('secao-codigo').hidden = true;
   document.getElementById('secao-email').hidden = true;
-  resultado.textContent = 'Senha alterada. Entre no aplicativo com a nova senha.';
+  resultado.textContent = `Senha alterada. Entre no aplicativo com a nova senha. ${DEPOIS_DE_REDEFINIR}`;
   if (r.codigoRecuperacao) {
     document.getElementById('novo-codigo').textContent = r.codigoRecuperacao;
     document.getElementById('codigo-novo').hidden = false;
   }
 });
 document.getElementById('copiar-codigo')?.addEventListener('click', async (e) => {
-  try { await navigator.clipboard.writeText(document.getElementById('novo-codigo').textContent); e.currentTarget.textContent = 'Copiado ✓'; } catch { /* sem área de transferência */ }
+  const botao = e.currentTarget; // depois do await, currentTarget já é null
+  try { await navigator.clipboard.writeText(document.getElementById('novo-codigo').textContent); botao.textContent = 'Copiado ✓'; }
+  catch { document.getElementById('resultado').textContent = 'Não foi possível copiar. Selecione o código e copie, ou anote.'; }
 });
 // Como este servidor entrega o link: e-mail, terminal (computador local) ou não entrega.
 if (document.getElementById('secao-email')) {
@@ -81,7 +99,7 @@ configurarForm('redefinir-senha', async (form, resultado) => {
   token = null;
   form.reset();
   form.hidden = true;
-  resultado.textContent = 'Senha alterada. Entre novamente no aplicativo com a nova senha.';
+  resultado.textContent = `Senha alterada. Entre novamente no aplicativo com a nova senha. O código de recuperação antigo deixou de valer: gere outro em Conta. ${DEPOIS_DE_REDEFINIR}`;
 });
 if (document.getElementById('configuracao')) {
   requisitar('GET', '/api/conta/transparencia').then((dados) => {

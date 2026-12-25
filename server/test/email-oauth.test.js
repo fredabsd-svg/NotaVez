@@ -277,6 +277,9 @@ test('Entrar com a Microsoft: envio pelo Microsoft Graph (não depende do SMTP a
 });
 
 test('desconectar e trocar de forma de envio: o acesso do Google é revogado; preferências valem para qualquer forma', async () => {
+  // Os testes anteriores deixaram outra conta do app na mesma caixa Google, e aí o token não pode ser revogado
+  // (auditoria-email.test.js cobre esse caso): aqui a conta fica sozinha.
+  await app.ctx.db.run('DELETE FROM email_config');
   const { api } = await contaComNota('troca@exemplo.test');
   await conectar(api, 'google');
   // Preferências da conta conectada (nome do remetente, responder para, cópia).

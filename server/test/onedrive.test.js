@@ -171,7 +171,7 @@ test('copia XML e PDF por empresa › tipo › mês: NFS-e prestada, NFS-e tomad
     iss_retido, situacao, xml_cifrado, baixada_em) VALUES ('tomada-1', ?, 'producao', 1, ?, ?, ?, '77', ?, ?, '500.00', 0, 'normal', ?, ?)`,
   prestadorId, cifrar(chaveTomada), indiceCego(chaveTomada), cifrar({ emitente: { nome: 'Fornecedor' } }), `${mes}-05`, new Date().toISOString(), cifrar(xml), new Date().toISOString());
   // NF-e de entrada: busca ativada, uma com Ciência (completa: XML + DANFE) e uma só com o resumo (só o XML).
-  assert.equal((await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, ambiente: 'producao', intervaloHoras: 24 })).status, 200);
+  assert.equal((await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, aceiteAcbr: true, ambiente: 'producao', intervaloHoras: 24 })).status, 200);
   const r1 = acbr.novaNota(CNPJ, { numero: 501, nome: 'ATACADO X', emitidaEm: `${mes}-10T12:00:00Z`, autorizadaEm: `${mes}-10T13:00:00Z` });
   acbr.novaNota(CNPJ, { numero: 502, nome: 'ATACADO Y', emitidaEm: `${mes}-11T12:00:00Z`, autorizadaEm: `${mes}-11T13:00:00Z` });
   await api('POST', '/api/nfe/recebidas/atualizar', {});

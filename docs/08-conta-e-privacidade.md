@@ -10,9 +10,11 @@ Alterações exigem `X-NotaVez: 1`, mesma origem e cookie HttpOnly. A API tem no
 | DELETE `/api/conta` | sessão + senha atual | `{senha}`; `200 {ok:true}`; `401` senha incorreta; `409 CONTA_COM_EMISSAO_PENDENTE` com `notaId` |
 | POST `/api/conta/recuperar` | público | `{email}`; mensagem genérica; `503` sem entrega; não retorna token |
 | POST `/api/conta/redefinir` | público | `{token, senha}`; revoga sessões/tokens; `422` inválido, expirado ou usado |
+| POST `/api/conta/senha` | sessão | `{senhaAtual, senhaNova}`; encerra as outras sessões e devolve um código de recuperação novo |
+| GET/DELETE `/api/conta/sessoes`, DELETE `/api/conta/sessoes/:id` | sessão | lista (sem IP) e encerra sessões abertas |
 | GET `/api/conta/transparencia` | público | `{responsavel, contatoPrivacidade, retencao, configurada}` |
 
-As tabelas `recuperacoes_senha` e `limites_conta` fazem parte do esquema (`server/src/db/schema.sql`). Tokens contêm 32 bytes aleatórios e apenas HMAC é persistido, TTL padrão 30 minutos (opção `recuperacaoTtlMs`, até 24 horas). Nova solicitação invalida token anterior. Limites por identidade/IP persistem no SQLite e expiram em 15 minutos. A chave mestra precisa ser estável entre processos/reinícios.
+As tabelas `recuperacoes_senha` e `limites_conta` fazem parte do esquema (`server/src/db/schema.sql`). Tokens contêm 32 bytes aleatórios e apenas HMAC é persistido, TTL padrão 30 minutos (opção `recuperacaoTtlMs`, até 24 horas). Nova solicitação invalida token anterior. Limites por identidade/IP persistem no banco (PostgreSQL) e expiram em 15 minutos. A chave mestra precisa ser estável entre processos/reinícios.
 
 ## Acesso: usuário e senha, primeiro acesso e gov.br
 
@@ -47,7 +49,7 @@ Falha de entrega invalida token e mantém resposta genérica para não revelar e
 
 ## Uso do certificado nas buscas na Receita
 
-O certificado guardado (da empresa ou do escritório, por procuração) também **lê** o Ambiente de Dados Nacional: notas tomadas, notas que a empresa emitiu fora do app e cancelamentos. A leitura acontece quando a pessoa pede ("Buscar na Receita agora", "Buscar notas de todas na Receita") e, de forma automática, a cada `NOTAVEZ_SINCRONIZACAO_HORAS` (padrão 6; `0` desliga). O texto de autorização do envio do certificado diz isso. Nada é transmitido à Receita nessas buscas, e as notas trazidas ficam cifradas como as demais. Uma empresa que só tem cópias vindas da Receita (nenhuma nota enviada pelo app) pode ser removida da conta: as cópias são apagadas e os documentos oficiais continuam na Receita.
+O certificado guardado (da empresa ou do escritório, por procuração) também **lê** o Ambiente de Dados Nacional: notas tomadas, notas que a empresa emitiu fora do app e cancelamentos. A leitura acontece quando a pessoa pede ("Buscar na Receita agora", "Buscar notas de todas na Receita") e, de forma automática, a cada `NOTAVEZ_SINCRONIZACAO_HORAS` (padrão 1; `0` desliga). O texto de autorização do envio do certificado diz isso. Nada é transmitido à Receita nessas buscas, e as notas trazidas ficam cifradas como as demais. Uma empresa que só tem cópias vindas da Receita (nenhuma nota enviada pelo app) pode ser removida da conta: as cópias são apagadas e os documentos oficiais continuam na Receita.
 
 No aparelho, a lista "Abertas há pouco" guarda só os identificadores internos das empresas (sem nome nem CNPJ) e é apagada ao sair da conta.
 
@@ -55,7 +57,7 @@ No aparelho, a lista "Abertas há pouco" guarda só os identificadores internos 
 
 A transação do banco rejeita contas com notas `enviando`/`pendente` antes de remover dados. O claim fiscal exige nota, versão, perfil e certificado existentes antes da chamada externa. Se exclusão vence preparação anterior ao claim, emissão não transmite; se claim vence, exclusão fica bloqueada. Não apagar notas incertas para liberar o fluxo.
 
-São apagados usuário, sessões, tokens, prestadores, A1 (incluindo removidos logicamente), clientes, serviços, notas/rascunhos/XML, chamadas e auditorias associados. Clientes mTLS em memória dos prestadores excluídos são fechados, preservando outras contas. Limites antiabuso não guardam ID/IP em claro e expiram em 15 minutos. Reservas `contadores_dps` são compartilhadas por emitente/ambiente/série, preservadas para impedir reutilização; não contêm XML, PFX ou e-mail. Cache municipal público permanece. Empresas com a busca de NF-e recebidas ativa têm a automação desligada na ACBr; se ela não responder, só o CNPJ (cifrado, em `acbr_desligamentos`) fica guardado até conseguir. O cadastro da empresa e o A1 enviados à ACBr na ativação **não** são apagados lá (podem servir a outro app da mesma conta ACBr): quem quiser retirá-los faz isso no painel da ACBr.
+São apagados usuário, sessões, tokens, prestadores, A1 (incluindo removidos logicamente), clientes, serviços, notas/rascunhos/XML, chamadas e auditorias associados. Clientes mTLS em memória dos prestadores excluídos são fechados, preservando outras contas. Limites antiabuso não guardam ID/IP em claro e valem de 1 minuto a 24 horas. Reservas `contadores_dps` são compartilhadas por emitente/ambiente/série, preservadas para impedir reutilização; não contêm XML, PFX ou e-mail. Cache municipal público permanece. Empresas com a busca de NF-e recebidas ativa têm a automação desligada na ACBr; se ela não responder, só o CNPJ (cifrado, em `acbr_desligamentos`) fica guardado até conseguir. O cadastro da empresa e o A1 enviados à ACBr na ativação **não** são apagados lá (podem servir a outro app da mesma conta ACBr): quem quiser retirá-los faz isso no painel da ACBr.
 
 Excluir no banco ativo não cancela documentos oficiais nem alcança downloads, compartilhamentos ou aparelhos desconectados. App/página removem dados locais do titular neste navegador quando possível e explicam falha IndexedDB. Sessões revogadas bloqueiam acessos ao servidor. Dados antigos sem dono ficam em quarentena e não são atribuídos/sincronizados; limpar armazenamento do site remove essas cópias.
 

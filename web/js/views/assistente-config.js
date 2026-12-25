@@ -10,7 +10,15 @@ export async function configurar() {
   let provedor = atual.provedor || 'anthropic';
 
   const cProvedor = campo({ rotulo: 'Provedor de IA', valor: provedor, opcoes: provedores.map((p) => [p.id, p.nome]),
-    onchange: (e) => { provedor = e.target.value; atualizar(true); } });
+    onchange: (e) => {
+      provedor = e.target.value;
+      // Chave e endereço são de um provedor só: a chave digitada para um não pode ir para o endereço de outro (nem o
+      // contrário). Voltar ao provedor salvo traz o endereço dele, e a chave guardada continua valendo.
+      cChave.entrada.value = '';
+      cBase.entrada.value = provedor === atual.provedor ? atual.baseUrl || '' : '';
+      pedidoModelos++; botaoModelos.disabled = false; // a lista pedida ao provedor anterior não serve mais
+      atualizar(true);
+    } });
   // Modelo: lista vinda do provedor com a sua chave (ou as sugestões, até a lista chegar). "Outro" deixa digitar.
   const OUTRO = '__outro';
   const cModelo = campo({ rotulo: 'Modelo', ajuda: 'A lista vem da sua conta no provedor assim que a chave é informada.', valor: atual.modelo || '', opcoes: [[atual.modelo || '', atual.modelo || 'Escolha o modelo']],
@@ -69,9 +77,19 @@ export async function configurar() {
     radio('true', 'Emitir sozinho', 'Quando você pedir uma nota com os dados completos, o assistente envia direto à Receita. Em produção, é nota fiscal real.'));
   const onde = h('p', { class: 'suave' });
   const maisOpcoes = h('details', {}, h('summary', {}, 'Mais opções'), cBase);
+  // O servidor pede a senha para ligar a emissão autônoma ou trocar o endereço da API: o campo só aparece nesses casos.
+  const cSenha = campo({ rotulo: 'Senha da sua conta', tipo: 'password', ajuda: 'Pedida para ligar a emissão sozinha ou usar outro endereço da API. Entra só pelo gov.br e não tem senha? Deixe em branco.', valor: '',
+    atributos: { autocomplete: 'current-password' } });
+  const pedeSenha = () => (modo.querySelector('input[name="ia-modo"]:checked')?.value === 'true' && !atual.emissaoAutonoma)
+    || (!!cBase.entrada.value.trim() && cBase.entrada.value.trim() !== (atual.baseUrl || ''));
+  const conferirSenha = () => { cSenha.hidden = !pedeSenha(); };
+  modo.addEventListener('change', conferirSenha);
+  cBase.entrada.addEventListener('input', conferirSenha);
 
   function atualizar(trocou) {
     const p = porId[provedor];
+    // Só a Anthropic recebe o nível profundo sem a pessoa escolher; nos demais, vale o do próprio modelo.
+    cEsforco.entrada.options[0].textContent = provedor === 'anthropic' ? 'Profunda (padrão)' : 'Padrão do modelo';
     if (trocou || !atual.modelo) {
       preencherModelos((p?.modelos || []).map((id) => ({ id, nome: id })), trocou ? p?.modeloPadrao : (atual.modelo || p?.modeloPadrao));
       estadoModelos.textContent = '';
@@ -80,6 +98,7 @@ export async function configurar() {
     onde.textContent = p ? `Onde obter a chave: ${p.ondeObterChave}` : '';
     if (p?.exigeBaseUrl) { maisOpcoes.open = true; }
     cChave.entrada.placeholder = atual.chaveFinal && provedor === atual.provedor ? `Guardada (${atual.chaveFinal}). Deixe em branco para manter.` : 'Cole a chave aqui';
+    conferirSenha();
   }
   atualizar(false);
   if (atual.modelo) preencherModelos((porId[provedor]?.modelos || []).map((id) => ({ id, nome: id })), atual.modelo);
@@ -89,7 +108,8 @@ export async function configurar() {
   const okTeste = h('p', { class: 'cartao cartao-ok', role: 'status', hidden: true });
   const salvar = h('button', { class: 'btn btn-primario', type: 'submit' }, 'Salvar');
   const corpo = () => ({ provedor, modelo: cModelo.entrada.value === OUTRO ? cModeloLivre.entrada.value.trim() : cModelo.entrada.value.trim(), chave: cChave.entrada.value.trim(), baseUrl: cBase.entrada.value.trim(), esforco: cEsforco.entrada.value,
-    emissaoAutonoma: modo.querySelector('input[name="ia-modo"]:checked')?.value === 'true' });
+    emissaoAutonoma: modo.querySelector('input[name="ia-modo"]:checked')?.value === 'true',
+    ...(pedeSenha() ? { senhaConta: cSenha.entrada.value } : {}) });
   async function gravar() {
     const b = corpo();
     if (b.emissaoAutonoma && !atual.emissaoAutonoma && !confirm('Com a emissão autônoma, o assistente envia notas fiscais à Receita sem pedir sua confirmação. Ativar?')) return false;
@@ -98,11 +118,12 @@ export async function configurar() {
       const r = await api('PUT', '/api/ia/config', b);
       Object.assign(atual, r.config);
       cChave.entrada.value = '';
-      mostrarErros({ provedor: cProvedor, modelo: cModelo, chave: cChave, baseUrl: cBase }, {});
+      cSenha.entrada.value = '';
+      mostrarErros({ provedor: cProvedor, modelo: cModelo, chave: cChave, baseUrl: cBase, senhaConta: cSenha }, {});
       atualizar(false);
       return true;
     } catch (err) {
-      if (err instanceof ErroApi && err.dados?.campos) { if (err.dados.campos.baseUrl) maisOpcoes.open = true; mostrarErros({ provedor: cProvedor, modelo: cModelo.entrada.value === OUTRO ? cModeloLivre : cModelo, chave: cChave, baseUrl: cBase }, err.dados.campos); } else { erroGeral.textContent = err.message; erroGeral.hidden = false; }
+      if (err instanceof ErroApi && err.dados?.campos) { if (err.dados.campos.baseUrl) maisOpcoes.open = true; mostrarErros({ provedor: cProvedor, modelo: cModelo.entrada.value === OUTRO ? cModeloLivre : cModelo, chave: cChave, baseUrl: cBase, senhaConta: cSenha }, err.dados.campos); } else { erroGeral.textContent = err.message; erroGeral.hidden = false; }
       return false;
     }
   }
@@ -110,7 +131,7 @@ export async function configurar() {
     e.preventDefault();
     salvar.disabled = true;
     try { if (await gravar()) { aviso('Assistente configurado.'); ir('/assistente'); } } finally { salvar.disabled = false; }
-  } }, cProvedor, onde, cChave, cModelo, cModeloLivre, h('div', { class: 'ia-carregar-modelos' }, botaoModelos, estadoModelos), cEsforco, modo, maisOpcoes, erroGeral, okTeste,
+  } }, cProvedor, onde, cChave, cModelo, cModeloLivre, h('div', { class: 'ia-carregar-modelos' }, botaoModelos, estadoModelos), cEsforco, modo, maisOpcoes, cSenha, erroGeral, okTeste,
   h('div', { class: 'rodape-fixo' }, salvar));
 
   const testar = h('button', { class: 'btn', type: 'button', onclick: async () => {
@@ -125,7 +146,11 @@ export async function configurar() {
 
   const remover = atual.chaveFinal ? h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {
     if (!confirm('Remover a chave de API e a configuração do assistente?')) return;
-    await api('DELETE', '/api/ia/config');
+    erroGeral.hidden = true; okTeste.hidden = true; remover.disabled = true;
+    try { await api('DELETE', '/api/ia/config'); } catch (e) {
+      erroGeral.textContent = `A chave não foi removida: ${e.message} Tente de novo.`; erroGeral.hidden = false; remover.disabled = false;
+      return;
+    }
     aviso('Chave removida.');
     ir('/assistente');
   } }, 'Remover a chave de API') : null;

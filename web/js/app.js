@@ -1,7 +1,7 @@
 // Roteador e inicialização do PWA.
-import { api, ErroApi, urlConta } from './api.js';
-import { h, aviso, esqueleto } from './ui.js';
-import { definirConta, recuperarContaOffline, sessaoEncerrada, temLegadoEmQuarentena, excluirDadosDaConta, sincronizarTodos, contaGuardada, esquecerContaNestaAba } from './store.js';
+import { api, ErroApi, urlConta, saidaPendente, marcarSaida } from './api.js';
+import { h, aviso, limparAvisoErro, esqueleto } from './ui.js';
+import { definirConta, recuperarContaOffline, sessaoEncerrada, temLegadoEmQuarentena, excluirDadosDaConta, sincronizarTodos, contaGuardada, contaNaoFoiGuardada, apagarCopiasDaConta, esquecerContaNestaAba } from './store.js';
 import * as entrar from './views/entrar.js';
 import * as conta from './views/conta.js';
 import * as inicio from './views/inicio.js';
@@ -80,6 +80,8 @@ export function destinoDaTroca(hash) {
   const p = new URLSearchParams(manter).toString();
   return `${area}${p ? `?${p}` : ''}`;
 }
+// Lista de onde vem um registro aberto ("/nota/abc" é das notas); vazio se o caminho não é de um registro.
+const listaDo = (caminho) => { const area = areaDe(String(caminho).replace(/^\/nota\//, '/notas/')); return area !== '/' && area !== caminho ? area : ''; };
 // Telas de um registro que pertence a uma empresa: não existem na outra.
 const REGISTRO_DA_EMPRESA = /^\/(nota|notas|clientes|servicos|tomadas|nfe-recebidas)\/(?!novo$)[^/]+/;
 
@@ -173,7 +175,11 @@ async function renderizar() {
           : e instanceof ErroApi ? e.message : 'Não foi possível abrir esta tela.'),
         // Veio de um rascunho (escolher cliente/serviço): o caminho principal é voltar a ele, não abrir outro.
         semRede && query.para ? h('a', { class: 'btn btn-primario', href: `#/nota/${encodeURIComponent(query.para)}` }, 'Voltar ao rascunho') : null,
-        h('button', { class: `btn ${semRede ? '' : 'btn-primario'}`, type: 'button', onclick: () => renderizar() }, 'Tentar de novo'),
+        // Registro que não existe nesta empresa: tentar de novo dá o mesmo erro; o caminho é a lista da área.
+        e.status === 404 && listaDo(caminho)
+          ? [h('p', {}, 'O registro pode ter sido apagado ou ser de outra empresa. Confira a empresa aberta e procure na lista.'),
+            h('a', { class: 'btn btn-primario', href: `#${listaDo(caminho)}` }, 'Ver a lista')]
+          : h('button', { class: `btn ${semRede ? '' : 'btn-primario'}`, type: 'button', onclick: () => renderizar() }, 'Tentar de novo'),
         semRede && !query.para && estado.conta?.prestadorId ? h('a', { class: 'btn btn-primario', href: '#/nova' }, 'Preparar uma nota') : null,
         h('a', { class: 'btn btn-texto', href: '#/' }, 'Voltar ao início')),
     };
@@ -221,7 +227,9 @@ function mostrarEmpresa() {
   el.querySelector('.ctx-proc').hidden = !porProcuracao;
   mostrarAmbiente(el.querySelector('.ctx-ambiente'), c.empresaAmbiente);
   el.title = `${c.empresaNome || 'Empresa'}\nTrocar de empresa (${ATALHO})`;
-  el.setAttribute('aria-label', `Empresa aberta: ${c.empresaNome || ''}${porProcuracao ? ', por procuração' : ''}${c.empresaAmbiente === 'producao_restrita' ? ' (ambiente de testes)' : ''}. Trocar de empresa`);
+  // O rótulo substitui o conteúdo para o leitor de tela: sem o documento, matriz e filial soam iguais.
+  const documento = c.empresaDocumentoFormatado || '';
+  el.setAttribute('aria-label', `Empresa aberta: ${c.empresaNome || ''}${documento ? `, ${documento.replace(/[^0-9A-Z]/gi, '').length > 11 ? 'CNPJ' : 'documento'} ${documento}` : ''}${porProcuracao ? ', por procuração' : ''}${c.empresaAmbiente === 'producao_restrita' ? ' (ambiente de testes)' : ''}. Trocar de empresa`);
 }
 
 // Produção é o normal e não leva selo; o que foge do normal (ambiente de testes, notas sem validade) aparece.
@@ -248,12 +256,19 @@ let ordemConta = 0;
 let empresaPedida = null; // troca em andamento: quem recarregar a conta no meio dela pede a mesma empresa
 // `aceitar(conta)`: última conferência antes de valer; se ela lançar, nada muda nesta aba.
 export async function carregarConta({ permitirOffline = true, substituirTitular = false, usuarioEsperado, empresa, aceitar } = {}) {
+  // Quem saiu sem internet continua com o cookie: completa a saída antes de perguntar quem está conectado.
+  if (saidaPendente() && !(await concluirSaida())) {
+    if (estado.conta) { estado.conta = null; esquecerContaNestaAba(); }
+    if (!permitirOffline) throw new ErroApi(0);
+    return null;
+  }
   const ordem = ++ordemConta;
   try {
-    const desejada = empresa !== undefined ? empresa : empresaPedida ?? estado.conta?.prestadorId ?? (await contaGuardada())?.prestadorId ?? null;
+    const desejada = empresa !== undefined ? empresa : empresaPedida ?? estado.conta?.prestadorId ?? (await contaGuardada().catch(() => null))?.prestadorId ?? null;
     const conta = await api('GET', urlConta(desejada));
     if (ordem !== ordemConta) return estado.conta;
-    if (!conta?.usuarioId) throw new ErroApi(401, { erro: 'Não foi possível confirmar o titular da conta.' });
+    // Resposta que não é a do nosso servidor (página de filtro ou proxy) não diz nada sobre a sessão.
+    if (!conta?.usuarioId) throw new ErroApi(502, { erro: 'Não foi possível confirmar o titular da conta.' });
     if (usuarioEsperado && usuarioEsperado !== conta.usuarioId) throw new ErroApi(401, { erro: 'A conta mudou em outra aba. Entre novamente.' });
     if (!substituirTitular && estado.conta && estado.conta.usuarioId !== conta.usuarioId) {
       window.dispatchEvent(new CustomEvent('notavez:sessao-expirada'));
@@ -267,8 +282,10 @@ export async function carregarConta({ permitirOffline = true, substituirTitular 
     if (ordem !== ordemConta) { if (!permitirOffline) throw e; return estado.conta; }
     // Sem rede, servidor fora (5xx), limite (429) ou resposta estranha não encerram a sessão:
     // só a resposta "sessão inválida" (401/403) encerra; conta trocada é tratada pelo evento.
-    const semRede = e instanceof ErroApi && (e.status === 0 || e.status === 429 || e.status >= 500);
-    const encerra = e instanceof ErroApi && [401, 403].includes(e.status) && !e.dados?.trocaTitular;
+    const recusa = e instanceof ErroApi && [401, 403].includes(e.status);
+    // 401/403 sem `erro` no corpo veio do caminho (filtro, firewall), não do servidor: vale como sem conexão.
+    const semRede = e instanceof ErroApi && (e.status === 0 || e.status === 429 || e.status >= 500 || (recusa && !e.dados?.erro));
+    const encerra = recusa && !!e.dados?.erro && !e.dados?.trocaTitular;
     if (semRede || !(e instanceof ErroApi)) { if (permitirOffline || !estado.conta) estado.conta = await recuperarContaOffline(); }
     else if (encerra) estado.conta = await definirConta(null);
     if (!permitirOffline) throw e;
@@ -300,6 +317,7 @@ export async function entrarNaEmpresa(id, destino = '/', { substituir = false } 
   // Cancelada, ou trocada por outra mais nova. Se a conta já mudou (cancelamento tarde demais), a tela acompanha.
   if (meu !== trocas && (empresaPedida || estado.conta?.prestadorId !== id)) return false;
   renderizando++; // a tela da empresa anterior, se ainda estava carregando, não aparece mais
+  limparAvisoErro(); // erro de uma empresa não fica por cima da outra
   window.dispatchEvent(new CustomEvent('notavez:empresa-trocada')); // encerra o que era só da empresa anterior (ex.: download em lote)
   lembrarEmpresa(id);
   sincronizarTodos().catch(() => {});
@@ -308,22 +326,46 @@ export async function entrarNaEmpresa(id, destino = '/', { substituir = false } 
   return true;
 }
 
+// Encerra a sessão no servidor. false = não chegou lá: a marca fica e o app tenta de novo.
+let saindo = null;
+function concluirSaida() {
+  saindo ??= (async () => {
+    try {
+      const r = await Promise.race([api('POST', '/api/conta/sair', {}), new Promise((_, nao) => { setTimeout(() => nao(new ErroApi(0)), 8000); })]);
+      if (r?.ok) marcarSaida(false);
+    } catch (e) {
+      // Recusa do próprio servidor (fora o limite de pedidos): não há sessão a encerrar.
+      if (e instanceof ErroApi && e.status >= 400 && e.status < 500 && e.status !== 429 && e.dados.erro) marcarSaida(false);
+    }
+    return !saidaPendente();
+  })().finally(() => { saindo = null; });
+  return saindo;
+}
+
 export async function sair() {
-  // Sem resposta do servidor, o cookie pode continuar válido. Não reativar a
-  // conta localmente; uma nova entrada confirmará o titular antes de sincronizar.
-  try { await api('POST', '/api/conta/sair', {}); } catch { /* sessão local encerra */ }
-  try { await definirConta(null); } catch { aviso('Não foi possível limpar a sessão local. Apague o armazenamento do site antes de emprestar este aparelho.'); }
+  const usuario = estado.conta?.usuarioId;
+  // Marca antes de enviar: fechar o app no meio do pedido não esquece a saída.
+  marcarSaida(true);
+  const concluiu = await concluirSaida();
+  let limpou = true;
+  await definirConta(null);
+  if (contaNaoFoiGuardada()) limpou = false;
+  try { await apagarCopiasDaConta(usuario); } catch { limpou = false; }
   // A lista de empresas abertas há pouco não fica no aparelho depois da saída.
   try { localStorage.removeItem(chaveRecentes()); } catch { /* armazenamento indisponível */ }
   estado.conta = null;
   estado.inicio = null;
   estado.ultimoResultado = null;
-  aviso('Você saiu. Seus rascunhos ficam neste aparelho e só aparecem ao entrar na mesma conta.');
+  limparAvisoErro(); // um erro fixo da conta que saiu não fica para a próxima
+  if (!limpou) aviso('Não foi possível limpar os dados deste aparelho. Apague o armazenamento do site antes de emprestá-lo.', 10000);
+  else if (!concluiu) aviso('Sem conexão: a saída só termina quando a internet voltar. Abra o app com internet antes de emprestar este aparelho.', 10000);
+  else aviso('Você saiu. Rascunhos que ainda não subiram para a conta ficam neste aparelho e só aparecem ao entrar na mesma conta.');
   ir('/entrar');
 }
 
 function atualizarOnline() {
   document.getElementById('faixa-offline').hidden = navigator.onLine;
+  if (navigator.onLine && !estado.conta && saidaPendente()) concluirSaida();
   if (!navigator.onLine || !estado.conta || empresaPedida) return; // trocando de empresa: a própria troca recarrega a conta
   const antes = `${estado.conta.usuarioId}:${estado.conta.prestadorId}`;
   // Re-desenha só se a conta ou a empresa mudaram: não apaga o que a pessoa está digitando.
@@ -333,6 +375,8 @@ function atualizarOnline() {
     .catch((e) => { if (!(e instanceof ErroApi && e.status === 0) && !estado.conta) ir('/entrar'); });
 }
 
+// O roteador é por hash: seguir "#conteudo" trocaria de tela e apagaria o formulário. Só leva o foco ao conteúdo.
+document.querySelector('.pular').addEventListener('click', (e) => { e.preventDefault(); document.getElementById('conteudo').focus(); });
 document.getElementById('empresa-ativa').addEventListener('click', abrirTroca);
 document.getElementById('voltar').addEventListener('click', () => {
   // Navegadores sem a API de navegação: o botão Voltar do app também devolve a posição da lista.
@@ -342,6 +386,22 @@ document.getElementById('voltar').addEventListener('click', () => {
 window.addEventListener('hashchange', (e) => { if (e.isTrusted) fecharTroca(); renderizar(); });
 window.addEventListener('online', atualizarOnline);
 window.addEventListener('offline', atualizarOnline);
+// "Sair" sem internet numa aba vale para as outras na hora (com internet, o 401 já as encerra).
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'nss-saida-pendente' || !e.newValue || !estado.conta) return;
+  estado.conta = null;
+  estado.inicio = null;
+  estado.ultimoResultado = null;
+  esquecerContaNestaAba();
+  ir('/entrar');
+});
+// Entrar com gov.br troca o cookie por fora do app: a saída que faltava vai antes, para não derrubar a sessão nova.
+document.addEventListener('click', (e) => {
+  const link = e.target.closest?.('a[href="/api/conta/govbr/entrar"]');
+  if (!link || !saidaPendente()) return;
+  e.preventDefault();
+  concluirSaida().then((ok) => { if (ok) location.href = link.href; else aviso('Sem conexão com o servidor. Tente entrar de novo em instantes.'); });
+});
 window.addEventListener('notavez:sessao-expirada', async () => {
   // Abrir o app sem sessão (primeiro acesso) não é "sessão terminou".
   const tinhaSessao = !!estado.conta;
@@ -350,6 +410,7 @@ window.addEventListener('notavez:sessao-expirada', async () => {
   estado.inicio = null;
   estado.ultimoResultado = null;
   renderizando++;
+  limparAvisoErro();
   // O IndexedDB é de todas as abas: uma aba antiga não pode encerrar a conta que outra abriu.
   try {
     const guardada = await contaGuardada();
@@ -381,7 +442,8 @@ window.addEventListener('notavez:conta-excluida', async (e) => {
     estado.conta = null;
     estado.inicio = null;
     estado.ultimoResultado = null;
-    try { await definirConta(null); } catch { falhouLimpeza = true; }
+    await definirConta(null);
+    if (contaNaoFoiGuardada()) falhouLimpeza = true;
     ir('/entrar');
   }
   if (falhouLimpeza) aviso('Conta excluída. Não foi possível limpar os dados locais: apague o armazenamento deste site nas configurações do navegador.');
@@ -390,6 +452,7 @@ window.addEventListener('notavez:conta-excluida', async (e) => {
 let pedidoInstalacao = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedidoInstalacao = e; });
 export const pedirInstalacao = () => pedidoInstalacao;
+export const consumirPedidoInstalacao = (usado) => { if (pedidoInstalacao === usado) pedidoInstalacao = null; }; // não apaga um mais novo
 
 // ----- versão nova do app -----
 // O app abre da cópia guardada (rápido, e com todos os arquivos da mesma versão). Quando uma versão nova termina de
@@ -409,6 +472,7 @@ if ('serviceWorker' in navigator) {
   document.getElementById('conteudo').addEventListener('input', (e) => { if (e.target.type !== 'search') digitou = true; });
   window.addEventListener('hashchange', () => { digitou = false; });
   document.getElementById('atualizar-versao').addEventListener('click', () => {
+    if (estado.emitindo) { aviso('Aguarde a resposta da Receita antes de atualizar.'); return; }
     if (digitou && !/^#\/nota\//.test(location.hash) && !confirm('O que você digitou nesta tela ainda não foi salvo e vai se perder. Atualizar mesmo assim?')) return;
     location.reload();
   });
@@ -426,7 +490,11 @@ if ('serviceWorker' in navigator) {
 document.getElementById('faixa-offline').hidden = navigator.onLine;
 // Só para a faixa de demonstração: a primeira tela não espera por ela.
 fetch('/api/saude').then((r) => r.json()).then((s) => { estado.demo = !!s?.demo; document.getElementById('faixa-demo').hidden = !estado.demo; }).catch(() => {});
-if (!(await sessaoEncerrada())) await carregarConta();
+if (saidaPendente()) await concluirSaida();
+// Volta do gov.br: há um cookie novo, apesar da marca "sessão encerrada" que este aparelho guardava.
+const voltouGovbr = /[?&]govbr=entrou/.test(location.hash);
+if (voltouGovbr || !(await sessaoEncerrada().catch(() => false))) await carregarConta();
+if (voltouGovbr && estado.conta) history.replaceState(history.state, '', `${location.pathname}${location.search}#/`);
 if (estado.conta && navigator.onLine) sincronizarTodos().catch(() => {});
 renderizar();
 temLegadoEmQuarentena().then((ha) => { if (ha) aviso('Há rascunhos antigos sem titular identificado. Eles foram preservados separadamente e não serão exibidos nem enviados por outra conta.'); }).catch(() => {});

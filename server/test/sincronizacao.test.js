@@ -215,7 +215,7 @@ test('fila já lida por versão anterior (só tomadas) é relida uma única vez 
   const s = await api('POST', '/api/notas/sincronizar', {}, h);
   assert.equal(s.body.emitidas, 1, JSON.stringify(s.body));
   assert.equal(sefin.estado.consultasDistribuicao[antes].nsu, 0, 'recomeça do início');
-  assert.equal((await app.ctx.repo.distribuicao(p.id, p.ambiente, p.documento)).leitura, 2);
+  assert.equal((await app.ctx.repo.distribuicao(p.id, p.ambiente, p.documento)).leitura, 4);
   assert.ok((await app.ctx.repo.distribuicao(p.id, p.ambiente, p.documento)).ultimoNsu >= fora.nsu);
   // Na vez seguinte continua de onde parou.
   const depois = sefin.estado.consultasDistribuicao.length;

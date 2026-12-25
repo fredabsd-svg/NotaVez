@@ -115,7 +115,10 @@ CREATE TABLE IF NOT EXISTS notas (
 CREATE INDEX IF NOT EXISTS ix_notas_prestador ON notas(prestador_id, atualizado_em);
 -- Contagens por situação e totais por competência (Início e lista de notas) sem varrer a tabela.
 CREATE INDEX IF NOT EXISTS ix_notas_prestador_situacao ON notas(prestador_id, situacao, competencia);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_notas_id_dps ON notas(ambiente, id_dps_indice) WHERE id_dps_indice IS NOT NULL;
+-- O Id da DPS é único por EMPRESA. Único no servidor inteiro, uma conta que restaurasse um backup editado reservaria os
+-- Ids futuros de outra (eles são previsíveis) e a impediria de emitir. A numeração compartilhada é a de contadores_dps.
+DROP INDEX IF EXISTS ux_notas_id_dps;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_notas_id_dps_empresa ON notas(prestador_id, ambiente, id_dps_indice) WHERE id_dps_indice IS NOT NULL;
 -- A mesma NFS-e pode estar em mais de uma conta (dono e contador): única por empresa.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_notas_chave ON notas(prestador_id, chave_indice) WHERE chave_indice IS NOT NULL;
 
@@ -257,6 +260,12 @@ ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS govbr_indice TEXT;
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS documento_origem TEXT;   -- 'vinculo_govbr' = CPF veio de um gov.br vinculado depois
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS codigo_recuperacao_hash TEXT;
 ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS lembrar INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS ultimo_uso_em TEXT;       -- lista de sessões abertas em Conta
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS cookie_novo INTEGER NOT NULL DEFAULT 0; -- 0 = criada antes do cookie __Host-
+CREATE INDEX IF NOT EXISTS ix_auditoria_entidade ON auditoria(entidade_id);
+-- Backup que esta sessão pode baixar, porque a senha da conta foi confirmada há pouco, e até quando.
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS backup_liberado TEXT;
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS backup_liberado_ate TEXT;
 CREATE INDEX IF NOT EXISTS ix_notas_verificacao ON notas(situacao, proxima_verificacao_em);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_documento ON usuarios(documento_indice) WHERE documento_indice IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_govbr ON usuarios(govbr_indice) WHERE govbr_indice IS NOT NULL;
@@ -418,6 +427,23 @@ ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS ultima_tentativa_em TEXT;
 -- Quando a ACBr confirmou a configuração guardada aqui. NULL = não se sabe (backup restaurado, resposta perdida): a leitura
 -- seguinte envia tudo de novo.
 ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS acbr_confirmada_em TEXT;
+-- De quem é cada CNPJ na conta ACBr do servidor (que é uma só para todas as contas do app). Sem isto, qualquer conta que
+-- cadastrasse o CNPJ de outra empresa leria e manifestaria as NF-e dela. Só entra aqui quem comprovou o CNPJ com o
+-- certificado da ICP-Brasil; não vai para o backup nem volta dele. Na criação, valem as empresas que já usavam a busca.
+DO $posse$ BEGIN
+  IF to_regclass('nfe_titulares') IS NULL THEN
+    CREATE TABLE nfe_titulares (
+      documento_indice TEXT PRIMARY KEY,
+      usuario_id TEXT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+      desde TEXT NOT NULL
+    );
+    INSERT INTO nfe_titulares (documento_indice, usuario_id, desde)
+      SELECT DISTINCT ON (p.documento_indice) p.documento_indice, p.usuario_id, d.empresa_cadastrada_em
+        FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
+        WHERE d.empresa_cadastrada_em IS NOT NULL ORDER BY p.documento_indice, d.ativa DESC, d.empresa_cadastrada_em;
+  END IF;
+END $posse$;
+CREATE INDEX IF NOT EXISTS ix_nfe_titulares_usuario ON nfe_titulares(usuario_id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_nfe_documentos_acbr ON nfe_documentos(prestador_id, acbr_id);
 CREATE INDEX IF NOT EXISTS ix_nfe_documentos_chave ON nfe_documentos(prestador_id, chave_indice);
 -- Manifestação do destinatário. Gravada como 'enviando' ANTES de chamar a ACBr; o índice parcial impede duas iguais
@@ -532,3 +558,12 @@ CREATE INDEX IF NOT EXISTS ix_auditoria_usuario ON auditoria(usuario_id);
 CREATE INDEX IF NOT EXISTS ix_certificados_prestador ON certificados(prestador_id);
 CREATE INDEX IF NOT EXISTS ix_servicos_prestador ON servicos(prestador_id);
 CREATE INDEX IF NOT EXISTS ix_notas_emails_prestador ON notas_emails(prestador_id);
+
+-- Quando cada tarefa agendada terminou bem pela última vez (mostrado em /api/saude). Sem dado de conta.
+CREATE TABLE IF NOT EXISTS tarefas_agendadas (nome TEXT PRIMARY KEY, concluida_em TEXT NOT NULL);
+-- Com que certificado (CPF/CNPJ dele, cifrado) a Receita respondeu à última consulta: trocado o certificado que assina,
+-- a resposta antiga não vale como "procuração aceita". NULL = consulta anterior a esta coluna (ou restaurada de backup).
+ALTER TABLE distribuicao_dfe ADD COLUMN IF NOT EXISTS certificado_cifrado TEXT;
+-- Autorização para enviar o certificado A1 e a senha à ACBr API (busca de NF-e): quando e qual versão do texto.
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_em TEXT;
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_versao TEXT;

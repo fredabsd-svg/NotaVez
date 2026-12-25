@@ -1,4 +1,4 @@
-import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo } from '../ui.js';
+import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade, comEmpresa } from '../api.js';
 import { ir, estado } from '../app.js';
 import { destinoDoErro } from '../corrigir.js';
@@ -49,7 +49,8 @@ function botaoWhatsapp(n) {
   const comPdf = compartilhaArquivo();
   let pdf = null;
   if (comPdf) {
-    pdf = fetch(`/api/notas/${n.id}/danfse`, { credentials: 'same-origin', headers: cabecalhosIdentidade() })
+    // preparo=1: a auditoria não registra como download o que foi só preparado.
+    pdf = fetch(`/api/notas/${n.id}/danfse?preparo=1`, { credentials: 'same-origin', headers: cabecalhosIdentidade() })
       .then((r) => (r.ok ? r.blob() : null)).catch(() => null);
   }
   const porLink = () => window.open(`https://wa.me/${celular || ''}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
@@ -85,12 +86,13 @@ function blocoCorrigir(n) {
   const formSubst = h('form', { novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
     btnSubst.disabled = true;
+    limparAvisoErro();
     try {
       const { nota, naoCopiado } = await api('POST', `/api/notas/${n.id}/substituir`, { cMotivo: sMotivo.entrada.value, xMotivo: sDesc.entrada.value.trim() });
       aviso(`Nota substituta criada com os mesmos dados. Corrija o que precisar e emita.${naoCopiado ? ` ${naoCopiado}` : ''}`, naoCopiado ? 12000 : 7000);
       ir(`/nota/${nota.id}`);
     } catch (err) {
-      if (err instanceof ErroApi && err.dados?.campos) { sMotivo.erro(err.dados.campos.cMotivo); sDesc.erro(err.dados.campos.xMotivo); } else aviso(err.message, 7000);
+      if (err instanceof ErroApi && err.dados?.campos) { sMotivo.erro(err.dados.campos.cMotivo); sDesc.erro(err.dados.campos.xMotivo); } else avisoErro(err.message);
     } finally { btnSubst.disabled = false; }
   } }, sMotivo, sDesc, btnSubst);
 
@@ -126,6 +128,28 @@ function blocoCorrigir(n) {
       formCanc));
 }
 
+// O que o app enviou à Receita e a prova do cancelamento, para quem precisar comprovar (só existe nas notas do app).
+function arquivosDoApp(n) {
+  const link = (arquivo, texto) => h('a', { class: 'btn btn-texto', href: comEmpresa(`/api/notas/${n.id}/${arquivo}`), download: '' }, icone(ICONES.baixar), texto);
+  const links = [n.documentos?.dps ? link('dps.xml', 'Baixar DPS enviada') : null, n.documentos?.eventoCancelamento ? link('cancelamento.xml', 'Baixar XML do cancelamento') : null].filter(Boolean);
+  return links.length ? h('div', { class: 'acoes-par' }, links) : null;
+}
+
+function botaoClonar(n) {
+  return h('button', {
+    class: 'btn', type: 'button',
+    onclick: async (ev) => {
+      const botao = ev.currentTarget;
+      botao.disabled = true; // dois toques criariam dois rascunhos
+      try {
+        const { nota } = await api('POST', `/api/notas/${n.id}/clonar`, {});
+        aviso('Nova nota criada. Confira os campos destacados.');
+        ir(`/nota/${nota.id}`);
+      } catch (e) { aviso(e.message); botao.disabled = false; }
+    },
+  }, icone(ICONES.clonar), 'Clonar esta nota');
+}
+
 // Depois de emitir, a próxima ação vem primeiro: enviar ao cliente; PDF e XML ao lado; dados depois.
 function blocoEmitida(n, detalhe) {
   return [
@@ -137,6 +161,8 @@ function blocoEmitida(n, detalhe) {
     h('div', { class: 'acoes-par' },
       n.documentos?.danfse ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe') : null,
       n.documentos?.xml !== undefined ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML') : null),
+    // Repetir a nota do mês é rotina: fica à vista, sem rolar até o fim do detalhe.
+    detalhe ? botaoClonar(n) : null,
     h('p', { class: 'suave' }, compartilhaArquivo()
       ? '"WhatsApp" envia o DANFSe (PDF) com uma mensagem curta: escolha a conversa do cliente. "E-mail" manda o PDF e o XML.'
       : 'Neste aparelho, o WhatsApp leva uma mensagem curta com o link para conferir a nota; o PDF não vai junto (use "Ver DANFSe" para anexar). "E-mail" manda o PDF e o XML.'),
@@ -148,6 +174,7 @@ function blocoEmitida(n, detalhe) {
       detalhe ? null : h('div', {}, h('dt', {}, 'Valor'), h('dd', {}, moeda(n.valor))),
       h('div', {}, h('dt', {}, 'Chave de acesso'), h('dd', { class: 'chave' }, chaveFormatada(n.chaveAcesso)),
         h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: async () => { await navigator.clipboard?.writeText(n.chaveAcesso); aviso('Chave copiada.'); } }, icone(ICONES.copiar), 'Copiar chave'))),
+    arquivosDoApp(n),
     n.documentos?.consultaPublica ? h('a', { class: 'btn btn-texto', href: n.documentos.consultaPublica, target: '_blank', rel: 'noopener' }, icone(ICONES.abrir), 'Conferir na Consulta Pública') : null,
     n.substitui ? h('p', { class: 'cartao' }, 'Esta nota substitui a ', n.substitui.notaId ? h('a', { href: `#/notas/${n.substitui.notaId}` }, `NFS-e nº ${n.substitui.nNfse || ''}`) : `NFS-e nº ${n.substitui.nNfse || ''}`, ` (${n.substitui.motivo || 'substituição'}).`) : null,
     detalhe ? blocoCorrigir(n) : null,
@@ -168,7 +195,7 @@ function montar(n, { detalhe = false } = {}) {
     // XML trazido pela pessoa: o app não falou com a Receita sobre esta nota.
     // XML trazido pela pessoa ou vindo da Receita na sincronização: o app não emitiu esta nota.
     emitida: n.canal === 'emissor_nacional' || n.canal === 'sincronizada' ? n.aviso : 'A Receita confirmou a sua NFS-e. Envie ao cliente por WhatsApp ou e-mail.',
-    cancelada: `${n.cancelamento ? n.aviso : 'Esta NFS-e foi cancelada na Receita. Ela não vale como nota fiscal e não entra nos totais.'} O XML e o DANFSe ficam guardados, com a marca "CANCELADA".`,
+    cancelada: `${n.cancelamento ? n.aviso : 'Esta NFS-e foi cancelada na Receita. Ela não vale como nota fiscal e não entra nos totais.'} O XML e o DANFSe ficam guardados, com a marca "${n.cancelamento?.tipo === 'substituicao' ? 'SUBSTITUÍDA' : 'CANCELADA'}".`,
     rejeitada: 'A Receita recusou. Nenhuma nota fiscal foi emitida. Veja o motivo, corrija e envie de novo.',
     pendente: 'A Receita não confirmou a tempo. A nota pode ter sido emitida ou não. NÃO emita de novo: vamos consultar a Receita antes de qualquer reenvio.',
     enviando: 'Aguardando a resposta da Receita. Não emita de novo.',
@@ -187,6 +214,7 @@ function montar(n, { detalhe = false } = {}) {
     acoes.push(h('div', { class: 'acoes-par' },
       h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe'),
       h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML')),
+    arquivosDoApp(n),
     h('dl', { class: 'dados cartao' },
       h('div', {}, h('dt', {}, 'Número da NFS-e'), h('dd', {}, n.nNfse || '—')),
       h('div', {}, h('dt', {}, 'Chave de acesso'), h('dd', { class: 'chave' }, chaveFormatada(n.chaveAcesso)))));
@@ -210,6 +238,7 @@ function montar(n, { detalhe = false } = {}) {
       class: 'btn btn-primario', type: 'button',
       onclick: async () => {
         b.disabled = true;
+        limparAvisoErro();
         b.textContent = 'Consultando a Receita…';
         try {
           const r = await api('POST', `/api/notas/${n.id}/verificar`, {});
@@ -217,7 +246,7 @@ function montar(n, { detalhe = false } = {}) {
           // Troca o bloco inteiro: o novo botão precisa apontar para o bloco que está na tela.
           raiz.replaceWith(montar(r.nota, { detalhe }));
         } catch (e) {
-          aviso(e instanceof ErroApi ? e.message : 'Não foi possível consultar agora.');
+          avisoErro(e instanceof ErroApi ? e.message : 'Não foi possível consultar agora.');
           b.disabled = false; b.textContent = 'Verificar situação agora';
         }
       },
@@ -242,20 +271,8 @@ function montar(n, { detalhe = false } = {}) {
         h('ul', { class: 'lista-simples' }, n.historicoEnvio.map((c) => h('li', { class: 'suave', style: 'margin:6px 0' },
           `${dataHora(c.criado_em)} · ${nomes[c.operacao] || c.operacao}: ${c.resultado}${c.codigos ? ` (${c.codigos})` : ''}`)))));
     }
-    if (n.situacao !== 'pendente' && n.situacao !== 'enviando') {
-      extras.push(h('button', {
-        class: 'btn', type: 'button',
-        onclick: async (ev) => {
-          const botao = ev.currentTarget;
-          botao.disabled = true; // dois toques criariam dois rascunhos
-          try {
-            const { nota } = await api('POST', `/api/notas/${n.id}/clonar`, {});
-            aviso('Nova nota criada. Confira os campos destacados.');
-            ir(`/nota/${nota.id}`);
-          } catch (e) { aviso(e.message); botao.disabled = false; }
-        },
-      }, icone(ICONES.clonar), 'Clonar esta nota'));
-    }
+    // Na emitida o botão já está no alto, junto do PDF e do XML.
+    if (!['emitida', 'pendente', 'enviando'].includes(n.situacao)) extras.push(botaoClonar(n));
   }
 
   const raiz = h('div', { class: `form-estreito r-${n.situacao === 'enviando' ? 'pendente' : n.situacao}` },

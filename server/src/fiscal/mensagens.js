@@ -40,12 +40,12 @@ const T = {
   E0625: ['Sem retenção, a alíquota não deve ir na nota (o ISS é pago no DAS).', 'Avise o suporte do Nota Sem Stress.'],
   E0628: ['Com ISS retido, a alíquota precisa constar na nota (mínimo 1,8%).', 'Informe a alíquota na nota ou em Dados da empresa.'],
   E0631: ['Sem retenção, a alíquota não deve ir na nota.', 'Avise o suporte do Nota Sem Stress.'],
-  E0635: ['O município calcula o ISS pela alíquota cadastrada: ela não deve ir na nota.', 'Avise o suporte do Nota Sem Stress.'],
+  E0635: ['O município calcula o ISS pela alíquota cadastrada: ela não deve ir na nota.', 'Apague a alíquota do ISS desta nota (ou de Dados da empresa) e envie de novo. Se continuar, avise o suporte.'],
   E0640: ['O município não é conveniado: a alíquota do ISS precisa constar na nota.', 'Informe a alíquota do ISS do município.'],
   E0667: ['O município não autoriza este cliente (pessoa física) a reter o ISS.', 'Desmarque a retenção.'],
   E0600: ['MEI não informa alíquota de ISS.', 'Avise o suporte do Nota Sem Stress.'],
   E0676: ['MEI não informa tributos federais na nota.', 'Avise o suporte do Nota Sem Stress.'],
-  E0617: ['O município calcula o ISS pela alíquota cadastrada: ela não deve ir na nota.', 'Avise o suporte do Nota Sem Stress.'],
+  E0617: ['O município calcula o ISS pela alíquota cadastrada: ela não deve ir na nota.', 'Apague a alíquota do ISS desta nota (ou de Dados da empresa) e envie de novo. Se continuar, avise o suporte.'],
   E0619: ['O município não é conveniado: a alíquota do ISS precisa constar na nota.', 'Informe a alíquota do ISS do município (Dados da empresa ou nota).'],
   E0322: ['Com IBS/CBS, a nota precisa do código NBS do serviço.', 'Escolha a NBS na nota.'],
   E0678: ['Falta a base de cálculo do PIS/COFINS.', 'Confira a situação do PIS/COFINS em Dados da empresa.'],
@@ -97,8 +97,13 @@ export function explicar(m) {
 
 // Empresa atendida por procuração: quem assina é o certificado do escritório. A recusa ligada ao
 // certificado aponta, então, para a procuração (e não para o certificado da empresa, que ela não usa).
+const RECUSAS_DO_CERTIFICADO = ['E0714', 'E0715', 'E0716', 'E1200', 'E1203', 'E1205', 'E1207', 'E1208', 'E1209'];
+
 export function explicarPorProcuracao(m) {
   const e = explicar(m);
+  if (RECUSAS_DO_CERTIFICADO.includes(m.codigo)) {
+    return { ...e, proximoPasso: 'Quem assina esta nota é o certificado do escritório. Confira ou troque em Empresas › Certificado do escritório (e-CNPJ ou e-CPF A1 ICP-Brasil) e envie de novo.' };
+  }
   if (m.codigo !== 'E0718') return e;
   return { ...e, mensagem: 'A Receita não reconheceu a procuração desta empresa para o certificado do escritório. Nenhuma nota foi emitida.',
     proximoPasso: 'Confira no Portal de Serviços da Receita se a procuração eletrônica (serviço NFS-e) desta empresa para o CPF/CNPJ do procurador está vigente e envie de novo.' };
@@ -107,7 +112,7 @@ export function explicarPorProcuracao(m) {
 // A série e o número desta DPS já pertencem a uma nota de outro sistema da empresa: a do app não foi emitida.
 export const DPS_DE_OUTRO_SISTEMA = {
   codigo: 'DPS_DE_OUTRO_SISTEMA',
-  mensagem: 'A Receita já tem outra nota com esta série e este número de DPS, emitida por outro sistema da empresa. A nota desta tela não foi emitida.',
+  mensagem: 'A Receita já tem outra nota com esta série e este número de DPS. Ela foi emitida por outro sistema da empresa, ou depois de um backup que foi restaurado aqui. A nota desta tela não foi emitida.',
   proximoPasso: 'Em Dados da empresa › Opções avançadas, troque a "Série da DPS" por uma que nenhum outro sistema da empresa use e emita de novo.',
 };
 

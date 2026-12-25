@@ -8,7 +8,7 @@ import { auditar } from '../security/auditoria.js';
 import { config, ambientesSefin } from '../config.js';
 import { enviarEmail, enderecoValido, ErroSmtp, PORTAS_SMTP } from '../security/smtp.js';
 import { gerarDanfse, lerXmlNfse } from '../fiscal/danfse/index.js';
-import { xmlOficial, marcaDaguaDanfse } from '../routes/notas.js';
+import { xmlOficial, marcaDaguaDanfse, atualizarRascunhosDoCliente } from '../routes/notas.js';
 import { fatosDaNota, emailsDoCliente, MODELO_PADRAO, CAMPOS_MODELO, camposDesconhecidos, valoresDoModelo, preencherModelo,
   SISTEMA_SERVICOS, pedidoServicos, lerServicos, SISTEMA_AJUSTE, pedidoAjuste, lerRedacao, faltasNoTexto } from './nota.js';
 import { PROVEDORES_OAUTH } from './oauth.js';
@@ -56,9 +56,14 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     const seguranca = SEGURANCAS.includes(b.seguranca) ? b.seguranca : null;
     if (!seguranca) erros.seguranca = 'Escolha SSL/TLS ou STARTTLS.';
     const usuario = String(b.usuario ?? '').trim().slice(0, 200);
-    // Senha em branco ao editar: mantém a guardada (a tela nunca recebe a senha de volta).
-    const senha = typeof b.senha === 'string' && b.senha !== '' ? b.senha.slice(0, 300) : (atual?.senha || '');
-    if (usuario && !senha) erros.senha = 'Informe a senha (no Gmail e no Outlook, a "senha de app").';
+    // Senha em branco ao editar: mantém a guardada (a tela nunca recebe a senha de volta), mas só para o mesmo servidor
+    // e usuário. Senão, quem abrisse a sessão apontaria o envio para um servidor próprio e receberia a senha.
+    const mesmoAcesso = atual?.tipo === 'smtp' && atual.host === host && (atual.usuario || '') === usuario;
+    const senha = typeof b.senha === 'string' && b.senha !== '' ? b.senha.slice(0, 300) : (mesmoAcesso ? atual.senha || '' : '');
+    if (usuario && !senha) {
+      erros.senha = atual?.senha && !mesmoAcesso ? 'Você mudou o servidor ou o usuário. Digite a senha de novo.'
+        : 'Informe a senha (no Gmail e no Outlook, a "senha de app").';
+    }
     const remetenteEmail = minusculo(b.remetenteEmail);
     if (!enderecoValido(remetenteEmail)) erros.remetenteEmail = 'Informe o e-mail que aparece como remetente.';
     const remetenteNome = umaLinha(b.remetenteNome, 80);
@@ -68,9 +73,23 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     const dados = { tipo: 'smtp', host, porta, seguranca, usuario, senha, remetenteEmail, remetenteNome, responderPara, copiaParaMim: b.copiaParaMim !== false, ...guardarModelo(atual) };
     await gravar(usuarioId, dados);
     // Trocou a conta Google conectada por usuário e senha: desfaz a autorização antiga.
-    if (ehOAuth(atual)) await oauth?.revogar(atual);
+    await revogarSeUltima(usuarioId, atual);
     await auditar(db, { usuarioId, acao: 'email.config_salva', detalhes: { tipo: 'smtp', porta, seguranca }, ip });
     return await configPublica(usuarioId);
+  }
+
+  // Revogar no Google desfaz a autorização da caixa inteira para o app: só quando nenhuma outra conta do app usa a
+  // mesma caixa (senão os envios dela parariam sem explicação).
+  async function revogarSeUltima(usuarioId, antiga) {
+    if (!ehOAuth(antiga)) return;
+    if (antiga.tipo === 'google') {
+      const outras = await db.all('SELECT dados_cifrados FROM email_config WHERE usuario_id <> ?', usuarioId);
+      const emUso = outras.some((o) => {
+        try { const d = decifrarJson(o.dados_cifrados); return d?.tipo === 'google' && d.conta === antiga.conta; } catch { return false; }
+      });
+      if (emUso) return;
+    }
+    await oauth?.revogar(antiga);
   }
 
   // Conta Google ou Microsoft conectada (retorno do OAuth): guarda o refresh token cifrado e mantém as preferências.
@@ -81,7 +100,7 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     // A mesma conta conectada de novo: não revoga. No Google, revogar o token antigo desfaz a autorização inteira da conta
     // para o app, inclusive o token que acabou de chegar.
     const mesmaConta = atual?.tipo === provedor && atual.conta === conta;
-    if (ehOAuth(atual) && !mesmaConta) await oauth?.revogar(atual);
+    if (!mesmaConta) await revogarSeUltima(usuarioId, atual);
     await auditar(db, { usuarioId, acao: 'email.conta_conectada', detalhes: { provedor }, ip });
     return await configPublica(usuarioId);
   }
@@ -121,9 +140,21 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
   async function removerConfig(usuarioId, ip = null) {
     const atual = await configBruta(usuarioId);
     await db.run('DELETE FROM email_config WHERE usuario_id = ?', usuarioId);
-    if (ehOAuth(atual)) await oauth?.revogar(atual);
+    await revogarSeUltima(usuarioId, atual);
     await auditar(db, { usuarioId, acao: 'email.config_removida', ip });
     return { configurado: false };
+  }
+
+  // Exclusão da conta: lê a autorização do Google antes de ela sumir e devolve o que desfazer depois. Se a mesma conta
+  // Google envia e-mails de outro acesso deste app, fica: revogar derrubaria a autorização inteira, a do outro também.
+  async function prepararRevogacao(usuarioId) {
+    const atual = await configBruta(usuarioId);
+    if (atual?.tipo !== 'google' || !oauth) return null;
+    for (const l of await db.all('SELECT usuario_id FROM email_config WHERE usuario_id <> ?', usuarioId)) {
+      const outra = await configBruta(l.usuario_id).catch(() => null);
+      if (outra?.tipo === 'google' && outra.conta === atual.conta) return null;
+    }
+    return async () => await oauth.revogar(atual);
   }
 
   async function exigirConfig(usuarioId) {
@@ -132,19 +163,30 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     return c;
   }
 
+  // Token renovado no meio do envio: grava sobre a configuração de AGORA, e só se a conexão ainda for a mesma. Quem
+  // desconectou ou mudou algo em outra aba durante o envio não pode ver a configuração antiga voltar.
+  async function guardarRefreshToken(usuarioId, usada, novo, anterior) {
+    await db.transacao(async () => {
+      const agoraGuardada = await configBruta(usuarioId);
+      if (!agoraGuardada || agoraGuardada.tipo !== usada.tipo || agoraGuardada.conta !== usada.conta || agoraGuardada.refreshToken !== anterior) return;
+      await db.run('UPDATE email_config SET dados_cifrados = ?, atualizado_em = ? WHERE usuario_id = ?',
+        cifrar({ ...semDataDeAtualizacao(agoraGuardada), refreshToken: novo }), agora(), usuarioId);
+    });
+  }
+
   async function mandar(usuarioId, c, mensagem) {
     if (ehOAuth(c)) {
       if (!oauth) throw new ErroApp(409, 'O envio pela conta conectada não está disponível neste servidor.', { codigo: 'EMAIL_OAUTH_INDISPONIVEL' });
       // A Microsoft troca o refresh token a cada renovação: o novo é guardado na hora (o antigo deixa de valer),
       // mesmo que o envio em seguida falhe.
       return await oauth.enviar(c, { responderPara: c.responderPara || '', ...mensagem },
-        { aoRenovar: (refreshToken) => gravar(usuarioId, { ...semDataDeAtualizacao(c), refreshToken }) });
+        { aoRenovar: (novo, anterior) => guardarRefreshToken(usuarioId, c, novo, anterior) });
     }
     try {
       return await enviar({ host: c.host, porta: c.porta, seguranca: c.seguranca, usuario: c.usuario, senha: c.senha, de: c.remetenteEmail,
         responderPara: c.responderPara || '', permitirRedeLocal, ...mensagem });
     } catch (e) {
-      if (e instanceof ErroSmtp) throw new ErroApp(502, e.message, { codigo: 'EMAIL_RECUSADO', etapa: e.etapa });
+      if (e instanceof ErroSmtp) throw new ErroApp(502, e.message, { codigo: e.etapa === 'incerto' ? 'EMAIL_INCERTO' : 'EMAIL_RECUSADO', etapa: e.etapa });
       throw new ErroApp(502, 'Não foi possível enviar o e-mail agora. Tente de novo em instantes.', { codigo: 'EMAIL_FALHOU' });
     }
   }
@@ -152,8 +194,14 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
   // E-mail de teste para o próprio remetente (confere servidor, porta, segurança, usuário e senha).
   async function testar(usuarioId, ip = null) {
     const c = await exigirConfig(usuarioId);
-    await mandar(usuarioId, c, { nomeRemetente: c.remetenteNome || 'Nota Sem Stress', para: [c.remetenteEmail], assunto: 'Teste de envio do Nota Sem Stress',
-      texto: 'Tudo certo! Este é um e-mail de teste do Nota Sem Stress.\n\nSe ele chegou, o aplicativo já consegue enviar as notas fiscais aos seus clientes por este endereço.\n' });
+    try {
+      await mandar(usuarioId, c, { nomeRemetente: c.remetenteNome || 'Nota Sem Stress', para: [c.remetenteEmail], assunto: 'Teste de envio do Nota Sem Stress',
+        texto: 'Tudo certo! Este é um e-mail de teste do Nota Sem Stress.\n\nSe ele chegou, o aplicativo já consegue enviar as notas fiscais aos seus clientes por este endereço.\n' });
+    } catch (e) {
+      // No teste não há cliente nem nota: a orientação do envio incerto é outra.
+      if (e?.extra?.codigo !== 'EMAIL_INCERTO') throw e;
+      throw new ErroApp(502, 'O servidor de e-mail não confirmou o teste. Veja se ele chegou na sua caixa de entrada (e no spam) antes de testar de novo.', { codigo: 'EMAIL_INCERTO' });
+    }
     await auditar(db, { usuarioId, acao: 'email.testado', ip });
     return { ok: true, para: c.remetenteEmail };
   }
@@ -184,10 +232,20 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     const cliente = r.clienteId ? await repo.cliente(p.id, r.clienteId) : null;
     const cfg = await configPublica(usuarioId);
     const nomes = nomesAnexos(n);
+    // "Para" é o e-mail atual do cadastro. O que ficou gravado na nota pode ser antigo (ou de quem não deve mais receber):
+    // vai só como sugestão, desmarcada. Sem cliente no cadastro, a nota é a única fonte.
+    const doCadastro = emailsDoCliente(cliente?.email);
+    const daNota = emailsDoCliente(r.tomador?.email, xmlEmailTomador(xml)).filter((e) => !doCadastro.includes(e));
+    const ia = await appCtx.ia.configPublica(usuarioId);
+    const modelo = modeloDe(await configBruta(usuarioId));
     return {
-      para: emailsDoCliente(cliente?.email, r.tomador?.email, xmlEmailTomador(xml)),
+      para: cliente ? doCadastro : daNota,
+      sugestoes: cliente ? daNota : [],
+      paraOrigem: cliente ? (doCadastro.length ? 'cadastro' : null) : (daNota.length ? 'nota' : null),
+      // A tela avisa antes de qualquer texto ir à IA.
+      ia: ia.configurado ? { provedor: ia.provedorNome, naAbertura: usaIaNaAbertura(ia, modelo) } : null,
       clienteNome: f.cliente.nome, clienteId: cliente?.id || null, clienteSemEmail: !!cliente && !cliente.email,
-      config: cfg, iaConfigurada: !!(await appCtx.ia.configPublica(usuarioId)).configurado,
+      config: cfg, iaConfigurada: !!ia.configurado,
       // Pelo Microsoft Graph, o nome que aparece é o da própria conta Microsoft.
       remetente: cfg.configurado ? { email: cfg.remetenteEmail, nome: cfg.tipo === 'microsoft' ? (cfg.nomeConta || cfg.remetenteEmail) : (cfg.remetenteNome || f.empresa.nomeNatural), via: cfg.provedorNome || null } : null,
       anexos: [{ id: 'pdf', nome: nomes.pdf, descricao: ANEXOS.pdf }, { id: 'xml', nome: nomes.xml, descricao: ANEXOS.xml }],
@@ -195,6 +253,10 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
       envios: await repo.enviosEmail(p.id, n.id),
     };
   }
+
+  // A IA só é chamada sem pedido da pessoa quando a chave é da própria conta (quem configurou viu o aviso). Com a chave
+  // do servidor, a descrição do serviço (que pode ter nome de paciente, por exemplo) não sai sozinha.
+  const usaIaNaAbertura = (iaCfg, modelo) => !!iaCfg.configurado && iaCfg.origem === 'conta' && /\{servicos\}/.test(modelo.modeloAssunto + modelo.modeloCorpo);
 
   // Assunto e mensagem: o modelo da conta preenchido com os dados do XML oficial. A IA da conta (se houver) só escreve
   // o tipo do serviço ({servicos}) e, quando a pessoa pede, ajusta o texto atual (ex.: "mencione o boleto").
@@ -210,8 +272,7 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     let ia = null;
 
     let servicos = 'serviços';
-    const precisaServicos = /\{servicos\}/.test(modelo.modeloAssunto + modelo.modeloCorpo) && !(pedido && atualValido);
-    if (precisaServicos && iaCfg.configurado) {
+    if (usaIaNaAbertura(iaCfg, modelo) && !(pedido && atualValido)) {
       try {
         const r = await appCtx.ia.gerarTexto(usuarioId, { sistema: SISTEMA_SERVICOS, texto: pedidoServicos(f) });
         const lido = lerServicos(r.texto);
@@ -260,23 +321,35 @@ export function criarServicoEmail(appCtx, { enviar = enviarEmail, permitirRedeLo
     if (anexos.includes('pdf')) arquivos.push({ nome: nomes.pdf, tipo: 'application/pdf', conteudo: await gerarDanfse(xml, { marcaDagua: marcaDaguaDanfse(n) }) });
     if (anexos.includes('xml')) arquivos.push({ nome: nomes.xml, tipo: 'application/xml', conteudo: Buffer.from(xml, 'utf8') });
     const f = fatos(p, n, xml, consultaPublica, anexos);
-    await mandar(usuarioId, c, { nomeRemetente: c.remetenteNome || f.empresa.nomeNatural, para, cco: copia, assunto, texto: corpo, anexos: arquivos });
-    const envio = await repo.registrarEnvioEmail(p.id, n.id, { para, cco: copia, assunto, anexos });
+    const registro = { para, cco: copia, assunto, anexos };
+    // Depois de mandar, nenhuma falha nossa pode virar "erro": a pessoa reenviaria e o cliente receberia duas vezes.
+    const depois = async (passo) => { try { return await passo(); } catch (e) { console.error('E-mail da nota: falha depois do envio:', e?.code || e?.name); return null; } };
+    try {
+      await mandar(usuarioId, c, { nomeRemetente: c.remetenteNome || f.empresa.nomeNatural, para, cco: copia, assunto, texto: corpo, anexos: arquivos });
+    } catch (e) {
+      if (e?.extra?.codigo === 'EMAIL_INCERTO') {
+        await depois(() => repo.registrarEnvioEmail(p.id, n.id, { ...registro, situacao: 'incerto' }));
+        await depois(() => auditar(db, { usuarioId, prestadorId: p.id, acao: 'nota.email_incerto', entidade: 'nota', entidadeId: n.id, detalhes: { destinatarios: para.length, copia: copia.length, anexos }, ip }));
+      }
+      throw e;
+    }
+    const envio = await depois(() => repo.registrarEnvioEmail(p.id, n.id, registro));
     // Cliente sem e-mail no cadastro: guarda o primeiro destinatário (se a pessoa pediu), para os próximos envios.
-    let clienteAtualizado = false;
-    const cliente = b.salvarNoCliente === true && n.rascunho?.clienteId ? await repo.cliente(p.id, n.rascunho.clienteId) : null;
-    if (cliente && !cliente.email && para[0].length <= 80) {
+    const clienteAtualizado = !!(await depois(async () => {
+      const cliente = b.salvarNoCliente === true && n.rascunho?.clienteId ? await repo.cliente(p.id, n.rascunho.clienteId) : null;
+      if (!cliente || cliente.email || para[0].length > 80) return false;
       const { id, atualizadoEm, usadoEm, ...dados } = cliente;
       await repo.salvarCliente(p.id, id, { ...dados, email: para[0] });
+      await atualizarRascunhosDoCliente(repo, p.id, id);
       await auditar(db, { usuarioId, prestadorId: p.id, acao: 'cliente.editado', entidade: 'cliente', entidadeId: id, detalhes: { campo: 'email', via: 'envio_nota' }, ip });
-      clienteAtualizado = true;
-    }
+      return true;
+    }));
     // Auditoria sem dados pessoais: só quantidades e anexos.
-    await auditar(db, { usuarioId, prestadorId: p.id, acao: 'nota.email_enviado', entidade: 'nota', entidadeId: n.id, detalhes: { destinatarios: para.length, copia: copia.length, anexos }, ip });
-    return { ok: true, enviadoEm: envio.enviadoEm, para, copia, clienteAtualizado, envios: await repo.enviosEmail(p.id, n.id) };
+    await depois(() => auditar(db, { usuarioId, prestadorId: p.id, acao: 'nota.email_enviado', entidade: 'nota', entidadeId: n.id, detalhes: { destinatarios: para.length, copia: copia.length, anexos }, ip }));
+    return { ok: true, enviadoEm: envio?.enviadoEm || agora(), para, copia, clienteAtualizado, envios: (await depois(() => repo.enviosEmail(p.id, n.id))) || [] };
   }
 
-  return { configPublica, salvarConfig, conectarOAuth, salvarPreferencias, salvarModelo, removerConfig, testar, preparar, texto, enviarNota, camposModelo: CAMPOS_MODELO, modeloPadrao: MODELO_PADRAO };
+  return { configPublica, salvarConfig, conectarOAuth, salvarPreferencias, salvarModelo, removerConfig, prepararRevogacao, testar, preparar, texto, enviarNota, camposModelo: CAMPOS_MODELO, modeloPadrao: MODELO_PADRAO };
 }
 
 // E-mail do tomador que veio na própria NFS-e (quando a nota foi emitida fora do app ou sem cliente salvo).

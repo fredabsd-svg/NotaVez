@@ -13,7 +13,7 @@ import { cifrar, decifrar } from '../security/cripto.js';
 import { auditar } from '../security/auditoria.js';
 import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { abrirArquivo, conferirSenha, criarArquivo, lerCabecalho, sha256, EXTENSAO, FORMATO, MAX_ARQUIVO, CORROMPIDO } from './formato.js';
-import { ESQUEMA, aplicarPlano, conflitosComOutrasContas, estadoAtual, exportarConta, resumoDoPlano, validarConteudo, verificarRestauracao } from './dados.js';
+import { ESQUEMA, aplicarPlano, conflitosComOutrasContas, estadoAtual, exportarConta, resumoDoPlano, validarConteudo, verificarRestauracao, segurarReenvios } from './dados.js';
 
 export const PARTE = 1_900_000;                 // caracteres por parte (abaixo dos 4,5 MB por requisição da Vercel)
 const TRAVA_MS = 15 * 60_000;                   // operação que cair no meio libera a conta sozinha depois disso
@@ -71,25 +71,35 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
     if (Number(r?.n)) throw conflito('Há nota sendo enviada à Receita agora. Aguarde o resultado e tente de novo. Nada foi alterado.', 'BACKUP_NOTA_EM_ENVIO');
   }
 
-  // Mantém o arquivo dos backups mais recentes; os mais antigos ficam só no histórico.
-  async function aplicarRetencao(usuarioId) {
+  async function descartarArquivo(id) {
+    await db.transacao(async () => {
+      await db.run('DELETE FROM backup_partes WHERE backup_id = ?', id);
+      await db.run("UPDATE backups SET situacao = 'removido' WHERE id = ?", id);
+    });
+  }
+
+  // Arquivo enviado para restaurar expira em um dia, de qualquer conta: quem enviou pode não voltar nunca mais.
+  async function expirarEnvios(proteger) {
+    const velhos = await db.all("SELECT id FROM backups WHERE tipo = 'enviado' AND situacao IN ('guardado','recebendo') AND criado_em < ?", new Date(Date.now() - ENVIO_EXPIRA_MS).toISOString());
+    for (const b of velhos) if (b.id !== proteger) await descartarArquivo(b.id);
+  }
+
+  // Mantém o arquivo dos backups mais recentes; os mais antigos ficam só no histórico. Os de segurança só são podados
+  // depois de uma restauração que deu certo: tentativas que falham geram novos e empurrariam para fora o bom (às vezes
+  // o próprio arquivo que se tenta restaurar, sempre protegido aqui).
+  async function aplicarRetencao(usuarioId, { podarSeguranca = false, proteger = null } = {}) {
+    await expirarEnvios(proteger);
     const lista = await db.all("SELECT id, tipo, situacao, criado_em FROM backups WHERE usuario_id = ? ORDER BY criado_em DESC, id DESC", usuarioId);
-    const limite = { manual: manterManuais, seguranca: manterSeguranca };
+    const limite = { manual: manterManuais, ...(podarSeguranca ? { seguranca: manterSeguranca } : {}) };
     const vistos = { manual: 0, seguranca: 0 };
     const venceu = (iso) => Date.now() - Date.parse(iso) > ENVIO_EXPIRA_MS;
     for (const b of lista) {
       let remover = false;
       if (b.situacao === 'guardado' && limite[b.tipo] !== undefined) remover = ++vistos[b.tipo] > limite[b.tipo];
-      if (b.tipo === 'enviado' && ['guardado', 'recebendo'].includes(b.situacao) && venceu(b.criado_em)) remover = true;
       if (b.situacao === 'gravando' && venceu(b.criado_em)) remover = true;
-      if (remover) {
-        await db.transacao(async () => {
-          await db.run('DELETE FROM backup_partes WHERE backup_id = ?', b.id);
-          await db.run("UPDATE backups SET situacao = 'removido' WHERE id = ?", b.id);
-        });
-      }
+      if (remover && b.id !== proteger) await descartarArquivo(b.id);
     }
-    const excedentes = lista.slice(MAX_HISTORICO).map((b) => b.id);
+    const excedentes = lista.slice(MAX_HISTORICO).map((b) => b.id).filter((id) => id !== proteger);
     for (const id of excedentes) await db.run('DELETE FROM backups WHERE id = ? AND usuario_id = ?', id, usuarioId);
   }
 
@@ -125,7 +135,7 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
       await db.run('DELETE FROM backups WHERE id = ?', id).catch(() => {});
       throw e;
     }
-    await aplicarRetencao(usuarioId);
+    await aplicarRetencao(usuarioId, { proteger: origemId });
     return { backup: await linha(usuarioId, id), resumo, avisos: plano.avisos };
   }
 
@@ -199,6 +209,11 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
       if (!/^[0-9a-f]{64}$/.test(String(sha || ''))) throw invalido('SHA-256 do arquivo inválido.');
       if (Number(partes) !== Math.ceil(tamanho / PARTE)) throw invalido('Número de partes inválido.');
       await aplicarRetencao(usuarioId);
+      // Um envio por vez: os anteriores não ficam acumulando no banco (salvo se um deles está sendo restaurado agora).
+      const restaurando = await db.get("SELECT 1 AS x FROM backup_operacoes WHERE usuario_id = ? AND operacao = 'restaurar' AND expira_em > ?", usuarioId, Date.now());
+      if (!restaurando) {
+        for (const b of await db.all("SELECT id FROM backups WHERE usuario_id = ? AND tipo = 'enviado' AND situacao IN ('guardado','recebendo')", usuarioId)) await descartarArquivo(b.id);
+      }
       const id = novoId();
       const nomeLimpo = String(nome || `backup${EXTENSAO}`).replace(/[\\/\0-\x1f]/g, '_').slice(0, 120);
       await db.run(`INSERT INTO backups (id, usuario_id, tipo, situacao, nome_arquivo, bytes, sha256, partes, criado_em) VALUES (?,?,?,?,?,?,?,?,?)`,
@@ -257,13 +272,21 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
         }
         await sondas.antesDaTransacao?.();
         // 3) Restauração atômica: apaga, insere, relê e confere; só então COMMIT.
+        const marco = seguranca.gerado_em;
         const empresasAntes = (await db.all('SELECT id FROM prestadores WHERE usuario_id = ?', usuarioId)).map((p) => p.id);
         const verificacao = await db.transacao(async () => {
           // De novo aqui dentro: um envio pode ter começado enquanto o backup de segurança era feito.
           await semNotaEmEnvio(usuarioId);
+          // Rascunho, cliente ou serviço gravado depois do backup de segurança (outra aba, outra pessoa) sumiria sem ficar em lugar nenhum.
+          const mudou = await db.get(`SELECT (SELECT count(*) FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ? AND n.situacao IN ('rascunho','rejeitada') AND n.atualizado_em > ?)
+            + (SELECT count(*) FROM clientes c JOIN prestadores p ON p.id = c.prestador_id WHERE p.usuario_id = ? AND c.atualizado_em > ?)
+            + (SELECT count(*) FROM servicos s JOIN prestadores p ON p.id = s.prestador_id WHERE p.usuario_id = ? AND s.atualizado_em > ?) AS n`, usuarioId, marco, usuarioId, marco, usuarioId, marco);
+          if (Number(mudou?.n)) throw conflito('Alguém gravou dados nesta conta enquanto a restauração era preparada. Nada foi alterado: feche as outras abas e tente de novo.', 'BACKUP_CONTA_EM_USO');
           await aplicarPlano(db, usuarioId, plano, { sondas });
           await sondas.antesDaVerificacao?.(db);
-          return await verificarRestauracao(db, usuarioId, plano, { app });
+          const conferida = await verificarRestauracao(db, usuarioId, plano, { app });
+          await segurarReenvios(db, usuarioId, plano);
+          return conferida;
         });
         // COMMIT feito: daqui para baixo nada pode mudar o resultado informado (falhas aqui só ficam no log).
         concluida = true;
@@ -272,7 +295,7 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
           for (const p of new Set([...empresasAntes, ...plano.tabelas.prestadores.map((x) => x.id)])) emissao?.fecharClientesDoPrestador?.(p);
           await db.run('UPDATE backups SET restaurado_em = ? WHERE id = ?', agora(), b.id);
           await auditar(db, { usuarioId, acao: 'backup.restaurado', entidade: 'backup', entidadeId: b.id, detalhes: { seguranca: seguranca.id, contagens: verificacao.contagens, segundos }, ip });
-          if (b.tipo === 'enviado') await aplicarRetencao(usuarioId);
+          await aplicarRetencao(usuarioId, { podarSeguranca: true, proteger: b.id });
         } catch (e) { console.error(`[backup] restauração concluída; falha secundária: ${e?.message || e}`); }
         return { ok: true, seguranca: publico(seguranca), contagens: verificacao.contagens, avisos: [...plano.avisos, ...verificacao.avisos], segundos };
       } catch (e) {
@@ -286,9 +309,12 @@ export function criarServicoBackup({ db, emissao }, { sondas = {}, manterManuais
       } finally { await liberar(trava); }
     },
 
-    async excluir(usuarioId, id) {
+    situacao: async (usuarioId, id) => (await linha(usuarioId, id)).situacao,
+
+    async excluir(usuarioId, id, ip = null) {
       const b = await linha(usuarioId, id);
       await db.run('DELETE FROM backups WHERE id = ? AND usuario_id = ?', b.id, usuarioId);
+      await auditar(db, { usuarioId, acao: 'backup.excluido', entidade: 'backup', entidadeId: b.id, detalhes: { tipo: b.tipo }, ip });
       return { ok: true };
     },
   };

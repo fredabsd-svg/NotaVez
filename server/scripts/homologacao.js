@@ -149,7 +149,9 @@ if (porProcuracao && semProcuracao) {
   const d8 = await preparar(nota);
   const r8 = await cliente.enviarDps(d8.assinado);
   prestador.documento = doc;
-  registrar('8. Emissão sem procuração', 'recusada', `${r8.tipo} ${(r8.erros || []).map((e) => e.codigo).join(',')}`, ['rejeitada', 'nao_enviada'].includes(r8.tipo), JSON.stringify(r8.erros || r8.motivo || ''));
+  // Falha de conexão ou limite não é recusa: a Receita nem avaliou.
+  registrar('8. Emissão sem procuração', 'recusada', `${r8.tipo} ${(r8.erros || []).map((e) => e.codigo).join(',')}`,
+    r8.tipo === 'rejeitada' || (r8.tipo === 'nao_enviada' && r8.motivo === 'autorizacao'), JSON.stringify(r8.erros || r8.motivo || ''));
 }
 
 cliente.fechar();

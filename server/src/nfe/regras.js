@@ -48,13 +48,28 @@ export const ROTULO_SITUACAO = {
 export const SITUACOES_PENDENTES = ['sem_manifestacao', 'ciencia'];
 
 // Situação a partir dos eventos do emitente e das manifestações registradas (no app ou fora dele).
+// `manifestacoesRegistradas` vem da mais recente para a mais antiga (ver `ordenarManifestacoes`): a manifestação
+// conclusiva pode ser retificada (por exemplo, no portal da NF-e), e vale a última.
+const SITUACAO_CONCLUSIVA = { 210200: 'confirmada', 210220: 'desconhecida', 210240: 'nao_realizada' };
 export function situacaoNota(eventosEmitente, manifestacoesRegistradas) {
   if (eventosEmitente.some((e) => e === '110111' || e === '110112')) return 'cancelada';
-  if (manifestacoesRegistradas.includes('210200')) return 'confirmada';
-  if (manifestacoesRegistradas.includes('210220')) return 'desconhecida';
-  if (manifestacoesRegistradas.includes('210240')) return 'nao_realizada';
+  const conclusiva = manifestacoesRegistradas.find((c) => Object.hasOwn(SITUACAO_CONCLUSIVA, c));
+  if (conclusiva) return SITUACAO_CONCLUSIVA[conclusiva];
   if (manifestacoesRegistradas.includes('210210')) return 'ciencia';
   return 'sem_manifestacao';
+}
+
+// Recebe itens "código|data ISO" e devolve os códigos sem repetir, da manifestação mais recente para a mais antiga.
+// Sem data, nunca passa na frente de quem tem data; entre duas sem data, vale a ordem de CODIGOS_MANIFESTACAO
+// (Confirmação primeiro), e a Ciência fica por último.
+export function ordenarManifestacoes(itens) {
+  const datas = new Map();
+  for (const item of itens) {
+    const [codigo, data = ''] = String(item).split('|');
+    if (!datas.has(codigo) || data > datas.get(codigo)) datas.set(codigo, data);
+  }
+  const peso = (c) => (TIPOS_MANIFESTACAO[c]?.conclusiva ? CODIGOS_MANIFESTACAO.indexOf(c) : 99);
+  return [...datas.keys()].sort((a, b) => datas.get(b).localeCompare(datas.get(a)) || peso(a) - peso(b));
 }
 
 const DIA_MS = 86_400_000;
@@ -63,11 +78,17 @@ function dataValida(autorizacao) {
   const d = autorizacao instanceof Date ? autorizacao : new Date(autorizacao);
   return Number.isNaN(d.getTime()) ? null : d;
 }
+// Dia do calendário em Brasília (número de dias desde 1970): é o calendário que a pessoa vê nas datas-limite.
+const diaBrasilia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+const numeroDoDia = (d) => Date.parse(diaBrasilia.format(d)) / DIA_MS;
 const diasRestantes = (prazo) => (autorizacao, agora = new Date()) => {
-  const d = dataValida(autorizacao);
-  return d ? prazo - Math.floor((agora.getTime() - d.getTime()) / DIA_MS) : null;
+  const limite = dataLimite(autorizacao, prazo);
+  if (!limite) return null;
+  const dias = numeroDoDia(limite) - numeroDoDia(agora);
+  // Passado o instante-limite, já venceu, mesmo que o calendário ainda marque o último dia.
+  return agora > limite ? Math.min(dias, -1) : dias;
 };
-// Dias que faltam (negativo = vencido); null sem data.
+// Dias de calendário que faltam até a data-limite (0 = vence hoje; negativo = vencido); null sem data.
 export const diasRestantesPrazo = diasRestantes(PRAZO_MANIFESTACAO_DIAS);
 export const diasRestantesCiencia = diasRestantes(PRAZO_CIENCIA_DIAS);
 export function dataLimite(autorizacao, prazoDias) {

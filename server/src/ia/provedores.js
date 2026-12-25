@@ -5,6 +5,10 @@
 // Os modelos listados são SUGESTÕES: o campo é livre, porque cada provedor lança modelos novos
 // o tempo todo. Confira o identificador exato no painel do provedor.
 
+import net from 'node:net';
+import { lookup } from 'node:dns/promises';
+import { enderecoInterno } from '../security/smtp.js';
+
 export const PROVEDORES = {
   anthropic: {
     nome: 'Anthropic (Claude)', dialeto: 'anthropic', baseUrl: 'https://api.anthropic.com',
@@ -71,15 +75,28 @@ export const provedorPublico = (id, p) => ({
 
 // Endereço próprio (provedor "personalizado" ou outro endereço para um provedor conhecido):
 // o servidor faria a chamada, então ele não pode apontar para a rede interna (SSRF).
-const PRIVADO = [/^127\./, /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^0\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./];
+// Os redirecionamentos também não são seguidos (ver adaptadores.js).
+// Sem colchetes do IPv6 e sem o ponto final ("localhost." é localhost).
+const nomeDoHost = (u) => u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
 export function validarBaseUrl(texto, { permitirLocal = false } = {}) {
   let u;
   try { u = new URL(String(texto || '').trim()); } catch { return null; }
   if (u.username || u.password || u.search || u.hash) return null;
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const local = host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')
-    || PRIVADO.some((r) => r.test(host)) || host === '::1' || /^f[cd]/.test(host) || /^fe80:/.test(host) || !host.includes('.') && !host.includes(':');
+  const host = nomeDoHost(u);
+  // IP: a mesma lista do SMTP (inclui ::, IPv4 dentro de IPv6 e faixas reservadas). As regras de IPv6 não valem
+  // para nomes: "fcx.ai" é um domínio público.
+  const local = net.isIP(host) ? enderecoInterno(host)
+    : host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local') || !host.includes('.');
   if (local && !permitirLocal) return null;
   if (u.protocol !== 'https:' && !(permitirLocal && u.protocol === 'http:')) return null;
   return u.toString().replace(/\/+$/, '');
+}
+
+// Um nome público pode apontar para a rede interna (inclusive um com certificado válido lá dentro): confere os IPs.
+// Nome que não resolve passa: a chamada falha sozinha.
+export async function apontaParaDentro(url, { resolver = lookup } = {}) {
+  const host = nomeDoHost(new URL(url));
+  if (net.isIP(host)) return enderecoInterno(host);
+  const ips = await resolver(host, { all: true }).catch(() => []);
+  return ips.some((e) => enderecoInterno(e.address));
 }

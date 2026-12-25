@@ -8,15 +8,25 @@
 import { XMLParser } from 'fast-xml-parser';
 import { municipio } from './tabelas.js';
 import { ErroApp } from '../util/erros.js';
+import { config } from '../config.js';
 import { lerNfseImportada, manterVinculos } from './assistida.js';
 import { mesmaDps } from './conferencia.js';
 
-const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false });
+const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, htmlEntities: true });
 const txt = (v) => (v === undefined || v === null ? null : String(typeof v === 'object' ? v['#text'] ?? '' : v).trim() || null);
 const LOTES_POR_SINCRONIZACAO = 20;
 const INTERVALO_MINIMO_MS = 60_000;
-// Cancelamento, cancelamento por substituição e cancelamento deferido por análise fiscal.
-const EVENTOS_CANCELAMENTO = ['e101101', 'e105102', 'e105104'];
+// Função com tempo máximo (300 s na Vercel): a busca de uma empresa pedida na tela também para antes.
+const PRAZO_BUSCA_FUNCAO_MS = 240_000;
+// Cancelamento, cancelamento por substituição, deferido por análise fiscal e de ofício (pelo município).
+// O bloqueio de ofício (e305102) não cancela a nota.
+const EVENTOS_CANCELAMENTO = ['e101101', 'e105102', 'e105104', 'e305101'];
+
+// Antes de ir para o log: a resposta da Receita pode citar CNPJ (também com letras) ou CPF, com ou sem pontuação.
+const mascararDocumentos = (s) => String(s)
+  .replace(/[0-9A-Z]{2}\.?[0-9A-Z]{3}\.?[0-9A-Z]{3}\/?[0-9A-Z]{4}-?\d{2}/g, '***')
+  .replace(/\d{3}\.\d{3}\.\d{3}-\d{2}/g, '***')
+  .replace(/\d{11,14}/g, '***');
 
 const documentoDe = (o) => (o?.CNPJ ? { tipo: 'CNPJ', documento: txt(o.CNPJ) } : o?.CPF ? { tipo: 'CPF', documento: txt(o.CPF) } : o?.NIF ? { tipo: 'NIF', documento: txt(o.NIF) } : null);
 
@@ -87,7 +97,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
     // verificação dela, que consulta a Receita antes de qualquer reenvio. Aqui não se cria uma segunda.
     // Só vale se for mesmo a DPS do app: outro sistema da empresa pode ter usado a mesma série e o mesmo
     // número, e essa nota (que não é a do app) entra normalmente como emitida fora do app.
-    const doApp = dados.idDps ? await repo.notaPorIdDps(prestador.id, dados.idDps) : null;
+    const doApp = dados.idDps ? await repo.notaPorIdDps(prestador.id, dados.ambiente, dados.idDps) : null;
     if (doApp && mesmaDps(await repo.xmlDps(doApp.id), xml) !== false) return 'do_app';
     const documento = dados.rascunho.tomador?.documento;
     const cliente = documento ? await repo.clientePorDocumento(prestador.id, documento) : null;
@@ -99,45 +109,62 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
     return 'nova';
   }
 
-  async function executar(prestador) {
+  // `ateMs`: horário-limite de quem chamou (tarefa agendada ou função com tempo máximo).
+  async function executar(prestador, { ateMs = config.serverless ? Date.now() + PRAZO_BUSCA_FUNCAO_MS : Infinity } = {}) {
     const ambiente = prestador.ambiente;
     const tentativa = await repo.registrarTentativaAdn(prestador.id, ambiente, prestador.documento); // antes de ler a posição
     let { ultimoNsu, leitura } = await repo.distribuicao(prestador.id, ambiente, prestador.documento);
     // Fila lida por uma versão que só guardava as tomadas: relê desde o início, uma única vez, para
     // trazer as notas que a empresa emitiu fora do app (as tomadas já guardadas não se repetem).
     // Versão 3: CNPJ com letras. As notas que ele emitiu fora do app eram puladas (a chave de acesso também tem letras).
-    const versaoLeitura = /[A-Z]/.test(prestador.documento) ? 3 : 2;
+    // Versão 4: o cancelamento de ofício (e305101) era ignorado; todas as filas são relidas uma vez.
+    const versaoLeitura = 4;
     if (leitura < versaoLeitura && await repo.reiniciarLeitura(prestador.id, ambiente, prestador.documento, versaoLeitura)) ultimoNsu = 0;
     const resultado = { novas: 0, canceladas: 0, emitidas: 0, emitidasCanceladas: 0, ilegiveis: 0, lidos: 0 };
+    // `incompleta`: parou antes do fim da fila; as telas não podem dar a busca como completa.
+    let incompleta = false;
+    let duracao = 0;
     for (let lote = 0; lote < LOTES_POR_SINCRONIZACAO; lote++) {
+      // Sem folga para mais um lote: a posição já está gravada e a próxima busca continua daqui.
+      if (lote > 0 && Date.now() + duracao > ateMs) { incompleta = true; break; }
+      const inicioLote = Date.now();
       const r = await emissao.distribuirDfe(prestador, ultimoNsu);
       await repo.registrarChamada(null, 'distribuicao_dfe', { http: r.http, tipo: r.tipo, ms: r.ms, erros: r.erros?.length ? r.erros : undefined, detalhe: r.detalhe });
       if (r.tipo !== 'ok') {
         // Diagnóstico nos logs do servidor: código HTTP e começo da resposta da Receita (o CNPJ é mascarado).
-        console.warn(`[receita] distribuição DF-e (${ambiente}): ${r.detalhe || r.tipo} ${String(r.corpo || r.erros?.map((e) => `${e.codigo} ${e.descricao}`).join('; ') || '').replace(/\d{11,14}/g, '***').slice(0, 300)}`.trim());
+        console.warn(`[receita] distribuição DF-e (${ambiente}): ${r.detalhe || r.tipo} ${mascararDocumentos(r.corpo || r.erros?.map((e) => `${e.codigo} ${e.descricao}`).join('; ') || '').slice(0, 300)}`.trim());
         if (lote === 0) {
           // Com resposta da Receita, mostra o motivo dela (ex.: procuração não vigente); sem resposta, pede para tentar depois.
           const motivo = r.erros?.find((e) => e.descricao)?.descricao;
           const naoAutorizada = r.http === 401 || r.http === 403;
           const dica = prestador.usaProcuracao ? ' Confira se a procuração eletrônica NFS-e desta empresa para o escritório está vigente.' : '';
+          // Instabilidade ou excesso de pedidos não é recusa: não marca a empresa nem culpa a procuração.
+          if (r.http >= 500 || r.http === 408 || r.http === 429) {
+            throw new ErroApp(502, `A Receita não conseguiu responder agora (código ${r.http}). Tente novamente em alguns minutos.`, { erros: r.erros || [], http: r.http, detalhe: r.detalhe || null });
+          }
           // A recusa fica guardada: as telas avisam que a empresa precisa de atenção até uma consulta dar certo.
-          if (motivo || naoAutorizada) await repo.registrarRecusaDistribuicao(prestador.id, ambiente, prestador.documento, motivo || 'A Receita não autorizou a consulta com este certificado.');
+          if (motivo || naoAutorizada) await repo.registrarRecusaDistribuicao(prestador.id, ambiente, prestador.documento, motivo || 'A Receita não autorizou a consulta com este certificado.', r.certificadoDocumento);
           throw new ErroApp(502, motivo ? `A Receita recusou a consulta das notas: ${motivo}${dica}`
             : naoAutorizada ? `A Receita não autorizou a consulta das notas com este certificado.${dica}`
               : r.http ? `A Receita recusou a consulta das notas (código ${r.http}). Tente novamente em alguns minutos; se continuar, envie este código ao suporte.`
                 : `Não foi possível falar com a Receita para consultar as notas (${r.detalhe || 'sem resposta'}). Tente novamente em alguns minutos.`, { erros: r.erros || [], http: r.http ?? null, detalhe: r.detalhe || null });
         }
+        incompleta = true;
         break;
       }
       let maior = ultimoNsu;
+      // Documentos que não deu para ler: a fila segue, mas a pessoa e o suporte ficam sabendo quais foram.
+      const ilegiveis = [];
       for (const d of r.documentos) {
         maior = Math.max(maior, d.nsu);
-        if (!d.xml) { resultado.ilegiveis += 1; continue; }
+        if (!d.xml) { ilegiveis.push(d.nsu); continue; }
         resultado.lidos += 1;
         if (d.tipoDocumento.includes('EVENTO') || /<(\w+:)?evento[\s>]/.test(d.xml)) {
           // Evento malformado não pode travar a fila: segue para o próximo NSU.
           let chave = null;
           try { chave = chaveCancelada(d.xml); } catch { chave = null; }
+          // Todo evento da NFS-e cita a chave da nota: sem ela, o documento não foi entendido.
+          if (!chave && !/<(\w+:)?chNFSe>[^<]+</.test(d.xml)) ilegiveis.push(d.nsu);
           if (!chave) continue;
           if (await repo.cancelarTomada(prestador.id, ambiente, chave)) resultado.canceladas += 1;
           // Nota da própria empresa cancelada no portal: sai dos totais e fica no histórico como cancelada.
@@ -152,7 +179,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
         }
         let n;
         try { n = resumoNfse(d.xml); } catch { n = null; }
-        if (!n?.chaveAcesso) { resultado.ilegiveis += 1; continue; }
+        if (!n?.chaveAcesso) { ilegiveis.push(d.nsu); continue; }
         // A empresa é a tomadora: nota recebida de um fornecedor.
         if (n.tomador?.documento === prestador.documento) {
           if (await repo.salvarTomada(prestador.id, ambiente, { ...n, nsu: d.nsu, xml: d.xml })) resultado.novas += 1;
@@ -160,19 +187,29 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
           // A empresa é a emitente: nota emitida por ela (pelo app ou fora dele).
           const situacao = await registrarEmitida(prestador, d.xml);
           if (situacao === 'nova') resultado.emitidas += 1;
-          if (situacao === 'ilegivel') resultado.ilegiveis += 1;
+          if (situacao === 'ilegivel') ilegiveis.push(d.nsu);
         }
       }
+      if (ilegiveis.length) {
+        resultado.ilegiveis += ilegiveis.length;
+        console.warn(`[receita] distribuição DF-e (${ambiente}): documentos ilegíveis, NSU ${ilegiveis.join(', ')}`);
+        await registrar({ usuarioId: prestador.usuarioId, prestadorId: prestador.id, acao: 'distribuicao.documento_ilegivel', entidade: 'distribuicao', detalhes: { ambiente, nsus: ilegiveis } });
+      }
       // Backup restaurado (ou outra busca começada) no meio desta: a próxima continua da posição que está gravada.
-      if (!await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior, tentativa)) break;
+      if (!await repo.gravarDistribuicao(prestador.id, ambiente, prestador.documento, maior, tentativa, r.certificadoDocumento)) { incompleta = true; break; }
       if (maior <= ultimoNsu || r.documentos.length < 50) break;
       ultimoNsu = maior;
+      duracao = Date.now() - inicioLote;
+      if (lote === LOTES_POR_SINCRONIZACAO - 1) incompleta = true;
     }
-    return { ...resultado, ...(await repo.distribuicao(prestador.id, ambiente, prestador.documento)) };
+    // O CPF/CNPJ de quem consultou é só para conferência interna: não sai na resposta da rota.
+    const { certificado, ...posicao } = await repo.distribuicao(prestador.id, ambiente, prestador.documento);
+    return { ...resultado, incompleta, ...posicao };
   }
 
   // Uma sincronização por empresa por vez, e no máximo uma por minuto (o ADN limita o consumo).
-  async function sincronizar(prestador) {
+  // Quem chega com uma busca já em andamento recebe o mesmo resultado (e o prazo de quem a começou).
+  async function sincronizar(prestador, opcoes) {
     const chave = `${prestador.id}:${prestador.ambiente}`;
     if (emAndamento.has(chave)) return emAndamento.get(chave);
     const anterior = ultimaTentativa.get(chave);
@@ -180,9 +217,10 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
       throw new ErroApp(429, 'As notas desta empresa acabaram de ser consultadas na Receita. Aguarde um minuto para buscar de novo.');
     }
     ultimaTentativa.set(chave, Date.now());
-    const p = executar(prestador)
-      // Sem certificado nada chegou ao ADN: não conta como consulta.
-      .catch((e) => { if (e instanceof ErroApp && e.status === 409) ultimaTentativa.delete(chave); throw e; })
+    const p = executar(prestador, opcoes)
+      // Sem certificado (409) ou com certificado vencido ou de outro CNPJ (403) nada chegou ao ADN: não conta como consulta.
+      // A resposta da Receita nunca vem com esses status (vira 502).
+      .catch((e) => { if (e instanceof ErroApp && (e.status === 409 || e.status === 403)) ultimaTentativa.delete(chave); throw e; })
       .finally(() => emAndamento.delete(chave));
     emAndamento.set(chave, p);
     return p;
@@ -194,7 +232,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
   // ---------- todas as empresas de uma conta (escritório com procuração) ----------
   // Roda em segundo plano, uma empresa por vez; a tela acompanha pelo andamento.
   const lotes = new Map();
-  const situacaoLote = (usuarioId) => ({ ...(lotes.get(usuarioId) || { emAndamento: false, total: 0, feitas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0, falhas: [], iniciadaEm: null, terminadaEm: null }) });
+  const situacaoLote = (usuarioId) => ({ ...(lotes.get(usuarioId) || { emAndamento: false, total: 0, feitas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0, ilegiveis: 0, incompletas: 0, falharam: 0, falhas: [], iniciadaEm: null, terminadaEm: null }) });
   // `aguardar`: espera a busca terminar antes de responder (servidor sem processo contínuo, como a Vercel:
   // o andamento em memória não sobrevive entre chamadas, então a resposta já traz o resultado final).
   // `ateMs`: horário-limite nesse caso (a função tem tempo máximo); o que sobrar fica para a busca automática.
@@ -203,18 +241,23 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
     if (lotes.get(usuarioId)?.emAndamento) return situacaoLote(usuarioId);
     const empresas = porTempoSemConsulta(await repo.prestadoresComCertificado(usuarioId), await repo.ultimasConsultasAdn());
     const agora = new Date().toISOString();
-    const lote = { emAndamento: empresas.length > 0, total: empresas.length, feitas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0, falhas: [], iniciadaEm: agora, terminadaEm: empresas.length ? null : agora };
+    const lote = { emAndamento: empresas.length > 0, total: empresas.length, feitas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0, ilegiveis: 0, incompletas: 0, falharam: 0, falhas: [], iniciadaEm: agora, terminadaEm: empresas.length ? null : agora };
     lotes.set(usuarioId, lote);
     const execucao = (async () => {
       try {
         for (const [i, p] of empresas.entries()) {
           if (Date.now() > ateMs) { lote.faltaram = empresas.length - i; break; }
           try {
-            const r = await sincronizar(p);
+            const r = await sincronizar(p, { ateMs });
             lote.tomadas += r.novas; lote.emitidas += r.emitidas; lote.canceladas += r.canceladas + r.emitidasCanceladas;
+            lote.ilegiveis += r.ilegiveis; lote.incompletas += r.incompleta ? 1 : 0;
           } catch (e) {
             // Consultada há menos de um minuto: já está em dia, não é falha.
-            if (!(e instanceof ErroApp && e.status === 429) && lote.falhas.length < 50) lote.falhas.push({ empresa: p.nome || 'Empresa sem nome', motivo: e instanceof ErroApp ? e.message : 'Não foi possível consultar a Receita.' });
+            if (!(e instanceof ErroApp && e.status === 429)) {
+              // A lista mostra as 50 primeiras; `falharam` conta todas.
+              lote.falharam += 1;
+              if (lote.falhas.length < 50) lote.falhas.push({ empresa: p.nome || 'Empresa sem nome', motivo: e instanceof ErroApp ? e.message : 'Não foi possível consultar a Receita.' });
+            }
           }
           lote.feitas += 1;
           if (i < empresas.length - 1 && pausaEntreEmpresasMs) await esperar(pausaEntreEmpresasMs);
@@ -236,7 +279,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
   // `recenteMs`: pula a empresa consultada há menos que isso (busca manual há pouco, ou duas rodadas seguidas).
   let rodandoTodas = false;
   async function sincronizarTodas({ ateMs = Infinity, recenteMs = 0 } = {}) {
-    const r = { total: 0, empresas: 0, emDia: 0, falhas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0 };
+    const r = { total: 0, empresas: 0, emDia: 0, falhas: 0, faltaram: 0, tomadas: 0, emitidas: 0, canceladas: 0, ilegiveis: 0, incompletas: 0 };
     if (rodandoTodas) return { ...r, emAndamento: true };
     rodandoTodas = true;
     try {
@@ -251,9 +294,10 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
           if (ultima && Date.now() - Date.parse(ultima) < recenteMs) { r.emDia += 1; continue; }
         }
         try {
-          const x = await sincronizar(p);
+          const x = await sincronizar(p, { ateMs });
           r.empresas += 1;
           r.tomadas += x.novas || 0; r.emitidas += x.emitidas || 0; r.canceladas += (x.canceladas || 0) + (x.emitidasCanceladas || 0);
+          r.ilegiveis += x.ilegiveis || 0; r.incompletas += x.incompleta ? 1 : 0;
         } catch (e) {
           // Consultada há menos de um minuto: já está em dia, não é falha.
           if (e instanceof ErroApp && e.status === 429) r.emDia += 1; else r.falhas += 1;

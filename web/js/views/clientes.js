@@ -1,4 +1,4 @@
-import { h, campo, mostrarErros, aviso, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
@@ -19,7 +19,9 @@ async function escolherParaNota(notaId, c) {
 
 export async function lista(_, query) {
   const para = query.para;
-  const { clientes } = await comCache('clientes', () => api('GET', '/api/clientes'));
+  const { clientes, total = clientes.length } = await comCache('clientes', () => api('GET', '/api/clientes'));
+  // A conta manda só os mais recentes: com mais do que isso, o nome também é procurado no servidor.
+  const cortada = total > clientes.length;
   const ul = h('ul', { class: 'lista', 'aria-live': 'polite' });
   const semItens = h('div', {});
   const contador = h('p', { class: 'suave', role: 'status' });
@@ -34,7 +36,8 @@ export async function lista(_, query) {
   para ? h('span', { class: 'marcador' }, 'Escolher') : null));
 
   function exibir(itens, filtrando) {
-    contador.textContent = filtrando ? plural(itens.length, 'encontrado', 'encontrados') : plural(itens.length, 'cliente', 'clientes');
+    contador.textContent = filtrando ? plural(itens.length, 'encontrado', 'encontrados')
+      : cortada ? `${total} clientes. Aqui estão os ${itens.length} mais recentes: busque pelo nome para achar os outros.` : plural(itens.length, 'cliente', 'clientes');
     ul.replaceChildren(...itens.map(itemCliente));
     semItens.replaceChildren(...(itens.length ? [] : [filtrando
       ? vazio({ icone: ICONES.busca, titulo: 'Nenhum cliente encontrado', texto: 'Confira o nome ou o CPF/CNPJ digitado, ou cadastre um cliente novo.',
@@ -50,12 +53,18 @@ export async function lista(_, query) {
     clearTimeout(espera);
     if (!t) return exibir(clientes, false);
     const digitos = t.replace(/[^0-9a-z]/g, '');
-    if (/\d{3}/.test(t.replace(/\D/g, '')) && navigator.onLine) {
+    const porDocumento = /\d{3}/.test(t.replace(/\D/g, ''));
+    if ((porDocumento || cortada) && navigator.onLine) {
+      // Enquanto o servidor não responde, o que está no aparelho já aparece (só na busca por nome).
+      if (!porDocumento) filtrarAqui(t, digitos);
       espera = setTimeout(async () => {
         try { const r = await api('GET', `/api/clientes?q=${encodeURIComponent(q)}`); if (busca.entrada.value === q) exibir(r.clientes, true); } catch { /* mantém a lista */ }
       }, 300);
       return;
     }
+    filtrarAqui(t, digitos);
+  }
+  function filtrarAqui(t, digitos) {
     exibir(clientes.filter((c) => semAcento(c.nome).includes(t) || (digitos.length >= 3 && semAcento(c.documentoExibicao).replace(/[^0-9a-z]/g, '').includes(digitos))), true);
   }
 
@@ -158,7 +167,7 @@ export async function formulario({ id }, query) {
     },
   });
 
-  const erroGeral = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
+  const erroGeral = h('p', { class: 'erro-campo', role: 'alert', tabindex: '-1', hidden: true });
   const salvar = h('button', { class: 'btn btn-primario', type: 'submit' }, para ? 'Salvar e usar na nota' : 'Salvar cliente');
   const form = h('form', {
     novalidate: true,
@@ -166,10 +175,13 @@ export async function formulario({ id }, query) {
       e.preventDefault();
       salvar.disabled = true;
       erroGeral.hidden = true;
+      for (const x of camposEndereco()) x.erro?.('');
       const temEndereco = [cep, logradouro, numero, bairro].some((x) => x.entrada.value.trim()) || municipioIbge;
       const corpo = {
         documento: doc.entrada.value, nome: nome.entrada.value, email: email.entrada.value, fone: fone.entrada.value,
         endereco: temEndereco ? { cep: cep.entrada.value, municipioIbge, logradouro: logradouro.entrada.value, numero: numero.entrada.value, complemento: complemento.entrada.value, bairro: bairro.entrada.value } : null,
+        // A tela não mostra a inscrição municipal: volta como veio, e só para o mesmo CPF/CNPJ.
+        inscricaoMunicipal: doc.entrada.value.toUpperCase().replace(/[^0-9A-Z]/g, '') === c.documento ? c.inscricaoMunicipal : null,
       };
       try {
         const r = await api(id ? 'PUT' : 'POST', id ? `/api/clientes/${id}` : '/api/clientes', corpo);
@@ -182,15 +194,29 @@ export async function formulario({ id }, query) {
         if (err instanceof ErroApi && err.dados?.campos) {
           const cmp = err.dados.campos;
           mostrarErros({ documento: doc, nome, email, fone }, cmp);
-          if (cmp.endereco) { blocoEndereco.open = true; erroGeral.textContent = cmp.endereco; erroGeral.hidden = false; }
+          if (cmp.endereco) {
+            blocoEndereco.open = true; erroGeral.textContent = cmp.endereco; erroGeral.hidden = false;
+            // Marca o que falta (ou está incompleto) e leva até o primeiro.
+            const falta = [[cep, cep.entrada.value.replace(/\D/g, '').length !== 8, 'Informe o CEP com 8 números.'],
+              [numero, !numero.entrada.value.trim(), 'Informe o número.'], [municipio, !municipioIbge, 'Escolha a cidade na lista.'],
+              [logradouro, !logradouro.entrada.value.trim(), 'Informe a rua.'], [bairro, !bairro.entrada.value.trim(), 'Informe o bairro.']].filter(([, vazio]) => vazio);
+            for (const [x, , texto] of falta) x.erro?.(texto);
+            if (!['documento', 'nome', 'email', 'fone'].some((k) => cmp[k])) falta[0]?.[0].entrada.focus();
+          }
         } else if (err instanceof ErroApi && err.status === 409 && err.dados?.clienteId) {
           erroGeral.replaceChildren(err.message, ' ', h('a', { href: `#/clientes/${err.dados.clienteId}` }, 'Abrir cadastro'));
           erroGeral.hidden = false;
+          erroGeral.focus();
         } else {
           erroGeral.textContent = err.status === 0 ? 'Sem internet: o cadastro de clientes precisa de conexão.' : err.message;
           erroGeral.hidden = false;
+          erroGeral.focus();
         }
-      } finally { salvar.disabled = false; }
+      } finally {
+        salvar.disabled = false;
+        // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+        if (document.activeElement === document.body && salvar.isConnected) salvar.focus();
+      }
     },
   }, doc, consulta, nome, email, fone, blocoEndereco, erroGeral, h('div', { class: 'rodape-fixo' }, salvar));
 
@@ -198,7 +224,8 @@ export async function formulario({ id }, query) {
     class: 'btn btn-texto btn-perigo', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o cliente "${c.nome}"? As notas já emitidas não são afetadas.`)) return;
-      try { await api('DELETE', `/api/clientes/${id}`); aviso('Cliente excluído.'); history.back(); } catch (e) { aviso(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message, 7000); }
+      limparAvisoErro();
+      try { await api('DELETE', `/api/clientes/${id}`); aviso('Cliente excluído.'); history.back(); } catch (e) { avisoErro(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message); }
     },
   }, 'Excluir cliente') : null;
 

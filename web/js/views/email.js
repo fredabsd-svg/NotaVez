@@ -1,6 +1,6 @@
 // E-mail das notas: "Enviar ao cliente" (destinatário do cadastro, texto escrito pela IA, tudo editável,
 // PDF e XML em anexo) e a configuração do e-mail de envio da conta (Conta › E-mail para enviar notas).
-import { h, campo, aviso, icone, ICONES, dataHora, mostrarErros } from '../ui.js';
+import { h, campo, aviso, icone, ICONES, dataHora, mostrarErros, recarregarTela, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { ir } from '../app.js';
 
@@ -10,6 +10,20 @@ const emailValido = (e) => /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(e);
 // "DANFSe-3550308…0011.pdf": a chave de acesso inteira (50 dígitos) não cabe numa linha do celular.
 const nomeCurto = (nome) => String(nome).replace(/(\d{7})\d{36,}(\d{4})/, '$1…$2');
 const mensagemDe = (e) => (e instanceof ErroApi && e.status === 0 ? 'Sem internet: o envio precisa de conexão.' : e.message);
+// Frase dos anexos no texto: acompanha o que está marcado (ou o que de fato vai no compartilhamento).
+const FRASES_ANEXOS = {
+  pdfxml: 'Os arquivos em PDF (DANFSe) e XML da NFS-e acompanham este e-mail.',
+  pdf: 'O arquivo em PDF (DANFSe) da NFS-e acompanha este e-mail.',
+  xml: 'O arquivo XML da NFS-e acompanha este e-mail.',
+};
+function comFraseAnexos(texto, ids) {
+  const atual = Object.values(FRASES_ANEXOS).find((f) => texto.includes(f));
+  if (!atual) return texto;
+  const nova = FRASES_ANEXOS[['pdf', 'xml'].filter((k) => ids.includes(k)).join('')] || '';
+  return nova ? texto.replace(atual, nova) : texto.replace(new RegExp(`\\n*${atual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '');
+}
+// Recado do salvamento do SMTP que precisa sobreviver ao redesenho da tela.
+let recadoSmtp = null;
 
 // O que o texto (talvez editado) deixou de citar. Só avisa; quem decide é a pessoa.
 function faltasNoTexto(resumo, corpo) {
@@ -24,15 +38,18 @@ function faltasNoTexto(resumo, corpo) {
   return faltas;
 }
 
-// Documentos da nota como arquivos (para a folha de compartilhamento do celular, quando não há e-mail configurado).
-async function arquivos(notaId, anexos) {
-  const docs = [];
-  for (const a of anexos) {
-    const url = a.id === 'pdf' ? `/api/notas/${notaId}/danfse` : `/api/notas/${notaId}/xml`;
-    const r = await fetch(url, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
-    if (r.ok) docs.push(new File([await r.blob()], a.nome, { type: a.id === 'pdf' ? 'application/pdf' : 'application/xml' }));
-  }
-  return docs;
+// Documento da nota como arquivo (para a folha de compartilhamento do celular, quando não há e-mail configurado).
+// Se não vier, é erro: compartilhar sem ele mandaria um texto dizendo que o arquivo acompanha.
+async function baixarAnexo(notaId, a) {
+  const url = a.id === 'pdf' ? `/api/notas/${notaId}/danfse` : `/api/notas/${notaId}/xml`;
+  const falhou = (motivo) => Object.assign(new Error(`${motivo || `Não foi possível baixar o ${a.id === 'pdf' ? 'PDF' : 'XML'} da nota.`} Nada foi compartilhado. Tente de novo.`), { anexo: true });
+  let r; let blob;
+  try {
+    r = await fetch(url, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
+    if (r.ok) blob = await r.blob();
+  } catch { throw falhou(); }
+  if (!r.ok) throw falhou((await r.json().catch(() => null))?.erro);
+  return new File([blob], a.nome, { type: a.id === 'pdf' ? 'application/pdf' : 'application/xml' });
 }
 
 // ------------------------------------------------------------------ Enviar ao cliente
@@ -42,7 +59,18 @@ export async function enviar({ id }) {
   const configurado = !!dados.config?.configurado;
 
   const cPara = campo({ rotulo: 'Para', valor: dados.para.join(', '), atributos: { type: 'email', multiple: true, inputmode: 'email', autocomplete: 'off', spellcheck: 'false', placeholder: 'email@cliente.com.br' },
-    ajuda: dados.para.length ? 'Veio do cadastro do cliente. Pode trocar ou incluir outros, separados por vírgula.' : 'O cliente não tem e-mail no cadastro. Digite um ou mais, separados por vírgula.' });
+    ajuda: dados.paraOrigem === 'cadastro' ? 'Veio do cadastro do cliente. Pode trocar ou incluir outros, separados por vírgula.'
+      : dados.paraOrigem === 'nota' ? 'Veio da própria nota. Confira antes de enviar.' : 'O cliente não tem e-mail no cadastro. Digite um ou mais, separados por vírgula.' });
+  // E-mails que ficaram gravados na nota: podem ser antigos, então só entram se a pessoa marcar.
+  const sugestoes = (dados.sugestoes || []).map((email, i) => {
+    const c = h('input', { type: 'checkbox', id: `em-sugestao-${i}`, onchange: () => {
+      const lista = listaEmails(cPara.entrada.value).filter((x) => x !== email);
+      cPara.entrada.value = (c.checked ? [...lista, email] : lista).join(', ');
+    } });
+    // Apagou ou digitou o endereço à mão: a caixa acompanha o que está no campo.
+    cPara.entrada.addEventListener('input', () => { c.checked = listaEmails(cPara.entrada.value).includes(email); });
+    return h('label', { class: 'caixa', for: `em-sugestao-${i}` }, c, h('span', {}, `Incluir também ${email} (estava na nota)`));
+  });
   const salvarNoCliente = h('input', { type: 'checkbox', id: 'em-salvar-cliente', checked: true });
   const copia = h('input', { type: 'checkbox', id: 'em-copia', checked: configurado ? dados.config.copiaParaMim : false });
   const anexoMarcado = Object.fromEntries(dados.anexos.map((a) => [a.id, h('input', { type: 'checkbox', checked: true, id: `em-anexo-${a.id}` })]));
@@ -69,14 +97,15 @@ export async function enviar({ id }) {
   } }, icone(ICONES.atualizar), 'Ajustar com a IA');
   const btnModelo = h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: () => escrever() }, 'Voltar ao texto do modelo');
   const blocoIa = h('details', { class: 'em-ia' }, h('summary', {}, dados.iaConfigurada ? 'Ajustar o texto com a IA' : 'Refazer o texto'),
-    dados.iaConfigurada ? [cInstrucao, btnAjustar] : h('p', { class: 'suave' }, 'Para pedir ajustes à IA (ex.: "mencione o boleto"), configure o assistente em Assistente › Configurar. Você também pode editar o texto à mão.'),
+    dados.iaConfigurada ? [cInstrucao, h('p', { class: 'suave' }, `Ao pedir o ajuste, o texto e os dados desta nota vão para a IA (${dados.ia?.provedor || 'assistente'}).`), btnAjustar] : h('p', { class: 'suave' }, 'Para pedir ajustes à IA (ex.: "mencione o boleto"), configure o assistente em Assistente › Configurar. Você também pode editar o texto à mão.'),
     btnModelo);
   let pedindo = 0;
+  let redigindo = false;
   async function escrever({ ajuste = false } = {}) {
     const meu = ++pedindo;
-    btnAjustar.disabled = true; btnModelo.disabled = true;
-    cCorpo.entrada.disabled = true; cAssunto.entrada.disabled = true;
-    origem.textContent = ajuste ? 'A IA está ajustando o texto…' : dados.iaConfigurada ? 'Montando o texto do seu modelo com os dados da nota…' : 'Montando o texto…';
+    travar(true);
+    origem.textContent = ajuste ? 'A IA está ajustando o texto…'
+      : dados.ia?.naAbertura ? `Montando o texto. A descrição do serviço desta nota vai para a IA (${dados.ia.provedor}), que escreve o tipo do serviço…` : 'Montando o texto…';
     try {
       const r = await api('POST', `/api/notas/${id}/email/texto`, {
         ...(ajuste ? { instrucao: cInstrucao.entrada.value.trim(), atual: { assunto: cAssunto.entrada.value, corpo: cCorpo.entrada.value } } : {}),
@@ -94,32 +123,37 @@ export async function enviar({ id }) {
       if (meu !== pedindo) return;
       origem.textContent = `Não foi possível montar o texto: ${mensagemDe(e)} Escreva a mensagem ou tente de novo.`;
     } finally {
-      if (meu === pedindo) { btnAjustar.disabled = false; btnModelo.disabled = false; cCorpo.entrada.disabled = false; cAssunto.entrada.disabled = false; }
+      if (meu === pedindo) travar(false);
     }
   }
 
+  // Enquanto o texto está sendo escrito, nada de enviar (sairia a versão antiga) nem de mexer nos anexos (o texto que
+  // chega cita os anexos do momento do pedido).
+  function travar(sim) {
+    redigindo = sim;
+    for (const c of [btnAjustar, btnModelo, cCorpo.entrada, cAssunto.entrada, ...Object.values(anexoMarcado)]) c.disabled = sim;
+    btnEnviar.disabled = sim || enviando || !configurado;
+  }
+
   // Marcou ou desmarcou um anexo: a frase dos anexos no texto acompanha.
-  const FRASES_ANEXOS = {
-    pdfxml: 'Os arquivos em PDF (DANFSe) e XML da NFS-e acompanham este e-mail.',
-    pdf: 'O arquivo em PDF (DANFSe) da NFS-e acompanha este e-mail.',
-    xml: 'O arquivo XML da NFS-e acompanha este e-mail.',
+  const marcados = () => Object.entries(anexoMarcado).filter(([, c]) => c.checked).map(([k]) => k);
+  for (const c of Object.values(anexoMarcado)) c.addEventListener('change', () => { cCorpo.entrada.value = comFraseAnexos(cCorpo.entrada.value, marcados()); ajustarAltura(); });
+
+  let enviando = false;
+  const envios = h('section', { class: 'em-envios' });
+  const pintarEnvios = (lista) => {
+    envios.hidden = !lista.length;
+    envios.replaceChildren(h('h3', {}, 'Já enviado'), h('ul', { class: 'lista-simples' }, lista.map((e) => h('li', { class: 'suave' },
+      `${dataHora(e.enviadoEm)} · ${e.situacao === 'incerto' ? 'sem confirmação (pode ter saído) · ' : ''}para ${e.para.join(', ')}${e.cco?.length ? ' (com cópia para você)' : ''}`))));
   };
-  const trocarFraseAnexos = () => {
-    const chave = ['pdf', 'xml'].filter((k) => anexoMarcado[k]?.checked).join('');
-    const nova = FRASES_ANEXOS[chave] || '';
-    let t = cCorpo.entrada.value;
-    const atual = Object.values(FRASES_ANEXOS).find((f) => t.includes(f));
-    if (!atual) return;
-    t = nova ? t.replace(atual, nova) : t.replace(new RegExp(`\\n*${atual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '');
-    cCorpo.entrada.value = t;
-    ajustarAltura();
-  };
-  for (const c of Object.values(anexoMarcado)) c.addEventListener('change', trocarFraseAnexos);
+  pintarEnvios(dados.envios);
+  const atualizarEnvios = async () => { try { pintarEnvios((await api('GET', `/api/notas/${id}/email`)).envios); } catch { /* sem conexão: fica a lista que estava */ } };
 
   const erroEnvio = h('p', { class: 'cartao cartao-erro', role: 'alert', hidden: true });
   const btnEnviar = h('button', { class: 'btn btn-primario btn-grande', type: 'submit', disabled: !configurado }, icone(ICONES.email), 'Enviar e-mail');
   async function enviarAgora(ev) {
     ev.preventDefault();
+    if (redigindo || enviando) return;
     erroEnvio.hidden = true;
     const para = listaEmails(cPara.entrada.value);
     const anexos = Object.entries(anexoMarcado).filter(([, c]) => c.checked).map(([k]) => k);
@@ -132,6 +166,8 @@ export async function enviar({ id }) {
     if (Object.keys(erros).length) return;
     if (!anexos.length && !confirm('Enviar sem o PDF e sem o XML da nota?')) return;
     btnEnviar.disabled = true;
+    enviando = true;
+    const estavaOnline = navigator.onLine;
     const rotulo = btnEnviar.lastChild.textContent;
     btnEnviar.lastChild.textContent = 'Enviando…';
     try {
@@ -141,22 +177,52 @@ export async function enviar({ id }) {
       ir(`/notas/${id}`, { substituir: true });
     } catch (e) {
       if (e instanceof ErroApi && e.dados?.campos) mostrarErros({ para: cPara, assunto: cAssunto, corpo: cCorpo }, e.dados.campos);
-      erroEnvio.textContent = mensagemDe(e);
+      // O pedido saiu e a resposta se perdeu: o e-mail pode ter ido. Não dizer que falhou.
+      const semResposta = e instanceof ErroApi && ((e.status === 0 && estavaOnline) || e.status === 504);
+      erroEnvio.textContent = semResposta ? 'A conexão caiu e não sabemos se o e-mail saiu. Antes de reenviar, confira "Já enviado" e a sua caixa de enviados.' : mensagemDe(e);
+      if (semResposta || e?.dados?.codigo === 'EMAIL_INCERTO') atualizarEnvios();
       erroEnvio.hidden = false;
       erroEnvio.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    } finally { btnEnviar.disabled = !configurado; btnEnviar.lastChild.textContent = rotulo; }
+    } finally { enviando = false; btnEnviar.disabled = !configurado || redigindo; btnEnviar.lastChild.textContent = rotulo; }
   }
 
   // Sem e-mail configurado: compartilhar pelo celular ou abrir o programa de e-mail do aparelho.
+  // Os arquivos são baixados já na abertura: o navegador só deixa compartilhar logo depois do toque.
+  const baixados = {};
+  const anexo = (a) => (baixados[a.id] ||= baixarAnexo(id, a).catch((e) => { delete baixados[a.id]; throw e; }));
+  if (!configurado && navigator.share) for (const a of dados.anexos) anexo(a).catch(() => {});
+  // Há aparelho (Chrome no Android) que não compartilha XML e só avisa na hora: no toque seguinte vai só o PDF.
+  let soPdf = false;
+  async function compartilhar() {
+    let docs = [];
+    let semToque = false;
+    try {
+      docs = await Promise.all(dados.anexos.filter((a) => anexoMarcado[a.id].checked).map(anexo));
+      const ehPdf = (d) => d.type === 'application/pdf';
+      const pode = (l) => !!navigator.canShare?.({ files: l });
+      let vao = docs;
+      if (vao.length && (soPdf || !pode(vao))) vao = vao.filter(ehPdf);
+      if (vao.length && !pode(vao)) vao = [];
+      let texto = cCorpo.entrada.value || cAssunto.entrada.value;
+      if (vao.length < docs.length) texto = comFraseAnexos(texto, vao.map((d) => (ehPdf(d) ? 'pdf' : 'xml')));
+      // Baixar demorou mais que o prazo do toque: a recusa não é do aparelho.
+      semToque = navigator.userActivation?.isActive === false;
+      await navigator.share({ title: cAssunto.entrada.value, text: texto, ...(vao.length ? { files: vao } : {}) });
+      if (vao.length < docs.length) {
+        aviso(vao.length ? 'Foi só o PDF: este aparelho não compartilha XML. Baixe o XML na nota e mande à parte.'
+          : 'Foi só o texto: este aparelho não compartilha arquivos. Baixe o PDF e o XML na nota.', 10000);
+      }
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+      if (e?.name === 'NotAllowedError' && semToque) aviso('Os arquivos estão prontos. Toque em Compartilhar de novo.', 8000);
+      else if (e?.name === 'NotAllowedError' && !soPdf && docs.some((d) => d.type !== 'application/pdf')) {
+        soPdf = true;
+        aviso('Este aparelho não deixou mandar o XML. Toque em Compartilhar de novo para mandar só o PDF.', 10000);
+      } else aviso(e?.anexo ? e.message : 'Não foi possível compartilhar.', 8000);
+    }
+  }
   const alternativas = h('div', { class: 'em-alternativas' },
-    navigator.share ? h('button', { class: 'btn', type: 'button', onclick: async () => {
-      try {
-        const docs = await arquivos(id, dados.anexos.filter((a) => anexoMarcado[a.id].checked));
-        const texto = cCorpo.entrada.value || `${cAssunto.entrada.value}`;
-        if (docs.length && navigator.canShare?.({ files: docs })) await navigator.share({ title: cAssunto.entrada.value, text: texto, files: docs });
-        else await navigator.share({ title: cAssunto.entrada.value, text: texto });
-      } catch (e) { if (e?.name !== 'AbortError') aviso('Não foi possível compartilhar.'); }
-    } }, icone(ICONES.compartilhar), 'Compartilhar') : null,
+    navigator.share ? h('button', { class: 'btn', type: 'button', onclick: compartilhar }, icone(ICONES.compartilhar), 'Compartilhar') : null,
     h('button', { class: 'btn', type: 'button', onclick: () => {
       const url = `mailto:${listaEmails(cPara.entrada.value).join(',')}?subject=${encodeURIComponent(cAssunto.entrada.value)}&body=${encodeURIComponent(cCorpo.entrada.value)}`;
       location.href = url;
@@ -166,7 +232,13 @@ export async function enviar({ id }) {
   const retencao = resumo.retencao.houve
     ? `Retenção: ${resumo.retencao.itens.map((i) => `${i.tributo} ${i.valor}`).join(', ')} · líquido ${resumo.retencao.valorLiquido}`
     : 'Sem retenção de impostos';
-  const node = h('form', { class: 'form-estreito em-tela', novalidate: true, onsubmit: enviarAgora },
+  // Enter num campo (ou "Ir" no teclado do celular) não envia: o e-mail ao cliente não tem volta. Só o botão envia.
+  const semEnvioPorEnter = (ev) => {
+    if (ev.key !== 'Enter' || ev.target.tagName !== 'INPUT') return;
+    ev.preventDefault();
+    if (ev.target === cInstrucao.entrada && !ev.isComposing && !btnAjustar.disabled) btnAjustar.click();
+  };
+  const node = h('form', { class: 'form-estreito em-tela', novalidate: true, onsubmit: enviarAgora, onkeydown: semEnvioPorEnter },
     h('div', { class: 'cartao em-resumo' },
       h('p', { class: 'em-resumo-titulo' }, h('strong', {}, `NFS-e nº ${resumo.numero}`), dados.clienteNome ? ` · ${dados.clienteNome}` : ''),
       h('p', {}, `Competência ${resumo.competencia} · ${resumo.valor}`),
@@ -180,6 +252,7 @@ export async function enviar({ id }) {
         h('a', { class: 'btn btn-primario', href: '#/email?voltar=' + encodeURIComponent(`/notas/${id}/email`) }, icone(ICONES.ajustes), 'Configurar e-mail'),
         h('p', { class: 'suave' }, 'Ou, por enquanto, mande por outro caminho com o texto abaixo:'), alternativas),
     cPara,
+    sugestoes,
     dados.clienteSemEmail ? h('label', { class: 'caixa', for: 'em-salvar-cliente' }, salvarNoCliente, h('span', {}, 'Salvar este e-mail no cadastro do cliente')) : null,
     configurado ? h('label', { class: 'caixa', for: 'em-copia' }, copia, h('span', {}, `Receber uma cópia (${dados.config.remetenteEmail})`)) : null,
     h('fieldset', { class: 'em-anexos' }, h('legend', {}, 'Anexos'),
@@ -187,8 +260,7 @@ export async function enviar({ id }) {
     cAssunto, cCorpo, origem, faltas, blocoIa,
     erroEnvio,
     configurado ? btnEnviar : null,
-    dados.envios.length ? h('section', { class: 'em-envios' }, h('h3', {}, 'Já enviado'),
-      h('ul', { class: 'lista-simples' }, dados.envios.map((e) => h('li', { class: 'suave' }, `${dataHora(e.enviadoEm)} · para ${e.para.join(', ')}${e.cco?.length ? ' (com cópia para você)' : ''}`)))) : null,
+    envios,
     h('a', { class: 'btn btn-texto', href: `#/notas/${id}` }, 'Voltar à nota'));
   escrever();
   return { titulo: 'Enviar ao cliente', aba: 'notas', voltar: true, tarefa: true, node };
@@ -240,6 +312,9 @@ const MOTIVOS = {
 };
 
 export async function configurar(_params, query = {}) {
+  // Lido e apagado já na entrada: se a tela falhar ao abrir, o recado não fica para outra visita (ou outra conta).
+  const recado = recadoSmtp;
+  recadoSmtp = null;
   const { config, oauth = {}, modelo: infoModelo = null } = await api('GET', '/api/email/config');
   const voltar = /^\/notas\/[\w-]+\/email$/.test(query.voltar || '') ? query.voltar : null;
   const atual = config.configurado ? config : {};
@@ -264,10 +339,11 @@ export async function configurar(_params, query = {}) {
   // ---------- Conectar com Google / Microsoft
   async function entrar(provedor, botao) {
     botao.disabled = true;
+    limparAvisoErro();
     try {
       const { url } = await api('POST', `/api/email/oauth/${provedor}/iniciar`, voltar ? { voltar } : {});
       location.href = url;
-    } catch (e) { aviso(mensagemDe(e), 8000); botao.disabled = false; }
+    } catch (e) { avisoErro(mensagemDe(e)); botao.disabled = false; }
   }
   const botaoOAuth = (provedor) => {
     const b = h('button', { class: 'btn em-oauth', type: 'button', disabled: !oauth[provedor], onclick: () => entrar(provedor, b) },
@@ -366,13 +442,19 @@ export async function configurar(_params, query = {}) {
   const dica = h('p', { class: 'cartao em-dica' });
   const cProvedor = campo({ rotulo: 'Seu e-mail é do', valor: preset.id, opcoes: PROVEDORES.map((p) => [p.id, p.nome]), onchange: () => aplicar(true) });
   const cRemetente = campo({ rotulo: 'E-mail que envia as notas', valor: atualSmtp.remetenteEmail || '', atributos: { type: 'email', inputmode: 'email', autocomplete: 'email', spellcheck: 'false', placeholder: 'voce@seudominio.com.br' },
-    oninput: () => { if (!usuarioMexido) cUsuario.entrada.value = cRemetente.entrada.value.trim(); } });
+    oninput: () => { if (!usuarioMexido) cUsuario.entrada.value = cRemetente.entrada.value.trim(); dicaSenha(); } });
   const cNome = campo({ rotulo: 'Nome que aparece para o cliente (opcional)', valor: atualSmtp.remetenteNome || '', ajuda: 'Em branco: usa o nome da empresa da nota (ex.: "Estudio Web Ltda").', atributos: { maxlength: 80, autocomplete: 'organization' } });
   let usuarioMexido = !!atualSmtp.usuario && atualSmtp.usuario !== atualSmtp.remetenteEmail;
   const cUsuario = campo({ rotulo: 'Usuário (login)', valor: atualSmtp.usuario ?? '', ajuda: 'Quase sempre é o próprio e-mail.', atributos: { autocomplete: 'username', spellcheck: 'false' },
-    oninput: () => { usuarioMexido = true; } });
+    oninput: () => { usuarioMexido = true; dicaSenha(); } });
   const cSenha = campo({ rotulo: 'Senha (ou senha de app)', tipo: 'password', valor: '', atributos: { autocomplete: 'new-password', placeholder: atualSmtp.temSenha ? 'Guardada. Deixe em branco para manter.' : '' } });
-  const cHost = campo({ rotulo: 'Servidor de saída (SMTP)', valor: atualSmtp.host || preset.host, atributos: { inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'smtp.seuprovedor.com.br' } });
+  // A senha guardada só vale para o mesmo servidor e usuário: a tela diz quando precisa digitar de novo.
+  const dicaSenha = () => {
+    if (!atualSmtp.temSenha) return;
+    const mesmo = cHost.entrada.value.trim().toLowerCase() === atualSmtp.host && cUsuario.entrada.value.trim() === (atualSmtp.usuario || '');
+    cSenha.entrada.placeholder = mesmo ? 'Guardada. Deixe em branco para manter.' : 'Digite a senha de novo.';
+  };
+  const cHost = campo({ rotulo: 'Servidor de saída (SMTP)', valor: atualSmtp.host || preset.host, oninput: () => dicaSenha(), atributos: { inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'smtp.seuprovedor.com.br' } });
   const cPorta = campo({ rotulo: 'Porta', valor: String(atualSmtp.porta || preset.porta), opcoes: [['465', '465'], ['587', '587'], ['2525', '2525'], ['25', '25']] });
   const cSeguranca = campo({ rotulo: 'Segurança', valor: atualSmtp.seguranca || preset.seguranca, opcoes: [['ssl', 'SSL/TLS (porta 465)'], ['starttls', 'STARTTLS (porta 587)']] });
   const cResponder = campo({ rotulo: 'Respostas do cliente vão para (opcional)', valor: atualSmtp.responderPara || '', ajuda: 'Em branco: para o próprio e-mail que envia.', atributos: { type: 'email', inputmode: 'email', spellcheck: 'false' } });
@@ -387,11 +469,12 @@ export async function configurar(_params, query = {}) {
       cPorta.entrada.value = String(p.porta);
       cSeguranca.entrada.value = p.seguranca;
       servidor.open = p.id === 'outro';
+      dicaSenha();
     }
   }
   aplicar(false);
 
-  const estadoSmtp = h('p', { class: 'suave', 'aria-live': 'polite' });
+  const estadoSmtp = h('p', { class: 'suave', 'aria-live': 'polite' }, recado);
   const campos = { host: cHost, porta: cPorta, seguranca: cSeguranca, usuario: cUsuario, senha: cSenha, remetenteEmail: cRemetente, remetenteNome: cNome, responderPara: cResponder };
   const corpo = () => ({ host: cHost.entrada.value.trim(), porta: Number(cPorta.entrada.value), seguranca: cSeguranca.entrada.value, usuario: cUsuario.entrada.value.trim(),
     senha: cSenha.entrada.value, remetenteEmail: cRemetente.entrada.value.trim(), remetenteNome: cNome.entrada.value.trim(), responderPara: cResponder.entrada.value.trim(), copiaParaMim: copia.checked });
@@ -407,19 +490,28 @@ export async function configurar(_params, query = {}) {
     mostrarErros(campos, {});
     btnSalvar.disabled = true;
     estadoSmtp.textContent = 'Salvando…';
+    let salvo = false;
     try {
       await api('PUT', '/api/email/config', corpo());
+      salvo = true;
       cSenha.entrada.value = '';
       cSenha.entrada.placeholder = 'Guardada. Deixe em branco para manter.';
+      // A dica da senha passa a comparar com o que acabou de ser guardado.
+      const enviado = corpo();
+      Object.assign(atualSmtp, { host: enviado.host.toLowerCase(), usuario: enviado.usuario, temSenha: !!enviado.usuario });
       estadoSmtp.textContent = 'Salvo. Enviando um e-mail de teste para o próprio remetente…';
       const t = await api('POST', '/api/email/config/testar', {});
       estadoSmtp.textContent = `Tudo certo: o e-mail de teste saiu para ${t.para}. Confira a caixa de entrada (e o spam).`;
       aviso('E-mail configurado.');
-      if (voltar) ir(voltar, { substituir: true });
+      // Só se a pessoa ainda estiver nesta tela.
+      if (voltar && node.isConnected) { ir(voltar, { substituir: true }); return; }
     } catch (e) {
       if (e instanceof ErroApi && e.dados?.campos) { mostrarErros(campos, e.dados.campos); if (e.dados.campos.host || e.dados.campos.porta || e.dados.campos.seguranca) servidor.open = true; }
       estadoSmtp.textContent = e instanceof ErroApi && e.status === 502 ? `Salvo, mas o teste falhou: ${e.message}` : mensagemDe(e);
     } finally { btnSalvar.disabled = false; }
+    // Havia conta Google ou Microsoft: redesenha, para não continuar mostrando "conectada" (e um Desconectar que
+    // apagaria o SMTP que acabou de ser salvo).
+    if (salvo && conectada && node.isConnected) { recadoSmtp = estadoSmtp.textContent; recarregarTela(node); }
   }
 
   const blocoSmtp = h('details', { class: 'cartao em-bloco em-smtp', open: atual.tipo === 'smtp' || (!oauth.google && !oauth.microsoft && !conectada) },
@@ -437,7 +529,7 @@ export async function configurar(_params, query = {}) {
       : query.conexao === 'erro' ? h('p', { class: 'cartao cartao-erro', role: 'alert' }, `Não foi possível conectar a conta ${nomeProv}. ${MOTIVOS[query.motivo] || `O ${nomeProv} não confirmou a conexão. Tente de novo.`}`) : null;
   if (query.conexao === 'ok' && conectada) {
     aviso(`Conta ${NOMES_OAUTH[atual.tipo]} conectada: ${atual.conta}.`, 6000);
-    testar().then((ok) => { if (ok && voltar) setTimeout(() => ir(voltar, { substituir: true }), 1500); });
+    testar().then((ok) => { if (ok && voltar) setTimeout(() => { if (node.isConnected) ir(voltar, { substituir: true }); }, 1500); });
   }
 
   const node = h('div', { class: 'form-estreito em-config' },

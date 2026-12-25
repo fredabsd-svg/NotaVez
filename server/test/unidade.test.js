@@ -79,18 +79,14 @@ test('pacote de regras por regime e vigência', () => {
   }
 });
 
-test('janeiro de 2027: Simples e MEI emitem com aviso de que a nota vai sem IBS/CBS; o Presumido segue completo', () => {
+test('janeiro de 2027: Simples e MEI emitem sem IBS/CBS e sem aviso (só obrigatório em 01/03/2027); o Presumido segue completo', () => {
   const hoje = '2027-01-20';
   const nota = { competencia: '2027-01-15', valor: '1000.00', cTribNac: '010101', descricao: 'Serviço', tomador: { tipo: 'CPF', documento: '52998224725', nome: 'Cliente' }, revisar: [] };
   const empresa = { tipoDocumento: 'CNPJ', documento: '11222333000181', municipioIbge: '3550308' };
   const mei = validarRascunho({ ...empresa, opSimpNac: '2' }, nota, hoje);
-  assert.deepEqual([mei.ok, mei.avisos.length], [true, 1]);
-  assert.match(mei.avisos[0], /sem os campos de IBS e CBS/);
+  assert.deepEqual([mei.ok, mei.avisos], [true, []]);
   const simples = validarRascunho({ ...empresa, opSimpNac: '3', regApTribSN: '1', pTotTribSN: '6.00' }, nota, hoje);
-  assert.deepEqual([simples.ok, simples.avisos.length], [true, 1]);
-  // Subitens com prazo em 01/03/2027 e competências de 2026: nada a avisar.
-  assert.deepEqual(validarRascunho({ ...empresa, opSimpNac: '2' }, { ...nota, cTribNac: '010301' }, hoje).avisos, []);
-  assert.deepEqual(validarRascunho({ ...empresa, opSimpNac: '2' }, { ...nota, competencia: '2026-12-30' }, hoje).avisos, []);
+  assert.deepEqual([simples.ok, simples.avisos], [true, []]);
   const presumido = { ...empresa, opSimpNac: '1', cstPisCofins: '01', aliqPis: '0.65', aliqCofins: '3.00', pTotTribFed: '13.45', pTotTribEst: '0.00', pTotTribMun: '5.00' };
   const v = validarRascunho(presumido, { ...nota, cNBS: '115021000' }, hoje);
   assert.deepEqual([v.ok, v.avisos], [true, []], JSON.stringify(v.erros));
@@ -300,11 +296,11 @@ test('IBS/CBS: opções oficiais, padrões seguros e prazos do Ato Conjunto 4/20
   // Fora das operações com imóveis o grupo não vai (E0928), ainda que haja dados de obra no rascunho.
   assert.equal(resolverIbsCbs({ cTribNac: '010101', cNBS: '115021000', obra: { tipo: 'endereco', endereco: end } }).grupo.imovel, undefined);
   assert.equal(inicioObrigatoriedade('010101'), '2026-10-01');
-  // Ato Conjunto RFB/CGIBS nº 7/2026: 1.03, 1.05, 1.09 e 16.01 em 01/03/2027; fora da LC 116 e Simples em 01/01/2027.
+  // Atos Conjuntos RFB/CGIBS nº 7 e 27/2026: 1.03, 1.05, 1.09, 16.01 e Simples em 01/03/2027; demais fornecimentos (990101) em 01/01/2027.
   assert.equal(inicioObrigatoriedade('010301'), '2027-03-01');
   assert.equal(inicioObrigatoriedade('160101'), '2027-03-01');
   assert.equal(inicioObrigatoriedade('990101'), '2027-01-01');
-  assert.equal(inicioObrigatoriedade('070202', { simples: true }), '2027-01-01');
+  assert.equal(inicioObrigatoriedade('070202', { simples: true }), '2027-03-01');
   assert.equal(inicioObrigatoriedade('010501', { simples: true }), '2027-03-01');
 });
 

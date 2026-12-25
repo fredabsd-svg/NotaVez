@@ -48,7 +48,7 @@ export async function rotasIa(app) {
   app.post('/conversas/:id/parar', async (req) => ({ ok: await ia.parar(req.usuario.id, req.params.id) }));
 
   app.post('/conversas/:id/emissao', async (req) => await ia.decidirEmissao({
-    usuario: req.usuario, conversaId: req.params.id, notaId: req.body?.notaId, emitir: req.body?.emitir === true, ip: req.ip, limites,
+    usuario: req.usuario, conversaId: req.params.id, notaId: req.body?.notaId, revisao: req.body?.revisao, emitir: req.body?.emitir === true, ip: req.ip, limites,
   }));
 }
 

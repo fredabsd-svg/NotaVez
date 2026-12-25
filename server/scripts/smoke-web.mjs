@@ -1,6 +1,9 @@
 // Fluxo de integração em Chromium, CSP real, Receita exclusivamente simulada.
 process.env.NODE_ENV = 'test';
 process.env.NOTAVEZ_DEMO = '1';
+// Contas fictícias nunca vão para um banco de fora: só o banco em memória.
+delete process.env.DATABASE_URL;
+delete process.env.NOTAVEZ_TESTE_DATABASE_URL;
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -219,6 +222,8 @@ try {
   await page.getByRole('button', { name: 'Copiar Valor do serviço prestado' }).click();
   await page.getByRole('button', { name: 'Copiar Valor do serviço prestado' }).getByText('Copiado ✓').waitFor();
   const xmlEmissor = sefin.adicionarTomada({ prestador: '11222333000181', tomador: '11444777000161', valor: '275.00' }).xml;
+  // O XML é de outro cliente que não o do rascunho: a tela pergunta antes de guardar.
+  page.once('dialog', (d) => d.accept());
   await page.locator('input[type=file][accept*=xml]').setInputFiles({ name: 'nfse.xml', mimeType: 'application/xml', buffer: Buffer.from(xmlEmissor) });
   await page.getByRole('heading', { name: 'Emitida no Emissor Nacional' }).waitFor();
   await page.getByText('Emitida por você no Emissor Nacional', { exact: false }).first().waitFor();
@@ -406,8 +411,9 @@ try {
   assert.equal(await page.getByRole('checkbox', { name: /EMPRESA FICTICIA SMOKE MEI/ }).isChecked(), false);
   // "Conferir todas na Receita" leva à lista de empresas, que acompanha a consulta.
   await page.getByRole('button', { name: 'Conferir todas na Receita' }).click();
+  // Primeiro a troca de tela: enquanto espera, o próprio botão também diz "Consultando a Receita…".
+  await page.waitForURL(/#\/empresas$/);
   await page.getByText(/Última busca em todas as empresas|Consultando a Receita/).first().waitFor();
-  assert.match(page.url(), /#\/empresas$/);
   await page.goto(`${base}/#/empresas`);
   await page.getByRole('button', { name: /EMPRESA FICTICIA SMOKE MEI/ }).click();
   await page.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();

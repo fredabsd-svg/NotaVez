@@ -17,7 +17,7 @@ const rascunho = { competencia: '2026-09-01', cTribNac: '010101', descricao: 'Se
 async function fixture(t, cliente = {}) {
   const db = await abrirBanco(':memory:');
   t.after(() => db.fechar());
-  // Conta própria de cada fixture: o mesmo teste pode rodar contra um Postgres compartilhado (DATABASE_URL).
+  // Conta própria de cada fixture: o mesmo teste pode rodar contra um Postgres compartilhado (NOTAVEZ_TESTE_DATABASE_URL).
   const uid = randomUUID();
   await db.run("INSERT INTO usuarios (id, email, senha_hash, criado_em) VALUES (?, ?, 'irrelevante', '2026-01-01')", uid, `${uid}@example.test`);
   const repo = criarRepositorio(db);

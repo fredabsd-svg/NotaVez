@@ -18,6 +18,7 @@ import { avaliarElegibilidade } from './elegibilidade.js';
 import { explicar, explicarPorProcuracao, MOTIVOS_NAO_ENVIADA, DPS_DE_OUTRO_SISTEMA } from './mensagens.js';
 import { mesmaDps } from './conferencia.js';
 import { ErroApp, invalido } from '../util/erros.js';
+import { caractereRecusado } from '../util/texto.js';
 
 
 // Transição da NT 009: dois leiautes com a mesma versão "1.01". O preferido vem da data de troca do ambiente
@@ -43,7 +44,7 @@ export const esquecerLeiautesAceitos = () => leiauteAceito.clear();
 const travas = new Set(); // evita dois envios simultâneos da mesma nota neste processo
 
 export function lerNfse(xml) {
-  const p = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false });
+  const p = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, htmlEntities: true });
   const doc = p.parse(xml);
   const inf = doc?.NFSe?.infNFSe;
   if (!inf) return null;
@@ -184,7 +185,7 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
   }
 
   async function comTrava(notaId, fn) {
-    if (travas.has(notaId)) throw new ErroApp(409, 'Esta nota já está sendo processada. Aguarde.');
+    if (travas.has(notaId)) throw new ErroApp(409, 'Esta nota já está sendo processada. Aguarde.', { codigo: 'NOTA_EM_PROCESSAMENTO' });
     travas.add(notaId);
     try { return await fn(); } finally { travas.delete(notaId); }
   }
@@ -232,13 +233,16 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     if ((original.ambiente || prestador.ambiente) !== prestador.ambiente) throw new ErroApp(409, 'A NFS-e a substituir é de outro ambiente da Receita (testes × produção).');
   }
   // Emitida a substituta, a Receita cancela a original (evento 105102): o app marca a original como substituída.
-  async function concluirSubstituicao(nota) {
+  // `naoConferida`: a substituta veio de um XML que o app não pôde conferir com a Receita (empresa sem certificado).
+  // Devolve a original quando ela foi marcada agora (senão, null).
+  async function concluirSubstituicao(nota, { naoConferida = false } = {}) {
     const s = nota?.rascunho?.substituicao;
-    if (!s?.chave || !nota.chaveAcesso) return;
+    if (!s?.chave || !nota.chaveAcesso) return null;
     const original = await repo.notaPorChave(nota.prestadorId, s.chave);
-    if (!original || original.situacao !== 'emitida') return;
-    await repo.transicionar(original.id, 'emitida', 'cancelada', { cancelamento: { tipo: 'substituicao', em: new Date().toISOString(), cMotivo: s.cMotivo, xMotivo: s.xMotivo,
-      substituta: { id: nota.id, chave: nota.chaveAcesso, nNfse: nota.nNfse } } });
+    if (!original || original.id === nota.id || original.situacao !== 'emitida' || (original.ambiente && original.ambiente !== nota.ambiente)) return null;
+    const ok = await repo.transicionar(original.id, 'emitida', 'cancelada', { cancelamento: { tipo: 'substituicao', em: new Date().toISOString(), cMotivo: s.cMotivo, xMotivo: s.xMotivo,
+      substituta: { id: nota.id, chave: nota.chaveAcesso, nNfse: nota.nNfse }, ...(naoConferida ? { naoConferida: true } : {}) } });
+    return ok ? original : null;
   }
 
   // Cancelada no portal enquanto o app ainda não sabia que ela tinha sido emitida: a sincronização já leu o
@@ -263,6 +267,8 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
       const erros = {};
       if (!MOTIVOS_CANCELAMENTO[cMotivo]) erros.cMotivo = 'Escolha o motivo do cancelamento.';
       if (motivo.length < 15 || motivo.length > 255) erros.xMotivo = 'Explique o motivo com 15 a 255 caracteres.';
+      const recusado = caractereRecusado(motivo);
+      if (recusado) erros.xMotivo = `O caractere "${recusado}" não é aceito pela Receita. Apague ou troque por texto comum.`;
       if (Object.keys(erros).length) throw invalido('Confira o pedido de cancelamento.', erros);
       const certificado = await repo.certificadoEmissao(prestador);
       if (!certificado) throw new ErroApp(409, 'Para cancelar pelo app, envie o certificado A1 desta empresa (ou use o do escritório, por procuração eletrônica).', { acao: 'certificado' });
@@ -281,19 +287,33 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
 
       let r = await cliente.registrarEvento(nota.chaveAcesso, assinado);
       await repo.registrarChamada(nota.id, 'cancelamento', r);
+      let semConferencia = false;
       if (r.tipo === 'incerto' || r.tipo === 'recusado') {
         // Resposta perdida, ou recusa por evento repetido: se o cancelamento já está na Receita, ele vale.
         const c = await cliente.consultarEvento(nota.chaveAcesso, '101101', 1);
         await repo.registrarChamada(nota.id, 'consulta_cancelamento', c);
         if (c.tipo === 'encontrado') r = { tipo: 'registrado', eventoXml: c.eventoXml };
+        else if (c.tipo === 'falha') semConferencia = true;
       }
       if (r.tipo === 'registrado') {
         await repo.transicionar(nota.id, 'emitida', 'cancelada', { cancelamento: { tipo: 'cancelamento', em: new Date().toISOString(), cMotivo: String(cMotivo), xMotivo: motivo, eventoXml: r.eventoXml || null } });
         return await repo.notaPorId(nota.id);
       }
       const porProcuracao = !!prestador.usaProcuracao;
+      // Recusa sem conseguir consultar o evento: ela pode ser "já cancelada". Não dá para afirmar que a nota vale.
+      if (r.tipo === 'recusado' && semConferencia) {
+        throw new ErroApp(503, 'A Receita recusou o pedido, mas não deu para conferir se a NFS-e já está cancelada. Tente de novo em instantes ou confira no Emissor Nacional antes de considerar a nota válida.',
+          { codigo: 'CANCELAMENTO_INCERTO', erros: r.erros.map(porProcuracao ? explicarPorProcuracao : explicar) });
+      }
       if (r.tipo === 'recusado') throw new ErroApp(422, 'A Receita recusou o cancelamento. A NFS-e continua válida.', { erros: r.erros.map(porProcuracao ? explicarPorProcuracao : explicar) });
-      if (r.tipo === 'nao_enviado') throw new ErroApp(503, `${(MOTIVOS_NAO_ENVIADA[r.motivo] || 'Nada foi enviado.').replace('Nada foi emitido.', 'Nada foi cancelado.')} A NFS-e continua válida.`);
+      if (r.tipo === 'nao_enviado') {
+        const motivoNao = (MOTIVOS_NAO_ENVIADA[r.motivo] || 'Nada foi enviado.').replace('Nada foi emitido.', 'Nada foi cancelado.');
+        // Um pedido anterior sem resposta pode ter cancelado a nota: este não ter saído não prova que ela vale.
+        if ((await repo.chamadas(nota.id)).some((x) => x.operacao === 'cancelamento' && x.resultado === 'incerto')) {
+          throw new ErroApp(503, `${motivoNao} Um pedido de cancelamento anterior ficou sem resposta: confira no Emissor Nacional antes de considerar a nota válida.`, { codigo: 'CANCELAMENTO_INCERTO' });
+        }
+        throw new ErroApp(503, `${motivoNao} A NFS-e continua válida.`);
+      }
       throw new ErroApp(503, 'A Receita não confirmou o cancelamento a tempo. Tente de novo em instantes: se ele já tiver sido registrado, o app reconhece e não cancela duas vezes.', { codigo: 'CANCELAMENTO_INCERTO' });
     });
   }
@@ -454,13 +474,14 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     }
   }
 
-  async function verificar(prestador, notaId) {
+  // `reenviar: false`: só consulta (assistente de IA, que não envia nada sem a confirmação da pessoa).
+  async function verificar(prestador, notaId, { reenviar = true } = {}) {
     return comTrava(notaId, async () => {
       const nota = await repo.nota(prestador.id, notaId);
       if (!nota) throw new ErroApp(404, 'Nota não encontrada.');
       if (!['pendente', 'enviando'].includes(nota.situacao)) return nota;
       const certificado = await repo.certificadoEmissao(prestador);
-      return reconciliar(notaId, prestador, certificado);
+      return reconciliar(notaId, prestador, certificado, { reenviar });
     });
   }
 
@@ -496,7 +517,8 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     if (!certificado) throw new ErroApp(409, 'Envie o certificado A1 desta empresa (ou use o do escritório, por procuração eletrônica) para baixar as notas tomadas.', { acao: 'certificado' });
     const cliente = await clienteSefin(prestador, certificado);
     if (typeof cliente.distribuirDfe !== 'function') throw new ErroApp(503, 'Consulta de notas tomadas indisponível neste servidor.');
-    return cliente.distribuirDfe(nsu, prestador.documento);
+    // Quem perguntou vai junto: a resposta da Receita só vale para esse certificado.
+    return { ...await cliente.distribuirDfe(nsu, prestador.documento), certificadoDocumento: certificado.documento };
   }
 
   // Tarefa periódica: verifica notas pendentes (consulta primeiro, sempre).
@@ -518,5 +540,5 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
     }
   }
 
-  return { emitir, cancelar, concluirConfirmada, verificar, validar, validarNota, fecharClientesDoPrestador, convenioEmissor, buscarXml, verificarPendentes, distribuirDfe, conferirNfse, fecharClientes: () => { for (const c of clientes.values()) c.fechar?.(); clientes.clear(); } };
+  return { emitir, cancelar, concluirConfirmada, concluirSubstituicao, verificar, validar, validarNota, fecharClientesDoPrestador, convenioEmissor, buscarXml, verificarPendentes, distribuirDfe, conferirNfse, fecharClientes: () => { for (const c of clientes.values()) c.fechar?.(); clientes.clear(); } };
 }

@@ -78,7 +78,8 @@ export const config = {
   get ambientePadrao() { return this.producaoLiberada ? 'producao' : 'producao_restrita'; },
   // De quantas em quantas horas o servidor busca na Receita (ADN) as notas tomadas e as emitidas fora
   // do app, de todas as empresas com certificado válido. 0 desliga (a busca fica só pelos botões).
-  sincronizacaoHoras: (() => { const h = Number(process.env.NOTAVEZ_SINCRONIZACAO_HORAS ?? 1); return Number.isFinite(h) && h > 0 ? Math.max(1, h) : 0; })(),
+  sincronizacaoHoras: (() => { const h = Number(process.env.NOTAVEZ_SINCRONIZACAO_HORAS ?? 1); // Teto de 596 h: acima disso o setInterval estoura 32 bits e o Node passa a disparar a cada 1 ms.
+    return Number.isFinite(h) && h > 0 ? Math.min(596, Math.max(1, h)) : 0; })(),
   servirWeb: process.env.NOTAVEZ_SERVIR_WEB !== '0',
   // Assistente de IA: provedor padrão do servidor, usado por contas que não configuraram o próprio.
   // A chave nunca é mostrada no app. Sem NOTAVEZ_IA_CHAVE, cada conta informa a sua.
@@ -87,6 +88,9 @@ export const config = {
     modelo: process.env.NOTAVEZ_IA_MODELO || '',
     chave: process.env.NOTAVEZ_IA_CHAVE || '',
     baseUrl: process.env.NOTAVEZ_IA_BASE_URL || '',
+    // Pedidos ao assistente por conta e por dia quando a chave é a do servidor (0 = a chave do servidor não é usada).
+    // Valor que não é número inteiro cai no padrão: um erro de digitação não pode deixar o gasto sem teto.
+    cotaDiaria: /^\d+$/.test(process.env.NOTAVEZ_IA_COTA_DIARIA || '') ? Number(process.env.NOTAVEZ_IA_COTA_DIARIA) : 100,
   },
   cookieSeguro: !dev,
   versaoAplicativo: 'NotaSemStress-0.1.0',

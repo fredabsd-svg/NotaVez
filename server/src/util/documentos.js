@@ -38,6 +38,9 @@ export function cnpjValido(valor) {
 export function lerDocumento(valor) {
   const cnpj = normalizarCnpj(valor);
   if (cnpj.length === 14 && cnpjValido(cnpj)) return { tipo: 'CNPJ', numero: cnpj };
+  // Texto com letras não é CPF: um CNPJ alfanumérico digitado errado viraria o CPF de outra pessoa ao
+  // descartar as letras. O rótulo "CPF" colado junto continua valendo.
+  if (/[A-Z]/i.test(String(valor ?? '').replace(/^\s*CPF\s*:?/i, ''))) return null;
   const cpf = somenteDigitos(valor);
   if (cpf.length === 11 && cpfValido(cpf)) return { tipo: 'CPF', numero: cpf };
   return null;

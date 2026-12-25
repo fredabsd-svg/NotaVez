@@ -21,7 +21,14 @@ async function main() {
     if (isWithin(await realpath(repositoryRoot), signingPath) || !(await stat(signingPath)).isFile()) throw new Error('Keystore deve ser arquivo existente fora do repositório, incluindo symlinks.');
   }
   // Refuse any existing output. Never overwrite a manually edited Android project.
-  await mkdir(out, { recursive: false });
+  await mkdir(out, { recursive: false }).catch((error) => {
+    if (error.code !== 'EEXIST') throw error;
+    throw new Error(`A pasta ${out} já existe (EEXIST) e não será sobrescrita. Apague-a ou use --out com uma pasta nova.`);
+  });
+  // Se algo falhar daqui em diante, a pasta criada agora sai inteira: a nova tentativa não para nela.
+  try { await preencher(); } catch (error) { await rm(out, { recursive: true, force: true }); throw error; }
+
+  async function preencher() {
   await mkdir(join(out, '.well-known'));
   await writeFile(join(out, '.well-known/assetlinks.json'), json(assetlinks));
   await writeFile(join(out, 'twa-manifest.json'), json(twaManifest));
@@ -42,6 +49,7 @@ async function main() {
   } finally { await rm(staging, { recursive: true, force: true }); }
   await chmod(join(out, 'project/gradlew'), 0o755);
   console.log(`Projeto Bubblewrap gerado em ${join(out, 'project')}. Build e instalação permanecem pendentes.`);
+  }
 }
 
 main().catch(error => { console.error(`Android TWA: ${error.message}`); process.exitCode = 1; });

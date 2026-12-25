@@ -1,4 +1,4 @@
-import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela } from '../ui.js';
+import { h, anexar, moeda, data, dataHora, situacaoSelo, campo, nomeMes, vazio, icone, ICONES, plural, aviso, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro, dataDeInstante } from '../ui.js';
 import { periodoDaRota, paramsDaRota, paramsDaApi, dentroDoPeriodo, temPeriodo, rotuloPeriodo, periodoNoArquivo, filtroPeriodo } from '../periodo.js';
 import { baixarEmLote } from '../lote.js';
 import { api } from '../api.js';
@@ -37,7 +37,14 @@ export function resumoDaBusca(r) {
     r.novas ? plural(r.novas, 'nota tomada nova', 'notas tomadas novas') : null,
     cancelamentos ? plural(cancelamentos, 'cancelamento', 'cancelamentos') : null,
   ].filter(Boolean);
-  return partes.length ? `${partes.join(' · ')}.` : 'Nada de novo na Receita desde a última busca.';
+  // Busca incompleta ou documento ilegível nunca aparecem como "nada de novo": a pessoa pode fechar o mês em cima disso.
+  const ressalvas = [
+    r.incompleta ? 'A busca não terminou: pode haver mais notas na Receita. Busque de novo em um minuto.' : null,
+    r.incompletas ? `A busca não terminou em ${plural(r.incompletas, 'empresa', 'empresas')}. Busque de novo em um minuto.` : null,
+    r.ilegiveis ? `Não foi possível ler ${plural(r.ilegiveis, 'documento', 'documentos')} da Receita. Confira no Emissor Nacional.` : null,
+  ].filter(Boolean);
+  const achados = partes.length ? `${partes.join(' · ')}.` : ressalvas.length ? '' : 'Nada de novo na Receita desde a última busca.';
+  return [achados, ...ressalvas].filter(Boolean).join(' ');
 }
 
 // Cabeçalho das colunas (só no computador; cada linha já se lê sozinha, por isso fica fora da leitura de tela).
@@ -51,6 +58,8 @@ function exportarCsv(lista, nomeArquivo) {
   baixarCsv(nomeArquivo, CSV_NOTAS, linhasCsv(lista));
 }
 const soDigitos = (s) => String(s || '').replace(/\D/g, '');
+// Pasta dentro do ZIP do download em lote (serve às emitidas e às tomadas).
+export const pastaDaNota = (n) => `${n.homologacao ? 'testes/' : ''}${n.situacao === 'cancelada' ? 'canceladas/' : ''}`;
 
 export async function tela(_, query) {
   const filtro = query.situacao || '';
@@ -59,7 +68,7 @@ export async function tela(_, query) {
   const comPeriodo = temPeriodo(periodo);
   // Competência (mês ou período de/até) filtrada no servidor: com centenas de notas, o período escolhido vem completo.
   const qs = new URLSearchParams({ ...(filtro ? { situacao: filtro } : {}), ...paramsDaApi(periodo) }).toString();
-  const { notas, limitado, meses: mesesServidor, sincronizacao, temCertificado, canceladas, porProcuracao } = await comCache(`notas:${qs}`, () => api('GET', `/api/notas${qs ? `?${qs}` : ''}`));
+  const { notas, limitado, meses: mesesServidor, sincronizacao, temCertificado, certificadoVencidoEm, canceladas, porProcuracao } = await comCache(`notas:${qs}`, () => api('GET', `/api/notas${qs ? `?${qs}` : ''}`));
   const rota = (situacao, per) => { const p = new URLSearchParams({ ...(situacao ? { situacao } : {}), ...paramsDaRota(per) }).toString(); return `/notas${p ? `?${p}` : ''}`; };
   // Rascunhos que ainda não chegaram à conta (feitos sem internet): entram em "Todas" e "Rascunhos" e seguem a competência escolhida.
   const soAparelho = !filtro || filtro === 'rascunho'
@@ -80,11 +89,12 @@ export async function tela(_, query) {
     return { qtd: emitidas.length, total: emitidas.reduce((soma, n) => soma + Math.round(Number(n.valor || 0) * 100), 0) / 100 };
   };
   const mostrar = () => {
-    const t = termo.toLowerCase().trim();
-    visiveis = notas.filter((n) => (!t || (n.clienteNome || '').toLowerCase().includes(t) || (n.nNfse || '').includes(t) || (n.chaveAcesso || '').includes(t.replace(/\s/g, ''))));
+    // Sem acento e em minúsculas nos dois lados: "joao" acha "João", e a chave com letras (CNPJ alfanumérico) também casa.
+    const t = semAcento(termo).trim();
+    visiveis = notas.filter((n) => (!t || semAcento(n.clienteNome).includes(t) || (n.nNfse || '').includes(t) || semAcento(n.chaveAcesso).includes(t.replace(/\s/g, ''))));
     // A busca vale também para os rascunhos só do aparelho.
-    const locais = soAparelho.filter((r) => !t || (r.meta?.cliente?.nome || '').toLowerCase().includes(t));
-    blocoLocais.replaceChildren(...(locais.length ? [h('section', { class: 'grupo-mes' }, h('div', { class: 'secao-titulo' }, h('h3', {}, 'Só neste aparelho (sem internet)')),
+    const locais = soAparelho.filter((r) => !t || semAcento(r.meta?.cliente?.nome).includes(t));
+    blocoLocais.replaceChildren(...(locais.length ? [h('section', { class: 'grupo-mes' }, h('div', { class: 'secao-titulo' }, h('h2', { class: 'secao' }, 'Só neste aparelho (sem internet)')),
       h('ul', { class: 'lista' }, locais.map((r) => h('li', {}, h('a', { class: 'linha-nota', href: `#/nota/${r.id}` },
         partesDaLinha({ cliente: r.meta?.cliente?.nome || 'Rascunho sem cliente', numero: '', competencia: r.rascunho.competencia ? data(r.rascunho.competencia) : '',
           situacao: h('span', { class: 'situacao s-rascunho' }, 'Rascunho · não emitida'), valor: moeda(r.rascunho.valor) }))))))] : []));
@@ -97,7 +107,7 @@ export async function tela(_, query) {
     for (const [m, lista] of grupos) {
       const e = totalEmitido(lista);
       corpo.append(h('section', { class: 'grupo-mes' },
-        h('div', { class: 'secao-titulo' }, h('h3', {}, m ? nomeMes(m) : 'Sem competência'),
+        h('div', { class: 'secao-titulo' }, h('h2', { class: 'secao' }, m ? nomeMes(m) : 'Sem competência'),
           // Com a lista cortada (mais de 200), o total do mês poderia sair incompleto: fica só a contagem.
           h('span', { class: 'secao-extra' }, e.qtd && !limitado ? `${moeda(e.total)} em ${plural(e.qtd, 'emitida', 'emitidas')}` : plural(lista.length, 'nota', 'notas'))),
         h('ul', { class: 'lista' }, lista.map((n) => h('li', {}, linhaNota(n))))));
@@ -111,8 +121,9 @@ export async function tela(_, query) {
     }
     const e = totalEmitido(visiveis);
     resumo.replaceChildren(); anexar(resumo, h('span', {}, h('strong', {}, String(visiveis.length)), visiveis.length === 1 ? ' nota' : ' notas'),
-      e.qtd ? h('span', {}, mes ? 'Emitidas no mês: ' : comPeriodo ? 'Emitidas no período: ' : 'Emitidas: ', h('strong', {}, moeda(e.total))) : null,
-      limitado ? h('span', {}, `Mostrando as ${notas.length} mais recentes: escolha o mês ou o período para ver as demais.`) : null);
+      // Lista cortada: a soma seria só de parte das notas e poderia ir para a apuração. Melhor não mostrar.
+      e.qtd && !limitado ? h('span', {}, mes ? 'Emitidas no mês: ' : comPeriodo ? 'Emitidas no período: ' : 'Emitidas: ', h('strong', {}, moeda(e.total))) : null,
+      limitado ? h('span', {}, `Mostrando as ${notas.length} mais recentes, por isso sem o total: escolha o mês ou um período menor.`) : null);
     exportar.hidden = !visiveis.length;
     lote?.atualizar();
   };
@@ -130,7 +141,9 @@ export async function tela(_, query) {
     rotulo: (n) => `NFS-e nº ${n.nNfse || '?'} — ${n.clienteNome || 'sem cliente'} — chave ${n.chaveAcesso}`,
     nomeZip: () => `notas-emitidas_${soDigitos(estado.conta?.empresaDocumentoFormatado) || 'empresa'}_${periodoNoArquivo(periodo)}${limitado ? '_mais-recentes' : ''}.zip`,
     planilha: () => ({ cabecalho: CSV_NOTAS, linhas: linhasCsv(comXml()) }),
-    observacao: `Só emitidas e canceladas têm XML: rascunhos, pendentes e rejeitadas ficam de fora.${limitado ? ' A lista traz só as mais recentes: escolha o mês ou o período para baixar tudo.' : ''}`,
+    // Canceladas e de teste não podem ser importadas junto com as válidas: o XML sozinho não diz que foi cancelada.
+    pasta: pastaDaNota,
+    observacao: `Só emitidas e canceladas têm XML: rascunhos, pendentes e rejeitadas ficam de fora. Canceladas e notas de teste vão em pastas separadas.${limitado ? ' A lista traz só as mais recentes: escolha o mês ou o período para baixar tudo.' : ''}`,
   }) : null;
   mostrar();
   // Mês, atalho (últimos 3 meses, este ano, ano passado) ou datas digitadas.
@@ -138,12 +151,13 @@ export async function tela(_, query) {
   // Com certificado (da empresa ou do escritório), as notas emitidas fora do app vêm da Receita.
   const buscarNaReceita = h('button', { class: 'link', type: 'button', onclick: async () => {
     buscarNaReceita.disabled = true;
+    limparAvisoErro();
     buscarNaReceita.textContent = 'Consultando a Receita…';
     try {
       aviso(resumoDaBusca(await api('POST', '/api/notas/sincronizar', {})), 6000);
       recarregarTela(buscarNaReceita);
     } catch (e) {
-      aviso(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message, 7000);
+      avisoErro(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message);
       buscarNaReceita.disabled = false;
       buscarNaReceita.textContent = 'Buscar na Receita agora';
     }
@@ -152,7 +166,7 @@ export async function tela(_, query) {
   const linhaReceita = temCertificado ? h('p', { class: 'resumo-lista' },
     sincronizacao?.recusadaEm
       ? h('span', { class: 'erro-campo', role: 'alert' }, `A Receita recusou a consulta de ${dataHora(sincronizacao.recusadaEm)}${sincronizacao.recusaMotivo ? `: ${sincronizacao.recusaMotivo}` : '.'}${porProcuracao ? ' Confira a procuração desta empresa.' : ''}`)
-      : h('span', {}, sincronizacao?.sincronizadoEm ? `Receita consultada em ${dataHora(sincronizacao.sincronizadoEm)}${porProcuracao ? ', por procuração' : ''}.` : 'A Receita ainda não foi consultada para esta empresa.'),
+      : h('span', {}, sincronizacao?.sincronizadoEm ? `Receita consultada em ${dataHora(sincronizacao.sincronizadoEm)}${porProcuracao && sincronizacao.certificadoAtual ? ', por procuração' : ''}.` : 'A Receita ainda não foi consultada para esta empresa.'),
     buscarNaReceita) : null;
   const busca = campo({ rotulo: 'Pesquisar notas', rotuloOculto: true,
     atributos: { type: 'search', autocomplete: 'off', placeholder: 'Buscar cliente, número ou chave' }, oninput: (e) => { termo = e.target.value; mostrar(); } });
@@ -176,13 +190,15 @@ export async function tela(_, query) {
       h('div', { class: 'barra-lista' }, busca, seletorMes, h('div', { class: 'barra-acoes' }, exportar, lote?.botao)),
       datasPeriodo,
       lote?.painel,
-      comPeriodo && !mes ? h('h3', { class: 'titulo-mes' }, rotuloPeriodo(periodo)) : null,
+      comPeriodo && !mes ? h('h2', { class: 'secao titulo-mes' }, rotuloPeriodo(periodo)) : null,
       resumo,
       linhaReceita,
       blocoLocais,
       corpo,
       // Notas emitidas direto no Emissor Nacional também entram no histórico pelo XML.
-      h('div', { class: 'cartao' }, h('p', { class: 'suave' }, temCertificado
+      h('div', { class: 'cartao' }, h('p', { class: 'suave' }, certificadoVencidoEm
+        ? `A busca automática parou porque o certificado venceu em ${dataDeInstante(certificadoVencidoEm)}. Envie o novo. Enquanto isso, traga o XML das notas emitidas fora do app.`
+        : temCertificado
         ? 'Notas emitidas fora do app (no Emissor Nacional, por exemplo) entram aqui sozinhas: o app consulta a Receita sozinho, de hora em hora, e também quando você toca em "Buscar na Receita agora". Se preferir, traga o XML.'
         : 'Emitiu uma nota direto no Emissor Nacional? Traga o XML para ter o histórico, o PDF e poder clonar. Com o certificado enviado, essas notas passam a entrar sozinhas.'),
         botaoImportarXml({ texto: 'Importar XML', classe: 'btn' }))),

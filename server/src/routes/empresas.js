@@ -14,7 +14,9 @@ const resumo = (p) => ({
   id: p.id, nome: p.nome, documentoFormatado: formatarDocumento(p.tipoDocumento, p.documento),
   municipio: municipio(p.municipioIbge), opSimpNac: p.opSimpNac, regime: regimeDescricao(p), ambiente: p.ambiente,
   certificadoValidoAte: p.certificadoValidoAte, certificadoVencido: !!p.certificadoValidoAte && new Date(p.certificadoValidoAte) <= new Date(),
-  porProcuracao: !!p.usaProcuracao, rascunhos: p.rascunhos, pendentes: p.pendentes, emitidasNoMes: p.emitidasNoMes, ultimaEmissao: p.ultimaEmissao, tomadas: p.tomadas,
+  // Por procuração com NF-e ligada: o certificado da própria empresa também vence.
+  certificadoNfeValidoAte: p.certificadoNfeValidoAte, certificadoNfeVencido: !!p.certificadoNfeValidoAte && new Date(p.certificadoNfeValidoAte) <= new Date(),
+  porProcuracao: !!p.usaProcuracao, rascunhos: p.rascunhos, pendentes: p.pendentes, rejeitadas: p.rejeitadas, emitidasNoMes: p.emitidasNoMes, ultimaEmissao: p.ultimaEmissao, tomadas: p.tomadas,
   // Tem certificado só dela (além do do escritório)? E quando a Receita foi consultada pela última vez.
   certificadoProprio: !!p.certificadoProprio, sincronizadoEm: p.sincronizadoEm || null,
   // A Receita recusou a última consulta (por procuração: é sinal de procuração não vigente).
@@ -69,8 +71,8 @@ export async function rotasEmpresas(app) {
   const documentosDaConta = async (usuarioId) => new Set((await repo.cadastrosDoUsuario(usuarioId)).map((e) => e.documento));
   app.post('/empresas/lote/ler', { bodyLimit: 4_400_000 }, async (req) => {
     await limites.consumir(`lote-ler:${req.usuario.id}`, 60, 3600_000);
-    const r = await lerLista({ texto: req.body?.texto, arquivo: req.body?.arquivo });
     const existentes = await documentosDaConta(req.usuario.id);
+    const r = await lerLista({ texto: req.body?.texto, arquivo: req.body?.arquivo, cadastradas: existentes });
     return { ...r, linhas: r.linhas.map((l) => ({ ...l, jaCadastrada: existentes.has(l.cnpj) })), maximo: MAX_LOTE, avisosPadrao: AVISO_PADRAO };
   });
   app.post('/empresas/lote/consultar', async (req) => {
@@ -102,7 +104,11 @@ export async function rotasEmpresas(app) {
         }
         resultados.push({ cnpj, ok: true, empresaId: id, nome: perfil.nome });
       } catch (e) {
-        resultados.push({ cnpj, ok: false, erro: e.extra?.campos ? `${e.message} ${Object.values(e.extra.campos).join(' ')}` : e.message });
+        // Só a mensagem escrita para a pessoa vai para a tela. Erro interno (banco, rede) fica no log.
+        if (!(e instanceof ErroApp)) req.log?.error(e);
+        const erro = !(e instanceof ErroApp) ? 'Não foi possível salvar esta empresa agora. Veja na lista de empresas se ela apareceu antes de tentar de novo.'
+          : e.extra?.campos ? `${e.message} ${Object.values(e.extra.campos).join(' ')}` : e.message;
+        resultados.push({ cnpj, ok: false, erro });
       }
     }
     return { resultados, criadas: resultados.filter((r) => r.ok).length };
@@ -140,7 +146,7 @@ export async function rotasEmpresas(app) {
     return { certificado: certPublico(certificado), empresasPorProcuracao: porProcuracao.length, empresas };
   });
   app.post('/procurador/certificado', async (req) => {
-    const { pfx, senha, info } = lerPfxEnviado(req.body);
+    const { pfx, senha, info } = lerPfxEnviado(req.body, app.ctx.conferirCadeia);
     const problemas = verificarParaProcurador(info);
     if (problemas.length) throw new ErroApp(422, 'Este certificado não pode ser usado como procurador.', { problemas });
     await repo.salvarCertificadoProcurador(req.usuario.id, { pfx, senha, info });

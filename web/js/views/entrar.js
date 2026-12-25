@@ -1,6 +1,6 @@
 // Entrada no estilo do Portal da NFS-e: usuário (CPF/CNPJ ou e-mail) e senha,
 // primeiro acesso e "Entrar com gov.br" (quando o servidor tem credenciais do Login Único).
-import { h, anexar, campo, aviso, mascaraDocumento, copiarTexto } from '../ui.js';
+import { h, anexar, campo, aviso, mascaraDocumento, mostrarErros, copiarTexto } from '../ui.js';
 import { definirConta, sincronizarTodos, excluirDadosDaConta } from '../store.js';
 import { api, ErroApi } from '../api.js';
 import { carregarConta, ir } from '../app.js';
@@ -10,13 +10,15 @@ const MENSAGENS_GOVBR = {
   expirou: 'O acesso com gov.br expirou ou foi aberto em outro navegador. Tente de novo.',
   vincular: 'Já existe uma conta com este CPF ou e-mail. Entre com sua senha e depois vincule o gov.br em Conta.',
   'em-uso': 'Esta conta gov.br já está vinculada a outro acesso do Nota Sem Stress.',
+  'ja-vinculada': 'Sua conta já tem outro gov.br vinculado. Desvincule em Conta antes de vincular este.',
   indisponivel: 'O acesso com gov.br ainda não está disponível neste servidor. Use usuário e senha.',
   erro: 'Não foi possível confirmar o acesso com o gov.br. Tente de novo em instantes.',
   excluida: 'Conta excluída. Os dados dela foram apagados do serviço e deste navegador.',
 };
 
-// Usuário: só números (CPF/CNPJ) ganham máscara; e-mail e CNPJ alfanumérico ficam como digitados.
-const mascararUsuario = (v) => (/^[\d./-]*$/.test(v) ? mascaraDocumento(v) : v);
+// Usuário: a máscara só entra ao sair do campo e só num CPF ou CNPJ completo (números). Mascarar a cada tecla
+// estragava e-mails que começam com números.
+const mascararUsuario = (v) => (/^[\d./-]*$/.test(v) && [11, 14].includes(v.replace(/\D/g, '').length) ? mascaraDocumento(v) : v);
 
 function botaoGovbr(texto) {
   return h('a', { class: 'btn btn-govbr', href: '/api/conta/govbr/entrar' }, texto, h('strong', {}, 'gov.br'));
@@ -51,7 +53,7 @@ export async function tela(_, query) {
     const usuario = campo({
       rotulo: 'CPF, CNPJ ou e-mail',
       atributos: { autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, maxlength: 254 },
-      oninput: (e) => { e.target.value = mascararUsuario(e.target.value); },
+      onchange: (e) => { e.target.value = mascararUsuario(e.target.value); },
     });
     const senha = campo({ rotulo: 'Senha', tipo: 'password', atributos: { autocomplete: 'current-password', required: true } });
     const manter = manterConectado();
@@ -72,11 +74,15 @@ export async function tela(_, query) {
           } catch (err) {
             erro.textContent = err instanceof ErroApi ? err.message : 'Não foi possível entrar.';
             erro.hidden = false;
-          } finally { botao.disabled = false; }
+          } finally {
+            botao.disabled = false;
+            // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+            if (document.activeElement === document.body && botao.isConnected) botao.focus();
+          }
         },
       }, usuario, senha, manter, erro, botao),
       h('div', { class: 'acesso-links' },
-        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'cadastro'; montar(); } }, 'Fazer primeiro acesso'),
+        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'cadastro'; montar(); anunciarModo(); } }, 'Fazer primeiro acesso'),
         h('a', { href: '/recuperar-conta.html' }, 'Esqueci a minha senha')));
   }
 
@@ -100,7 +106,8 @@ export async function tela(_, query) {
         onsubmit: async (e) => {
           e.preventDefault();
           erro.hidden = true;
-          if (senha.entrada.value !== repetir.entrada.value) { repetir.erro('As senhas precisam ser iguais.'); return; }
+          mostrarErros({ documento, email, senha }, {});
+          if (senha.entrada.value !== repetir.entrada.value) { repetir.erro('As senhas precisam ser iguais.'); repetir.entrada.focus(); return; }
           repetir.erro('');
           botao.disabled = true;
           try {
@@ -114,17 +121,31 @@ export async function tela(_, query) {
           } catch (err) {
             erro.textContent = err instanceof ErroApi ? err.message : 'Não foi possível criar o acesso.';
             erro.hidden = false;
-          } finally { botao.disabled = false; }
+            if (err.dados?.campos) mostrarErros({ documento, email, senha }, err.dados.campos);
+          } finally {
+            botao.disabled = false;
+            // Desabilitar o botão focado joga o foco para o topo da página: devolve.
+            if (document.activeElement === document.body && botao.isConnected) botao.focus();
+          }
         },
       }, documento, nome, email, senha, repetir, manter, erro, botao),
       h('div', { class: 'acesso-links' },
-        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'entrar'; montar(); } }, 'Já tenho acesso')));
+        h('button', { class: 'link', type: 'button', onclick: () => { modo = 'entrar'; montar(); anunciarModo(); } }, 'Já tenho acesso')));
   }
 
   function mostrarCodigo(codigo, continuar) {
     if (!codigo) { continuar(); return; }
     node.replaceChildren(cartaoCodigoRecuperacao(codigo, { aoConcluir: continuar, textoBotao: 'Guardei o código — continuar' }));
     node.querySelector('button')?.focus();
+  }
+
+  // Trocar entre entrar e primeiro acesso é trocar de tela: título e foco acompanham.
+  function anunciarModo() {
+    const titulo = modo === 'cadastro' ? 'Primeiro acesso' : 'Entrar';
+    document.getElementById('titulo').textContent = titulo;
+    document.title = `${titulo} · Nota Sem Stress`;
+    const h2 = node.querySelector('h2');
+    if (h2) { h2.tabIndex = -1; h2.focus(); }
   }
 
   function montar() {
@@ -147,6 +168,7 @@ export async function tela(_, query) {
         : null,
       h('div', { class: 'cartao' },
         h('p', { class: 'suave' }, 'O Nota Sem Stress é um serviço independente, sem vínculo com o governo. Ele nunca pede nem guarda a sua senha gov.br. O certificado A1 de cada empresa é enviado depois, com segurança.')),
+      h('a', { class: 'btn btn-texto', href: '/privacidade.html' }, 'Privacidade: o que o app faz com os seus dados'),
       h('a', { class: 'btn btn-texto', href: '#/instalar' }, 'Como instalar no celular'),
     );
   }

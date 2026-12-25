@@ -3,6 +3,9 @@
 // Uso: cd server && node scripts/capturar-telas.mjs
 // Requer o Chromium do Playwright (CHROMIUM_EXECUTABLE_PATH aponta outro, se preciso).
 process.env.NODE_ENV = 'test';
+// Contas fictícias nunca vão para um banco de fora: só o banco em memória.
+delete process.env.DATABASE_URL;
+delete process.env.NOTAVEZ_TESTE_DATABASE_URL;
 process.env.NOTAVEZ_DEMO = '1';
 import { chromium } from 'playwright';
 import { mkdir, readFile, readdir, unlink } from 'node:fs/promises';
@@ -176,7 +179,7 @@ try {
   await s.foto('10-nova-nota');
   await s.abrir(`/nota/${notas.aberto.id}/revisao`, 'Confira os dados');
   await s.foto('11-revisao');
-  await s.abrir(`/nota/${notas.emitida.id}/resultado`, 'Enviar ao cliente');
+  await s.abrir(`/nota/${notas.emitida.id}/resultado`, 'Ver DANFSe');
   await s.foto('12-resultado-emitida');
   await s.abrir(`/nota/${notas.clonada.id}`, 'Nota clonada');
   await s.foto('13-nota-clonada');
@@ -240,7 +243,7 @@ try {
   const nitido = await sessao({ ...celular, deviceScaleFactor: 2, storageState: cookies }, pastaVitrine);
   await abrirMei(nitido);
   const quadros = [];
-  for (const [hash, esperar] of [['/', 'Notas recentes'], ['/notas', 'Padaria'], [`/nota/${notas.emitida.id}/resultado`, 'Enviar ao cliente']]) {
+  for (const [hash, esperar] of [['/', 'Notas recentes'], ['/notas', 'Padaria'], [`/nota/${notas.emitida.id}/resultado`, 'Ver DANFSe']]) {
     await nitido.abrir(hash, esperar);
     await nitido.p.waitForTimeout(350);
     quadros.push((await nitido.p.screenshot()).toString('base64'));

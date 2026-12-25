@@ -35,6 +35,8 @@ const lembrar = (id) => { try { if (id) localStorage.setItem(chaveUltima(), id);
 const ultimaLembrada = () => { try { return localStorage.getItem(chaveUltima()); } catch { return null; } };
 // O aviso "ainda está respondendo" é para versões antigas do app: aqui aparece o andamento.
 const semAvisoDeEspera = (c) => (c ? { ...c, itens: c.itens.filter((i) => !i.respondendo) } : c);
+// Emissões confirmadas no chat que ainda esperam a Receita (contadas: pode haver mais de um cartão).
+let emissoesNoChat = 0;
 const nomeModelo = (id) => String(id || '').split('/').pop().replace(/^claude-/, 'Claude ').replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/ (\p{L})/gu, (m) => m.toUpperCase());
 
 function telaSemConfig() {
@@ -122,18 +124,25 @@ export async function tela({ id } = {}) {
   const endereco = (c, substituir) => { const url = c ? `#/assistente/${encodeURIComponent(c)}` : '#/assistente'; if (location.hash !== url) history[substituir ? 'replaceState' : 'pushState']({ ...history.state }, '', url); };
   function novaConversa() {
     painelCelular.close?.();
+    pedidoAbrir++; calarDitado();
     lembrar(null); ocupado = null; colado = true;
     endereco(null); desenhar(vazia(), { rolar: false }); atualizarBotao(); window.scrollTo(0, 0); entrada.focus();
   }
+  // A última escolha vence: a resposta atrasada de uma conversa tocada antes não troca a tela.
+  let pedidoAbrir = 0;
   async function abrir(c) {
     painelCelular.close?.();
+    const meu = ++pedidoAbrir;
+    const vale = () => meu === pedidoAbrir && telaNode.isConnected;
+    if (c.id !== conversa.id) calarDitado();
     if (c.empresaId !== (empresa?.id || null) && c.empresaNome) { try { await entrarNaEmpresa(c.empresaId, `/assistente/${encodeURIComponent(c.id)}`); } catch (e) { aviso(e.message); } return; }
     if (c.id === conversa.id) return;
     lista.setAttribute('aria-busy', 'true');
     try {
       const r = await api('GET', `/api/ia/conversas/${encodeURIComponent(c.id)}`);
+      if (!vale()) return;
       ocupado = null; endereco(c.id); lembrar(c.id); desenhar(r.conversa); atualizarBotao();
-    } catch (e) { aviso(e.message); } finally { lista.removeAttribute('aria-busy'); }
+    } catch (e) { if (vale()) aviso(e.message); } finally { lista.removeAttribute('aria-busy'); }
   }
   async function apagar(c) {
     if (!confirm(`Apagar a conversa "${c.titulo}"? As notas criadas ou emitidas continuam no app.`)) return;
@@ -203,9 +212,12 @@ export async function tela({ id } = {}) {
   async function decidirEmissao(n, emitir) {
     erro.hidden = true;
     const c = conversa.id;
+    // Nota a caminho da Receita: como na tela de revisão, o app não troca de empresa até a resposta.
+    if (emitir) { emissoesNoChat++; estado.emitindo = true; }
     try {
-      const r = await api('POST', `/api/ia/conversas/${c}/emissao`, { notaId: n.id, emitir });
-      if (conversa.id === c) {
+      // `revisao`: identifica o que este cartão mostrava. Se a nota mudou, o servidor recusa e o cartão é redesenhado.
+      const r = await api('POST', `/api/ia/conversas/${c}/emissao`, { notaId: n.id, revisao: n.revisao, emitir });
+      if (conversa.id === c && telaNode.isConnected) {
         desenhar(r.conversa);
         // O cartão saiu da tela: o foco vai para o resultado, e o leitor de tela o ouve.
         const fim = lista.lastElementChild;
@@ -214,7 +226,17 @@ export async function tela({ id } = {}) {
       if (r.resultado?.situacao === 'emitida') aviso('NFS-e emitida.');
       else if (r.resultado) aviso(r.resultado.mensagem || `Situação: ${r.resultado.situacao}`, 7000);
       estado.inicio = null;
-    } catch (e) { mostrarErro(e.message); }
+    } catch (e) {
+      // Resposta perdida no meio da emissão: a nota pode ter saído. Nunca dizer que não saiu, nem oferecer emitir de novo às cegas.
+      const incerto = emitir && (e.status === 0 || e.status >= 500);
+      const texto = incerto ? 'A resposta se perdeu no caminho e a nota pode ter sido emitida. Não peça a emissão de novo: confira a situação dela em Notas.' : e.message;
+      const naTela = () => telaNode.isConnected && conversa.id === c;
+      if (naTela() && (incerto || e.dados?.codigo === 'RESUMO_ANTIGO')) {
+        try { const atual = await api('GET', `/api/ia/conversas/${c}`); if (naTela()) desenhar(atual.conversa); } catch { /* sem conexão: o aviso abaixo já orienta */ }
+      }
+      // Depois do redesenho, que limpa os avisos. A pessoa saiu daqui: o erro não pode sumir.
+      if (naTela()) mostrarErro(texto); else aviso(texto, 7000);
+    } finally { if (emitir && !--emissoesNoChat) estado.emitindo = false; }
   }
   const corrigir = (n) => escrever(`Na nota de ${moeda(n.valor)} para ${String(n.cliente).replace(/ \(.*\)$/, '')}, mude `);
 
@@ -224,7 +246,12 @@ export async function tela({ id } = {}) {
   function desenharChips() {
     chips.hidden = !anexos.length;
     chips.replaceChildren(...anexos.map((a, i) => h('li', {}, icone(ICONE_CLIPE), h('span', {}, a.name), h('span', { class: 'ia-anexo-detalhe' }, tamanho(a.size)),
-      h('button', { type: 'button', class: 'ia-anexo-remover', 'aria-label': `Remover ${a.name}`, onclick: () => { anexos.splice(i, 1); desenharChips(); } }, '×'))));
+      h('button', { type: 'button', class: 'ia-anexo-remover', 'aria-label': `Remover ${a.name}`, onclick: () => {
+        anexos.splice(i, 1); desenharChips();
+        // O botão tocado saiu da tela: o foco vai para o próximo "Remover" (ou o anterior), ou para "Anexar".
+        const restantes = chips.querySelectorAll('.ia-anexo-remover');
+        (restantes[Math.min(i, restantes.length - 1)] || clipe).focus();
+      } }, '×'))));
     atualizarBotao();
   }
   function adicionar(arquivos) {
@@ -245,13 +272,18 @@ export async function tela({ id } = {}) {
   // ---------------- microfone: ditado em português pelo próprio navegador
   const Reconhecimento = window.SpeechRecognition || window.webkitSpeechRecognition;
   let ditado = null;
+  // Desliga o microfone sem deixar um resultado atrasado escrever de novo na caixa.
+  const calarDitado = () => { if (ditado) { ditado.onresult = null; ditado.abort(); } };
   const rotuloMicrofone = h('span', {}, 'Falar');
   const microfone = h('button', { class: 'ia-ferramenta', type: 'button', title: 'Falar em vez de digitar', 'aria-label': 'Ditar mensagem pelo microfone', 'aria-pressed': 'false', hidden: !Reconhecimento,
     onclick: () => {
       if (ditado) { ditado.stop(); return; }
       ditado = new Reconhecimento();
-      const calar = () => ditado?.abort(); // saiu da conversa: o microfone não continua ligado
-      window.addEventListener('hashchange', calar);
+      // Saiu da conversa: o microfone não continua ligado. Trocar de empresa redesenha a tela sem mudar o endereço.
+      window.addEventListener('hashchange', calarDitado);
+      const vigia = new MutationObserver(() => { if (!entrada.isConnected) calarDitado(); });
+      vigia.observe(document.body, { childList: true, subtree: true });
+      const soltar = () => { window.removeEventListener('hashchange', calarDitado); vigia.disconnect(); };
       ditado.lang = 'pt-BR'; ditado.interimResults = true; ditado.continuous = true;
       const antes = entrada.value ? `${entrada.value.replace(/\s+$/, '')} ` : '';
       let final = '';
@@ -267,8 +299,8 @@ export async function tela({ id } = {}) {
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') aviso('Permita o uso do microfone para este site nas configurações do navegador.', 6000);
         else if (ev.error !== 'aborted' && ev.error !== 'no-speech') aviso('O ditado parou. Toque no microfone para falar de novo.');
       };
-      ditado.onend = () => { ditado = null; microfone.classList.remove('gravando'); rotuloMicrofone.textContent = 'Falar'; microfone.setAttribute('aria-pressed', 'false'); window.removeEventListener('hashchange', calar); if (document.body.contains(entrada)) entrada.focus(); };
-      try { ditado.start(); microfone.classList.add('gravando'); rotuloMicrofone.textContent = 'Ouvindo…'; microfone.setAttribute('aria-pressed', 'true'); } catch { ditado = null; }
+      ditado.onend = () => { ditado = null; microfone.classList.remove('gravando'); rotuloMicrofone.textContent = 'Falar'; microfone.setAttribute('aria-pressed', 'false'); soltar(); if (document.body.contains(entrada)) entrada.focus(); };
+      try { ditado.start(); microfone.classList.add('gravando'); rotuloMicrofone.textContent = 'Ouvindo…'; microfone.setAttribute('aria-pressed', 'true'); } catch { ditado = null; soltar(); }
     } }, icone(ICONE_MICROFONE), rotuloMicrofone);
 
   // ---------------- modelo e raciocínio, num painel só
@@ -352,13 +384,14 @@ export async function tela({ id } = {}) {
       const nova = await api('GET', `/api/ia/conversas/${encodeURIComponent(c.id)}`).then((r) => semAvisoDeEspera(r.conversa)).catch(() => null);
       if (ocupado !== este || !telaNode.isConnected) { trabalho.encerrar(); return; }
       if (nova && (!nova.respondendo || nova.itens.length !== c.itens.length || nova.itens.at(-1)?.passos?.length !== ultimo?.passos?.length)) {
-        trabalho.encerrar(); ocupado = null; atualizarBotao(); desenhar(nova, { rolar: colado }); if (!nova.respondendo) subirNoHistorico(nova);
+        trabalho.encerrar(!nova.respondendo && nova.itens.at(-1)?.tipo !== 'aviso'); ocupado = null; atualizarBotao(); desenhar(nova, { rolar: colado }); if (!nova.respondendo) subirNoHistorico(nova);
       } else setTimeout(conferir, ACOMPANHAR_MS);
     };
     setTimeout(conferir, ACOMPANHAR_MS);
   }
 
   async function pedir({ texto, nome = '', enviando = [], daCaixa = false }) {
+    pedidoAbrir++; // uma conversa ainda abrindo não pode apagar da tela o que acabou de ser enviado
     erro.hidden = true;
     lista.querySelector('.ia-vazio')?.remove();
     lista.querySelector('.ia-opcoes')?.remove(); // a pergunta foi respondida
@@ -368,7 +401,7 @@ export async function tela({ id } = {}) {
     lista.append(minha, trabalho.el);
     atualizarBotao(); irAoFim();
     const visivel = () => ocupado === este && telaNode.isConnected;
-    const terminar = () => { trabalho.encerrar(); if (ocupado === este) { ocupado = null; atualizarBotao(); } };
+    const terminar = (respondeu) => { trabalho.encerrar(respondeu); if (ocupado === este) { ocupado = null; atualizarBotao(); } };
     // O pedido é da conta e da empresa de quando a pessoa enviou. Trocou enquanto um arquivo era lido: nada sai.
     const dono = `${estado.conta?.usuarioId}:${estado.conta?.prestadorId || ''}`;
     const mesmoDono = () => `${estado.conta?.usuarioId}:${estado.conta?.prestadorId || ''}` === dono;
@@ -399,7 +432,7 @@ export async function tela({ id } = {}) {
       if (!mesmoDono()) { terminar(); if (estado.conta?.usuarioId === dono.split(':')[0]) aviso('O assistente terminou a resposta na outra empresa.', 6000); return; }
       estado.inicio = null; // o resumo do Início pode ter mudado (nota emitida)
       const naTela = visivel();
-      terminar();
+      terminar(!r.erro && !este.parando);
       subirNoHistorico(r.conversa);
       if (naTela) { desenhar(r.conversa, { rolar: colado }); if (r.erro) mostrarErro(r.erro, h('button', { class: 'btn btn-pequeno', type: 'button', onclick: () => enviarTexto('Continue de onde parou.') }, 'Tentar de novo')); }
       else if (!telaNode.isConnected) aviso(`O assistente terminou: ${r.conversa.titulo}`, 6000);
@@ -407,7 +440,13 @@ export async function tela({ id } = {}) {
       const naTela = visivel();
       terminar();
       if (err.dados?.trocou) { if (estado.conta) aviso(err.message, 6000); return; }
-      if (!naTela) return;
+      if (!naTela) { // a pessoa foi para outra conversa ou tela: a falha não pode sumir em silêncio
+        if (err.dados?.parado || !estado.conta) return;
+        const recusado = !este.enviado || err.dados?.naoEnviado || (!este.comecou && err.status >= 400 && err.status < 500);
+        aviso(recusado ? `O pedido ao assistente não foi enviado: ${err.message}`
+          : 'A resposta do assistente falhou, mas o pedido pode ter chegado. Abra a conversa e confira antes de repetir.', 7000);
+        return;
+      }
       if (err.dados?.parado) { devolver(); return; }
       if (err instanceof ErroApi && err.dados?.codigo === 'IA_NAO_CONFIGURADA') { ir('/assistente/configurar'); return; }
       // Sem resposta, o pedido pode ter chegado: o servidor continua e grava cada passo. Só volta para a caixa o que
@@ -426,11 +465,15 @@ export async function tela({ id } = {}) {
   async function conferirChegada(este, minha, trabalho, devolver, err) {
     const antes = conversa.itens.length;
     const ler = () => api('GET', `/api/ia/conversas/${este.id}`).then((r) => semAvisoDeEspera(r.conversa)).catch(() => null);
+    // Conversa longa: o servidor apara o começo do histórico, e o total de itens não cresce. Vale também o "começou a
+    // responder" e a data da última gravação.
+    const gravadaDesde = conversa.atualizadoEm;
+    const chegou = (g) => g.itens.length > antes || (g.itens.length > 0 && (este.comecou || (!!gravadaDesde && g.atualizadoEm !== gravadaDesde)));
     let gravada = await ler();
     // Nada ainda? O pedido pode estar terminando de entrar: olha outra vez antes de dizer que não chegou.
-    if (gravada && !gravada.respondendo && gravada.itens.length <= antes) { await new Promise((ok) => { setTimeout(ok, 1500); }); gravada = await ler(); }
+    if (gravada && !gravada.respondendo && !chegou(gravada)) { await new Promise((ok) => { setTimeout(ok, 1500); }); gravada = await ler(); }
     if (conversa.id !== este.id || !telaNode.isConnected) return false;
-    if (gravada && gravada.itens.length > antes) { estado.inicio = null; subirNoHistorico(gravada); desenhar(gravada); if (!gravada.respondendo && err.status >= 500) mostrarErro(err.message); return false; }
+    if (gravada && chegou(gravada)) { estado.inicio = null; subirNoHistorico(gravada); desenhar(gravada); if (!gravada.respondendo && err.status >= 500) mostrarErro(err.message); return false; }
     if (gravada && !gravada.respondendo) { devolver(); return true; }
     trabalho.el.remove(); minha.classList.add('ia-incerta');
     const ver = async () => { window.removeEventListener('online', ver); if (telaNode.isConnected && conversa.id === este.id && !ocupado) { erro.hidden = true; if (await conferirChegada(este, minha, trabalho, devolver, err)) mostrarErro('O pedido não chegou ao assistente. Ele voltou para a caixa: envie de novo.'); } };
@@ -442,9 +485,9 @@ export async function tela({ id } = {}) {
   const form = h('form', { class: 'ia-compor', onsubmit: (e) => {
     e.preventDefault();
     if (ocupado) { parar(); return; }
-    ditado?.stop();
     const texto = entrada.value.trim();
-    if (!texto && !anexos.length) return;
+    if (!texto && !anexos.length) { ditado?.stop(); return; } // nada na caixa ainda: deixa o ditado entregar
+    calarDitado(); // vai o que está na caixa; o resultado que chegasse depois a preencheria de novo
     const enviando = anexos;
     entrada.value = ''; anexos = []; desenharChips(); ajustarEntrada();
     pedir({ texto, enviando, daCaixa: true });

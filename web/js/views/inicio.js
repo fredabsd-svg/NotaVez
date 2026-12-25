@@ -1,4 +1,4 @@
-import { h, moeda, data, icone, ICONES, plural, nomeMes } from '../ui.js';
+import { h, moeda, icone, ICONES, plural, nomeMes, dataDeInstante } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, rascunhosLocais } from '../store.js';
 import { estado, atualizarSelo, sair } from '../app.js';
@@ -56,6 +56,14 @@ function cartaoLimite(pn) {
 const CHAVE_RESUMO = 'notavez:inicio:resumo-aberto';
 const resumoAbertoSalvo = () => { try { return localStorage.getItem(CHAVE_RESUMO) === '1'; } catch { return false; } };
 const guardarResumoAberto = (v) => { try { localStorage.setItem(CHAVE_RESUMO, v ? '1' : '0'); } catch { /* sem armazenamento: só não lembra */ } };
+
+// Fim das regras que o app conhece: avisado com antecedência, à parte dos alertas do dia.
+function avisoDasRegras(a) {
+  if (!a) return null;
+  return h('p', { class: 'cartao cartao-alerta', role: 'note' }, a.jaBloqueia
+    ? `O app ainda não emite notas com competência a partir de ${data(a.desde)}: falta uma atualização. Para essas, use o Emissor Nacional. Competências até ${data(a.ate)} continuam saindo.`
+    : `A partir de ${data(a.desde)}, as regras das notas mudam. O app só vai emitir notas dessa competência depois de uma atualização. Se ela não chegar a tempo, use o Emissor Nacional.`);
+}
 
 // Percentual do limite anual do MEI já emitido por aqui (null quando não se aplica).
 function pctLimiteMei(dados) {
@@ -134,7 +142,7 @@ export async function tela() {
     guardadoEm.set(empresa, Date.now());
     for (const [k, url] of [['clientes', '/api/clientes'], ['servicos', '/api/servicos'], ['perfil', '/api/perfil?leve=1']]) comCache(k, () => api('GET', url)).catch(() => {});
   }
-  const locais = (await rascunhosLocais()).filter((r) => !r.sincronizado && !(!r.noServidor && rascunhoEmBranco(r))).length;
+  const locais = (await rascunhosLocais()).filter((r) => !r.noServidor && !rascunhoEmBranco(r)).length; // o que já está na conta vem em dados.rascunhos
 
   // O resumo não chegou (sem internet e sem cópia guardada, ou servidor fora): a ação principal continua à mão.
   if (falha && estado.conta?.prestadorId) {
@@ -174,8 +182,15 @@ export async function tela() {
   const alertaCertificado = diasCertificado === null || diasCertificado > 30 ? null
     : h('a', { class: 'alerta-linha', href: doEscritorio ? '#/procurador' : '#/perfil' },
       h('span', {}, diasCertificado < 0
-        ? `${qualCertificado} venceu em ${data(dados.certificadoValidoAte)}. Envie o novo para voltar a emitir pelo app.`
-        : `${qualCertificado} vence ${diasCertificado === 0 ? 'em menos de 24 horas' : `em ${plural(diasCertificado, 'dia', 'dias')}`} (${data(dados.certificadoValidoAte)}). Sem ele, o app não emite: envie o novo antes.`),
+        ? `${qualCertificado} venceu em ${dataDeInstante(dados.certificadoValidoAte)}. Envie o novo para voltar a emitir pelo app.`
+        : `${qualCertificado} vence ${diasCertificado === 0 ? 'em menos de 24 horas' : `em ${plural(diasCertificado, 'dia', 'dias')}`} (${dataDeInstante(dados.certificadoValidoAte)}). Sem ele, o app não emite: envie o novo antes.`),
+      h('b', { class: 'alerta-acao' }, 'Trocar ›'));
+
+  // Certificado próprio de quem emite por procuração: serve à NF-e e também vence.
+  const diasNfe = dados.certificadoNfeValidoAte ? Math.floor((new Date(dados.certificadoNfeValidoAte) - Date.now()) / 86400_000) : null;
+  const alertaNfe = diasNfe === null || diasNfe > 30 ? null
+    : h('a', { class: 'alerta-linha', href: '#/perfil' },
+      h('span', {}, `O certificado desta empresa, usado na NF-e, ${diasNfe < 0 ? 'venceu' : 'vence'} em ${dataDeInstante(dados.certificadoNfeValidoAte)}. Envie o novo para continuar recebendo as NF-e.`),
       h('b', { class: 'alerta-acao' }, 'Trocar ›'));
 
   // A Receita recusou a última consulta das notas: por procuração, é o sinal de que ela não está vigente
@@ -197,6 +212,7 @@ export async function tela() {
     titulo: 'Início', aba: 'inicio',
     node: h('div', {},
       h('p', { class: 'suave', style: 'margin-top:0' }, [regime, p.municipio ? `${p.municipio.nome} - ${p.municipio.uf}` : null].filter(Boolean).join(' · ')),
+      avisoDasRegras(dados.avisoRegras),
       // Um único alerta por vez, do mais urgente ao menos urgente.
       dados.pendentes
         ? h('a', { class: 'alerta-linha', href: '#/notas?situacao=pendente', role: 'alert' },
@@ -207,7 +223,7 @@ export async function tela() {
             h('span', {}, dados.elegibilidade.pendencias[0]?.id === 'certificado'
               ? `Para emitir pelo app, falta o certificado digital (o da empresa ou o do escritório, por procuração)${dados.elegibilidade.pendencias.length > 1 ? ` e mais ${plural(dados.elegibilidade.pendencias.length - 1, 'item', 'itens')}` : ''}. Enquanto isso, prepare a nota e emita pelo Emissor Nacional.`
               : `Falta pouco para emitir pelo app: ${plural(dados.elegibilidade.pendencias.length, 'item pendente', 'itens pendentes')}. Enquanto isso, prepare a nota e emita pelo Emissor Nacional.`), h('b', { class: 'alerta-acao' }, 'Ver ›'))
-          : alertaReceita || alertaCertificado,
+          : alertaReceita || alertaCertificado || alertaNfe,
       h('div', { class: 'acoes-inicio' },
         h('a', { class: 'btn btn-primario btn-grande', href: '#/nova' }, icone(ICONES.mais), 'Nova nota'),
         dados.podeClonar
@@ -221,12 +237,12 @@ export async function tela() {
         h('div', {},
           dados.recentes?.length
             ? h('section', { 'aria-labelledby': 'h-recentes' },
-              h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-recentes' }, 'Notas recentes'), h('a', { href: '#/notas' }, 'Ver todas')),
+              h('div', { class: 'secao-titulo' }, h('h2', { id: 'h-recentes', class: 'secao' }, 'Notas recentes'), h('a', { href: '#/notas' }, 'Ver todas')),
               h('ul', { class: 'lista' }, dados.recentes.map((n) => h('li', {}, linhaNota(n, { compacta: true })))))
             : null,
           painel(dados)),
         h('section', { 'aria-labelledby': 'h-atalhos' },
-          h('div', { class: 'secao-titulo' }, h('h3', { id: 'h-atalhos' }, 'Atalhos')),
+          h('div', { class: 'secao-titulo' }, h('h2', { id: 'h-atalhos', class: 'secao' }, 'Atalhos')),
           h('ul', { class: 'atalhos' },
             rascunhos ? atalho('#/notas?situacao=rascunho', ICONES.rascunho, 'Rascunhos', [dados.rascunhos ? `${plural(dados.rascunhos, 'salvo', 'salvos')} na conta` : null, locais ? `${locais} só neste aparelho` : null].filter(Boolean).join(' · ')) : null,
             atalho('#/assistente', 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z', 'Assistente com IA', 'Emite notas e tira dúvidas fiscais conversando'),

@@ -1,6 +1,6 @@
 // Servidor que começa uma restauração e PARA no meio da transação (depois de apagar os dados e inserir parte
 // do backup), avisando "NO_MEIO" na saída. O teste então mata este processo com SIGKILL: é a queda real do
-// servidor, com a transação aberta no PostgreSQL. Usa o mesmo banco (DATABASE_URL) e a mesma chave mestra.
+// servidor, com a transação aberta no PostgreSQL. Usa o mesmo banco (NOTAVEZ_TESTE_DATABASE_URL) e a mesma chave mestra.
 //   node test/apoio/restauracao-interrompida.mjs <email> <senha-da-conta> <id-do-backup> <senha-do-backup>
 process.env.NODE_ENV = 'test';
 const [email, senhaConta, backupId, senhaBackup] = process.argv.slice(2);
@@ -21,6 +21,6 @@ const api = async (method, url, payload) => {
 };
 const entrou = await api('POST', '/api/conta/entrar', { usuario: email, senha: senhaConta });
 if (entrou.statusCode !== 200) { process.stdout.write(`FALHA_LOGIN ${entrou.statusCode} ${entrou.body}\n`); process.exit(2); }
-const r = await api('POST', `/api/backup/${backupId}/restaurar`, { senha: senhaBackup, confirmacao: 'RESTAURAR' });
+const r = await api('POST', `/api/backup/${backupId}/restaurar`, { senha: senhaBackup, senhaConta, confirmacao: 'RESTAURAR' });
 process.stdout.write(`TERMINOU ${r.statusCode} ${r.body}\n`); // não deveria chegar aqui
 process.exit(3);

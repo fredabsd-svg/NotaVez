@@ -61,14 +61,14 @@ export const TABELAS = [
   // Posição da leitura no ADN. O índice é HMAC de "nsu:<CNPJ consultado>": sai o CNPJ (para recalcular em outro servidor).
   { nome: 'distribuicao_dfe', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['documento_indice', 'tentativa_em'],
     colunas: [col('prestador_id', T, true), col('ambiente', T, true), col('documento_consulta'), col('indice_original'), col('ultimo_nsu', I, true, 0),
-      col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C)] },
+      col('sincronizado_em'), col('leitura', I, true, 2), col('falha_em'), col('falha_cifrada', C), col('certificado_cifrado', C)] },
   // NF-e recebidas (mercadorias). A trava de leitura em andamento não vai para o backup, nem a confirmação da ACBr: depois de
   // restaurar, a leitura seguinte envia a configuração de novo.
   { nome: 'nfe_distribuicao', escopo: 'empresa', ordem: 'prestador_id', ignorar: ['sincronizando_ate', 'ultima_tentativa_em', 'acbr_confirmada_em'],
     colunas: [col('prestador_id', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'producao'), col('ciencia_automatica', I, true, 0),
       col('intervalo_horas', I, true, 24), col('cadastro_cifrado', CJ), col('empresa_cadastrada_em'), col('certificado_enviado_id'), col('certificado_enviado_em'),
       col('configurada_em'), col('ultima_sincronizacao_em'), col('ultimo_nsu', I, true, 0), col('cursor'), col('ultimo_erro_cifrado', C), col('ultimo_erro_em'),
-      col('criado_em', T, true), col('atualizado_em', T, true)] },
+      col('criado_em', T, true), col('atualizado_em', T, true), col('aceite_acbr_em'), col('aceite_acbr_versao')] },
   // Espera entre downloads e conferência do destinatário são técnicas: a leitura seguinte refaz a partir do XML.
   { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice', 'xml_tentativas', 'xml_proxima_em', 'terceiro'],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('acbr_id', T, true), col('nsu', I), col('esquema', T, true),
@@ -142,7 +142,9 @@ async function colunasDoBanco(db, tabela) {
 // Cancelamento de nota ainda desconhecida: registro técnico da leitura da fila da Receita.
 // ACBr: a fila de desligamentos é do servidor (CNPJ que já saíram do app), não da conta.
 export const FORA_DO_BACKUP = ['sessoes', 'recuperacoes_senha', 'aparelhos_confiaveis', 'govbr_fluxos', 'email_oauth_fluxos', 'backups', 'backup_operacoes',
-  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota', 'acbr_desligamentos'];
+  'onedrive_config', 'onedrive_envios', 'cancelamentos_sem_nota', 'acbr_desligamentos',
+  // De quem é o CNPJ na ACBr: só o servidor decide (com o certificado). Vindo de um arquivo, daria as NF-e de outra empresa.
+  'nfe_titulares'];
 
 // Confere que o backup cobre todas as colunas do banco (coluna nova sem regra = backup incompleto: recusa) e
 // toda tabela com dados de conta ou de empresa (tabela nova esquecida aqui também recusa).
@@ -399,12 +401,26 @@ export async function conflitosComOutrasContas(db, usuarioId, plano) {
   for (const t of ['certificados_procurador', 'ia_conversas']) {
     await emPartes(tb[t].map((l) => l.id), (q) => `SELECT '${t}' AS t, id FROM ${t} WHERE id IN (${q}) AND usuario_id <> ?`);
   }
-  // Id da DPS é único por ambiente no servidor inteiro.
-  const dps = tb.notas.filter((l) => texto(l.id_dps_cifrado)).map((l) => indiceCego(texto(l.id_dps_cifrado)));
-  await emPartes(dps, (q) => `SELECT 'notas (DPS)' AS t, n.id FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE n.id_dps_indice IN (${q}) AND p.usuario_id <> ?`);
   const porTabela = {};
   for (const a of achados) porTabela[a.t] = (porTabela[a.t] || 0) + 1;
   return { total: achados.length, porTabela };
+}
+
+// Nota que já foi à Receita não volta atrás. Restaurar um backup de antes da emissão traria a nota de volta como rascunho,
+// e o app a emitiria de novo: duas NFS-e do mesmo serviço. Então, nas empresas que o backup traz, valem as notas daqui
+// que já saíram do rascunho, e também as que no backup aparecem "em envio" e aqui já se resolveram.
+const NA_RECEITA = ['enviando', 'pendente', 'emitida', 'cancelada'];
+export async function notasQueFicam(db, usuarioId, plano) {
+  const noBackup = new Map(plano.tabelas.notas.map((n) => [n.id, n]));
+  const empresas = new Set(plano.tabelas.prestadores.map((p) => p.id));
+  const atuais = await db.all('SELECT n.id, n.prestador_id, n.situacao, n.nfse_xml_cifrado IS NOT NULL AS com_xml FROM notas n JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ?', usuarioId);
+  return atuais.filter((n) => {
+    if (!empresas.has(n.prestador_id)) return false;
+    const b = noBackup.get(n.id);
+    if (!NA_RECEITA.includes(n.situacao)) return !!b && ['enviando', 'pendente'].includes(b.situacao);
+    // Igual nos dois (emitida ou cancelada, com o XML): vale a do backup, que pode estar devolvendo um dado perdido.
+    return !(b && b.situacao === n.situacao && ['emitida', 'cancelada'].includes(b.situacao) && (b.nfse_xml_cifrado || !n.com_xml));
+  });
 }
 
 // Contagens atuais da conta e o que se perderia (notas que estão no app e não no backup).
@@ -425,9 +441,12 @@ export async function estadoAtual(db, usuarioId, plano = null) {
   if (plano) {
     const noBackup = new Set(plano.tabelas.notas.map((n) => n.id));
     const atuais = await db.all(`SELECT id, situacao FROM notas WHERE ${emp}`, usuarioId);
-    const fora = atuais.filter((n) => !noBackup.has(n.id));
+    const ficam = new Set((await notasQueFicam(db, usuarioId, plano)).map((n) => n.id));
+    const fora = atuais.filter((n) => !noBackup.has(n.id) && !ficam.has(n.id));
     const empresasBackup = new Set(plano.tabelas.prestadores.map((p) => p.id));
     foraDoBackup = {
+      // Já foram à Receita depois do backup: continuam como estão, em vez de voltar a rascunho.
+      mantidas: ficam.size,
       notas: fora.length, emitidas: fora.filter((n) => ['emitida', 'cancelada'].includes(n.situacao)).length,
       emAberto: fora.filter((n) => ['pendente', 'enviando'].includes(n.situacao)).length,
       empresas: (await db.all('SELECT id, nome FROM prestadores WHERE usuario_id = ?', usuarioId)).filter((p) => !empresasBackup.has(p.id)).map((p) => p.nome || 'Empresa sem nome'),
@@ -449,6 +468,12 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   await agendarDesligamentoAcbr(db, { usuarioId });
   // Cancelamentos já lidos na fila da Receita, de notas que o app ainda não conhecia: a fila não os repete, então
   // atravessam a restauração (nas empresas que continuam existindo).
+  // As notas que já foram à Receita (e o histórico de e-mails delas) saem de lado antes de apagar, e voltam por cima do backup.
+  const ficam = (await notasQueFicam(db, usuarioId, plano)).map((n) => n.id);
+  plano.mantidas = { notas: new Set(ficam), notas_emails: new Set(), substituidas: new Set() };
+  await db.run('DROP TABLE IF EXISTS notas_que_ficam'); await db.run('DROP TABLE IF EXISTS emails_que_ficam');
+  await db.run('CREATE TEMP TABLE notas_que_ficam ON COMMIT DROP AS SELECT n.* FROM notas n WHERE n.id = ANY(?::text[])', ficam);
+  await db.run('CREATE TEMP TABLE emails_que_ficam ON COMMIT DROP AS SELECT e.* FROM notas_emails e WHERE e.nota_id = ANY(?::text[])', ficam);
   const cancelamentos = await db.all('SELECT c.prestador_id, c.chave_indice, c.visto_em FROM cancelamentos_sem_nota c JOIN prestadores p ON p.id = c.prestador_id WHERE p.usuario_id = ?', usuarioId);
   await db.run('DELETE FROM prestadores WHERE usuario_id = ?', usuarioId);
   await sondas?.aposApagar?.();
@@ -459,6 +484,19 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
     if (!linhas.length) continue;
     await inserirLote(db, nome, Object.keys(linhas[0]), linhas, sondas);
   }
+  if (ficam.length) {
+    // Sai do backup a versão antiga da mesma nota: o mesmo id, a mesma chave de acesso ou a mesma DPS.
+    const saem = await db.all(`SELECT DISTINCT n.id FROM notas n JOIN notas_que_ficam f ON n.id = f.id
+      OR (n.prestador_id = f.prestador_id AND n.chave_indice = f.chave_indice) OR (n.ambiente = f.ambiente AND n.id_dps_indice = f.id_dps_indice)
+      JOIN prestadores p ON p.id = n.prestador_id WHERE p.usuario_id = ?`, usuarioId);
+    const ids = saem.map((n) => n.id);
+    for (const e of await db.all('SELECT id FROM notas_emails WHERE nota_id = ANY(?::text[])', ids)) plano.mantidas.notas_emails.add(e.id);
+    for (const id of ids) plano.mantidas.substituidas.add(id);
+    await db.run('DELETE FROM notas WHERE id = ANY(?::text[])', ids);
+    await db.run('INSERT INTO notas SELECT * FROM notas_que_ficam');
+    await db.run('INSERT INTO notas_emails SELECT * FROM emails_que_ficam');
+    for (const e of await db.all('SELECT id FROM emails_que_ficam')) plano.mantidas.notas_emails.add(e.id);
+  }
   const restauradas = new Set(tb.prestadores.map((p) => p.id));
   for (const c of cancelamentos.filter((x) => restauradas.has(x.prestador_id))) {
     await db.run('INSERT INTO cancelamentos_sem_nota (prestador_id, chave_indice, visto_em) VALUES (?,?,?) ON CONFLICT DO NOTHING', c.prestador_id, c.chave_indice, c.visto_em);
@@ -466,6 +504,8 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   // 3) Numeração das DPS: só sobe (GREATEST), nunca reaproveita número já usado. A que já existe neste servidor (talvez
   // usada por outra conta com o mesmo CNPJ) avança no máximo SALTO_NUMERO_DPS; num servidor novo, vale a do arquivo.
   for (const c of tb.contadores_dps) {
+    // Sem numeração aqui (servidor novo): as notas emitidas depois do backup já usaram números que ele não conhece.
+    c.novo = !await db.get('SELECT 1 AS x FROM contadores_dps WHERE emitente_indice = ? AND ambiente = ? AND serie = ?', indiceCego(`emitente:${c.documento}`), c.ambiente, c.serie);
     c.aplicado = Number((await db.get(`INSERT INTO contadores_dps (emitente_indice, ambiente, serie, ultimo) VALUES (?,?,?,?)
       ON CONFLICT (emitente_indice, ambiente, serie) DO UPDATE SET ultimo = GREATEST(contadores_dps.ultimo, LEAST(excluded.ultimo, contadores_dps.ultimo::bigint + ${SALTO_NUMERO_DPS}))
       RETURNING ultimo`, indiceCego(`emitente:${c.documento}`), c.ambiente, c.serie, c.ultimo)).ultimo);
@@ -478,13 +518,24 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   if (novas.length) await inserirLote(db, 'auditoria', Object.keys(novas[0]), novas, sondas);
 }
 
+// Nota "em envio" que veio só do backup: pode ter se resolvido (e sido refeita com outro número) depois dele. O app consulta a
+// Receita, mas não reenvia sozinho; só a pessoa, em "Verificar situação". Chamar depois da conferência, na mesma transação.
+export const segurarReenvios = (db, usuarioId, plano) => db.run(`UPDATE notas SET tentativas = GREATEST(tentativas, 100) WHERE situacao IN ('pendente','enviando')
+  AND prestador_id IN (SELECT id FROM prestadores WHERE usuario_id = ?) AND NOT (id = ANY(?::text[]))`, usuarioId, [...(plano.mantidas?.notas || [])]);
+
 // Depois de aplicar e ANTES do commit: relê a conta e confere tabela por tabela com o backup.
 export async function verificarRestauracao(db, usuarioId, plano, { app } = {}) {
   const depois = await exportarConta(db, usuarioId, { app });
   const divergentes = [];
+  // Notas mantidas (já foram à Receita) e as versões delas que o backup trazia: conferidas à parte, por contagem.
+  const m = plano.mantidas || { notas: new Set(), notas_emails: new Set(), substituidas: new Set() };
+  const fora = { notas: (l) => m.notas.has(l.id) || m.substituidas.has(l.id), notas_emails: (l) => m.notas_emails.has(l.id) };
+  if (depois.tabelas.notas.filter((n) => m.notas.has(n.id)).length !== m.notas.size) divergentes.push('notas já enviadas à Receita');
   for (const nome of SUBSTITUIDAS) {
-    const esperado = plano.esperado[nome];
-    const obtido = depois.manifesto[nome];
+    const parte = (linhas) => { const l = linhas.filter((x) => !fora[nome](x)); return { linhas: l.length, sha256: hashLinhas(l) }; };
+    const comum = m.notas.size && fora[nome];
+    const esperado = comum ? parte(plano.tabelas[nome]) : plano.esperado[nome];
+    const obtido = comum ? parte(depois.tabelas[nome]) : depois.manifesto[nome];
     if (obtido.linhas !== esperado.linhas || obtido.sha256 !== esperado.sha256) divergentes.push(`${nome} (esperado ${esperado.linhas}, gravado ${obtido.linhas})`);
   }
   const contadores = new Map(depois.tabelas.contadores_dps.map((c) => [`${c.documento}:${c.ambiente}:${c.serie}`, c.ultimo]));
@@ -500,6 +551,8 @@ export async function verificarRestauracao(db, usuarioId, plano, { app } = {}) {
   return {
     contagens: Object.fromEntries(Object.entries(depois.manifesto).map(([n, m]) => [n, m.linhas])),
     avisos: plano.tabelas.contadores_dps.filter((c) => c.aplicado < c.ultimo).map((c) => `Numeração das DPS (série ${c.serie}): o backup traz o número ${c.ultimo}, muito acima do usado neste servidor. `
-      + `Ela avançou só até ${c.aplicado}: confira o número da última nota antes de emitir.`),
+      + `Ela avançou só até ${c.aplicado}: confira o número da última nota antes de emitir.`)
+      .concat(plano.tabelas.contadores_dps.filter((c) => c.novo && c.ultimo > 0 && c.aplicado >= c.ultimo).map((c) => `Numeração das DPS (série ${c.serie}): este servidor continua do número ${c.ultimo}, o do backup. `
+        + 'Se alguma nota foi emitida depois desse backup, troque a "Série da DPS" em Dados da empresa › Opções avançadas antes de emitir.')),
   };
 }

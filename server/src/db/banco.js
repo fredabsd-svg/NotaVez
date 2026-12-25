@@ -13,7 +13,8 @@
 // para quem espera uma trava (pg_advisory_xact_lock) e precisa ver o que o dono anterior da trava gravou:
 // em SERIALIZABLE, a fotografia dos dados é tirada antes da espera. Só vale na transação de fora.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export const agora = () => new Date().toISOString();
@@ -38,10 +39,43 @@ const params = (p) => p.map(valor);
 // int8 (contagens, BIGSERIAL, epoch em ms) e numeric (somas) chegam como texto: viram número.
 const PARSERS = { 20: (v) => Number(v), 1700: (v) => Number(v) };
 
+// O Postgres embutido não impede dois processos de abrirem a mesma pasta, e isso estraga o banco (ele pode não abrir mais
+// depois de uma queda). A trava fica ao lado da pasta, com quem a pegou: a de um processo que já morreu, ou de antes de a
+// máquina reiniciar, não vale.
+const lido = (caminho) => { try { return readFileSync(caminho, 'utf8').trim(); } catch { return null; } };
+const inicioDaMaquina = () => lido('/proc/sys/kernel/random/boot_id');
+function vivo(pid) {
+  try { process.kill(pid, 0); } catch (e) { return e.code === 'EPERM'; }
+  const comando = lido(`/proc/${pid}/cmdline`);
+  return comando === null || /node/.test(comando); // número reaproveitado por outro programa
+}
+function travarPasta(pasta) {
+  const trava = `${resolve(pasta)}.trava`;
+  for (let i = 0; i < 2; i++) {
+    try {
+      writeFileSync(trava, JSON.stringify({ pid: process.pid, maquina: inicioDaMaquina() }), { flag: 'wx', mode: 0o600 });
+      const soltar = () => { try { rmSync(trava, { force: true }); } catch { /* a próxima abertura reconhece a trava antiga */ } };
+      process.once('exit', soltar);
+      return () => { process.off('exit', soltar); soltar(); };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let dono = {};
+      try { dono = JSON.parse(lido(trava)); } catch { /* escrita interrompida: trava sem dono */ }
+      if (dono.pid && dono.maquina === inicioDaMaquina() && vivo(dono.pid)) {
+        throw Object.assign(new Error(`O banco em ${pasta} já está aberto por outro processo (${dono.pid}). Abrir duas vezes estraga o banco: pare o servidor antes.`), { code: 'BANCO_EM_USO' });
+      }
+      rmSync(trava, { force: true });
+    }
+  }
+  throw new Error(`Não foi possível travar o banco em ${pasta}.`);
+}
+
 async function abrirPglite(arquivo) {
   const { PGlite } = await import('@electric-sql/pglite');
   const pasta = !arquivo || arquivo === ':memory:' ? undefined : arquivo;
-  const pg = await PGlite.create(pasta, { parsers: PARSERS });
+  const destravar = pasta ? travarPasta(pasta) : () => {};
+  let pg;
+  try { pg = await PGlite.create(pasta, { parsers: PARSERS }); } catch (e) { destravar(); throw e; }
   const exec = (cliente) => async (sql, p) => {
     const r = await cliente.query(placeholders(sql), params(p));
     return { rows: r.rows, changes: r.affectedRows ?? 0 };
@@ -59,7 +93,7 @@ async function abrirPglite(arquivo) {
       try { return await pg.transaction(async (tx) => fn(exec(tx))); } finally { liberar(); }
     },
     executarScript: (sql) => pg.exec(sql),
-    fechar: () => pg.close(),
+    fechar: async () => { try { await pg.close(); } finally { destravar(); } },
   };
 }
 
@@ -123,22 +157,28 @@ export async function aplicarEsquema(motor, modo = 'sempre') {
   return true;
 }
 
+// Endereço do Postgres do app. Teste (NODE_ENV=test) NUNCA usa DATABASE_URL, que no terminal de quem opera um
+// servidor é o banco de produção (os testes apagam e gravam sem cerimônia): para rodar contra um Postgres de
+// verdade há uma variável própria, NOTAVEZ_TESTE_DATABASE_URL, que aponta para um banco descartável.
+export const urlDoBanco = () => (process.env.NODE_ENV === 'test' ? process.env.NOTAVEZ_TESTE_DATABASE_URL : process.env.DATABASE_URL);
+
 // Usado no build da Vercel: aplica o esquema no banco de DATABASE_URL e fecha a conexão.
-export async function migrar(url = process.env.DATABASE_URL) {
+export async function migrar(url = urlDoBanco()) {
   const motor = await abrirPostgres(url);
   try {
     for (let tentativa = 0; ; tentativa++) {
       // O app está no ar enquanto o esquema muda. Se uma tabela estiver ocupada, desiste em 5 s e tenta de novo, em vez
       // de ficar na fila segurando quem chega depois. (O script inteiro é uma transação: ou entra tudo, ou nada.)
       try { await motor.executarScript(`SET LOCAL lock_timeout = '5s';\n${ESQUEMA()}`); return true; } catch (e) {
-        if (e?.code !== '55P03' || tentativa >= 5) throw e;
+        // 40P01: deadlock com uma consulta do app. O detector age antes do lock_timeout; como tudo foi desfeito, repete.
+        if (!['55P03', '40P01'].includes(e?.code) || tentativa >= 5) throw e;
         await new Promise((ok) => { setTimeout(ok, 1000 * (tentativa + 1)); });
       }
     }
   } finally { await motor.fechar(); }
 }
 
-export async function abrirBanco(arquivo, { url = process.env.DATABASE_URL, esquema = process.env.VERCEL ? 'se-faltar' : 'sempre' } = {}) {
+export async function abrirBanco(arquivo, { url = urlDoBanco(), esquema = process.env.VERCEL ? 'se-faltar' : 'sempre' } = {}) {
   const motor = url ? await abrirPostgres(url) : await abrirPglite(arquivo);
   await aplicarEsquema(motor, esquema === false ? 'nunca' : esquema === true ? 'sempre' : esquema);
   const contexto = new AsyncLocalStorage();

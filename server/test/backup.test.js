@@ -28,6 +28,7 @@ const { conferirCobertura, validarConteudo, hashLinhas } = await import('../src/
 const CNPJ = '11222333000181';
 const OUTRO = '11444777000161';
 const SENHA = 'senha-do-backup-2026';
+const CONTA = 'senha-segura-1'; // a senha de todas as contas destes testes
 const CHAVE_IA = 'sk-ant-segredo-muito-secreto-9876';
 const SENHA_EMAIL = 'senha-do-email-de-envio-42';
 const cert = gerarCertificadoTeste({ cnpj: CNPJ, nome: 'ESTUDIO WEB LTDA' });
@@ -113,7 +114,7 @@ async function contaRepresentativa(email) {
 }
 
 async function criarBackup(api, senha = SENHA) {
-  const r = await api('POST', '/api/backup', { senha });
+  const r = await api('POST', '/api/backup', { senha, senhaConta: CONTA });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.backup;
 }
@@ -184,7 +185,7 @@ test('1-3) backup de dados representativos, restauração completa num servidor 
   const pasta = mkdtempSync(join(tmpdir(), 'nss-backup-'));
   try {
     writeFileSync(join(pasta, 'b.nsbackup'), texto);
-    const saida = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'test/apoio/restaurar-isolado.mjs', join(pasta, 'b.nsbackup'), SENHA], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, DATABASE_URL: '' } }); // banco próprio, sempre
+    const saida = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'test/apoio/restaurar-isolado.mjs', join(pasta, 'b.nsbackup'), SENHA], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, NOTAVEZ_TESTE_DATABASE_URL: '' } }); // banco próprio, sempre
     const r = JSON.parse(saida);
     assert.equal(r.ok, true, saida.slice(0, 500));
     assert.equal(r.conferido.mesmaConta, false);
@@ -223,7 +224,7 @@ test('2) restauração no mesmo servidor depois de perder dados: tudo volta e o 
   assert.equal(conf.body.mesmaConta, true);
   assert.equal(conf.body.podeRestaurar, true);
   assert.equal(conf.body.conteudo.empresas.length, 2);
-  const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.seguranca.tipo, 'seguranca');
   assert.deepEqual(await foto('perda@exemplo.test'), antes, 'estado idêntico ao do backup');
@@ -241,6 +242,71 @@ test('2) restauração no mesmo servidor depois de perder dados: tudo volta e o 
   for (const a of ['backup.criado', 'backup.restaurado', 'emissao.emitida', 'empresa.criada', 'tomadas.sincronizadas']) assert.ok(acoes.includes(a), a);
 });
 
+test('2b) nota que já foi à Receita depois do backup não volta a rascunho: a restauração nunca leva a uma segunda NFS-e', async () => {
+  const { api, h1, notaId } = await contaRepresentativa('nao-regride@exemplo.test');
+  const u = await usuarioId('nao-regride@exemplo.test');
+  const cli = (await api('GET', '/api/clientes', undefined, h1)).body.clientes.find((c) => c.nome === 'Maria da Silva');
+  const serv = (await api('GET', '/api/servicos', undefined, h1)).body.servicos[0];
+  const nova = async (valor) => (await api('POST', '/api/notas', { rascunho: { clienteId: cli.id, servicoId: serv.id, valor } }, h1)).body.nota.id;
+  const [seraEmitida, seraPendente, continuaRascunho] = [await nova('10.00'), await nova('20.00'), await nova('30.00')];
+  const b = await criarBackup(api);
+
+  // Depois do backup: uma sai, outra fica sem resposta, a antiga é cancelada, e nasce uma nota que o backup não tem.
+  assert.equal((await api('POST', `/api/notas/${seraEmitida}/emitir`, undefined, h1)).body.nota.situacao, 'emitida');
+  sefin.estado.cenario.push('timeout_apos_processar');
+  await api('POST', `/api/notas/${seraPendente}/emitir`, undefined, h1);
+  await app.ctx.db.run("UPDATE notas SET situacao = 'cancelada' WHERE id = ?", notaId);
+  const posterior = await nova('40.00');
+  assert.equal((await api('POST', `/api/notas/${posterior}/emitir`, undefined, h1)).body.nota.situacao, 'emitida');
+  const depoisDoBackup = await nova('50.00');
+  const linha = async (id) => app.ctx.db.get('SELECT situacao, valor, n_dps, chave_indice, nfse_xml_cifrado IS NOT NULL AS xml FROM notas WHERE id = ?', id);
+  const antes = await Promise.all([seraEmitida, seraPendente, notaId, posterior].map(linha));
+  assert.equal(antes[1].situacao, 'pendente');
+
+  const conf = (await api('POST', `/api/backup/${b.id}/conferir`, { senha: SENHA })).body.atual.foraDoBackup;
+  assert.equal(conf.mantidas, 4, 'a tela diz quantas continuam como estão');
+  assert.equal(conf.notas, 1, 'só o rascunho novo sai');
+  assert.equal(conf.emAberto, 0);
+  const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(await Promise.all([seraEmitida, seraPendente, notaId, posterior].map(linha)), antes, 'mesma situação, número e XML');
+  assert.equal((await linha(continuaRascunho)).situacao, 'rascunho');
+  assert.equal(await linha(depoisDoBackup), undefined);
+  assert.deepEqual(await conferirIndices(app.ctx.db, u), []);
+  // Emitir de novo é recusado, e a pendente se resolve sem um segundo envio.
+  const enviadas = sefin.estado.geradas.size;
+  assert.equal((await api('POST', `/api/notas/${seraEmitida}/emitir`, {}, h1)).status, 409);
+  assert.equal((await api('POST', `/api/notas/${seraPendente}/verificar`, {}, h1)).body.nota.situacao, 'emitida');
+  assert.equal(sefin.estado.geradas.size, enviadas, 'nenhuma NFS-e nova');
+});
+
+test('2c) pendente que só o backup tem: o app consulta a Receita, mas não reenvia sozinho', async () => {
+  const { api, h1 } = await contaRepresentativa('pendente-antigo@exemplo.test');
+  const cli = (await api('GET', '/api/clientes', undefined, h1)).body.clientes[0]; const serv = (await api('GET', '/api/servicos', undefined, h1)).body.servicos[0];
+  const id = (await api('POST', '/api/notas', { rascunho: { clienteId: cli.id, servicoId: serv.id, valor: '10.00' } }, h1)).body.nota.id;
+  sefin.estado.cenario.push('timeout_sem_processar');
+  await api('POST', `/api/notas/${id}/emitir`, undefined, h1);
+  assert.equal((await api('GET', `/api/notas/${id}`, undefined, h1)).body.nota.situacao, 'pendente');
+  const b = await criarBackup(api);
+  await app.ctx.db.run('DELETE FROM notas WHERE id = ?', id); // resolvida e refeita com outro número, noutro servidor
+  assert.equal((await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' })).status, 200);
+  await app.ctx.db.run('UPDATE notas SET proxima_verificacao_em = NULL, processamento_ate = NULL WHERE id = ?', id);
+  const antes = sefin.estado.recebidas.length;
+  await app.ctx.emissao.verificarPendentes();
+  assert.equal(sefin.estado.recebidas.length, antes, 'nada foi reenviado');
+  assert.equal((await api('GET', `/api/notas/${id}`, undefined, h1)).body.nota.situacao, 'pendente');
+});
+
+test('2d) alguém grava na conta enquanto a restauração é preparada: nada é alterado', async () => {
+  const { api, h1 } = await contaRepresentativa('conta-em-uso@exemplo.test');
+  const b = await criarBackup(api);
+  sondas.antesDaTransacao = async () => { delete sondas.antesDaTransacao; assert.equal((await api('POST', '/api/clientes', { documento: '390.533.447-05', nome: 'Gravado no meio' }, h1)).status, 200); };
+  const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.codigo, 'BACKUP_CONTA_EM_USO');
+  assert.ok((await api('GET', '/api/clientes', undefined, h1)).body.clientes.some((c) => c.nome === 'Gravado no meio'));
+});
+
 // ------------------------------------------------------------------------------------------------ 4 e 7
 test('4/7) arquivo corrompido, adulterado, incompleto, de senha errada ou que não é backup: recusado e nada muda', async () => {
   const { api } = await contaRepresentativa('corrompido@exemplo.test');
@@ -252,7 +318,7 @@ test('4/7) arquivo corrompido, adulterado, incompleto, de senha errada ou que n�
     if (e.recusa) { assert.equal(e.recusa.body.codigo, codigo, JSON.stringify(e.recusa.body)); return; }
     const c = await api('POST', `/api/backup/${e.id}/conferir`, { senha });
     assert.equal(c.body.codigo, codigo, JSON.stringify(c.body).slice(0, 300));
-    const r = await api('POST', `/api/backup/${e.id}/restaurar`, { senha, confirmacao: 'RESTAURAR' });
+    const r = await api('POST', `/api/backup/${e.id}/restaurar`, { senha, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
     assert.notEqual(r.status, 200);
   };
   const obj = JSON.parse(texto);
@@ -280,7 +346,7 @@ test('4/7) arquivo corrompido, adulterado, incompleto, de senha errada ou que n�
   const incompleto = await api('POST', `/api/backup/${ini.body.backup.id}/conferir`, { senha: SENHA });
   assert.equal(incompleto.body.codigo, 'BACKUP_INCOMPLETO');
   // Sem a confirmação explícita, nada acontece.
-  assert.equal((await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA })).status, 422);
+  assert.equal((await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA })).status, 422);
   // 7) Nenhuma tentativa mexeu nos dados atuais.
   assert.deepEqual(await foto('corrompido@exemplo.test'), antes);
   const backups = (await api('GET', '/api/backup')).body.backups;
@@ -297,7 +363,7 @@ test('5/7) interrupção no meio da restauração (falha simulada) e divergênci
   try {
     // Queda no meio da inserção das notas (depois de já ter apagado e inserido empresas, clientes...).
     sondas.aposLote = (tabela) => { if (tabela === 'notas') throw new Error('queda simulada do servidor'); };
-    const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+    const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
     assert.equal(r.status, 500);
     assert.equal(r.body.codigo, 'BACKUP_RESTAURACAO_FALHOU');
     assert.ok(r.body.seguranca?.id, 'o backup de segurança foi criado antes de mexer');
@@ -305,7 +371,7 @@ test('5/7) interrupção no meio da restauração (falha simulada) e divergênci
     // Divergência detectada na conferência final (ex.: escrita concorrente/defeito): também desfaz.
     delete sondas.aposLote;
     sondas.antesDaVerificacao = async (db) => { await db.run("UPDATE servicos SET descricao = 'mexido' WHERE prestador_id = ?", e1); };
-    const v = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+    const v = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
     assert.equal(v.body.codigo, 'BACKUP_VERIFICACAO');
     assert.deepEqual(await foto('interrompida@exemplo.test'), antes);
   } finally { delete sondas.aposLote; delete sondas.antesDaVerificacao; }
@@ -313,16 +379,16 @@ test('5/7) interrupção no meio da restauração (falha simulada) e divergênci
   const lista = (await api('GET', '/api/backup')).body;
   assert.equal(lista.emAndamento, null);
   const seguranca = lista.backups.find((x) => x.tipo === 'seguranca');
-  const ok = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  const ok = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.notDeepEqual(await foto('interrompida@exemplo.test'), antes, 'agora sim, voltou ao backup');
-  const volta = await api('POST', `/api/backup/${seguranca.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  const volta = await api('POST', `/api/backup/${seguranca.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
   assert.equal(volta.status, 200, JSON.stringify(volta.body));
   assert.deepEqual(await foto('interrompida@exemplo.test'), antes, 'o backup de segurança devolve o estado anterior');
 });
 
 test('5) queda REAL do servidor no meio da restauração (processo morto com SIGKILL e transação aberta): o banco desfaz tudo',
-  { skip: !process.env.DATABASE_URL && 'precisa de um PostgreSQL de verdade (DATABASE_URL): com o banco embutido não há outro processo para derrubar' }, async () => {
+  { skip: !process.env.NOTAVEZ_TESTE_DATABASE_URL && 'precisa de um PostgreSQL de verdade (NOTAVEZ_TESTE_DATABASE_URL): com o banco embutido não há outro processo para derrubar' }, async () => {
     const { api } = await contaRepresentativa('queda@exemplo.test');
     const b = await criarBackup(api);
     await api('POST', '/api/servicos', { apelido: 'Depois do backup', cTribNac: '010101', descricao: 'Criado depois do backup' }, { 'x-notavez-prestador': (await api('GET', '/api/empresas')).body.empresas[0].id });
@@ -349,9 +415,9 @@ test('5) queda REAL do servidor no meio da restauração (processo morto com SIG
     // A trava da operação que caiu expira sozinha (15 min); aqui o prazo é antecipado para seguir o teste.
     const u = await usuarioId('queda@exemplo.test');
     assert.ok(await app.ctx.db.get('SELECT 1 AS x FROM backup_operacoes WHERE usuario_id = ?', u), 'a operação que caiu deixou a trava');
-    assert.equal((await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' })).body.codigo, 'BACKUP_EM_ANDAMENTO');
+    assert.equal((await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' })).body.codigo, 'BACKUP_EM_ANDAMENTO');
     await app.ctx.db.run('UPDATE backup_operacoes SET expira_em = 0 WHERE usuario_id = ?', u);
-    const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+    const r = await api('POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
@@ -369,7 +435,7 @@ test('6) backup de versão anterior (sem tabelas e colunas que vieram depois) re
     c.app = '0.0.9';
   });
   const e = await enviar(api, antigo, { nome: 'antigo.nsbackup' });
-  const r = await api('POST', `/api/backup/${e.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  const r = await api('POST', `/api/backup/${e.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const depois = await foto('versoes@exemplo.test');
   assert.equal(depois.ia_conversas.length, 0);
@@ -400,7 +466,7 @@ test('7) restaurar o backup de A na conta B enquanto A existe: recusado, A e B i
   const c = await contaB('POST', `/api/backup/${e.id}/conferir`, { senha: SENHA });
   assert.equal(c.body.podeRestaurar, false);
   assert.ok(c.body.conflitos.total > 0);
-  const r = await contaB('POST', `/api/backup/${e.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  const r = await contaB('POST', `/api/backup/${e.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
   assert.equal(r.body.codigo, 'BACKUP_CONFLITO');
   assert.deepEqual(await foto('conta-a@exemplo.test'), fotoA);
   assert.deepEqual(await foto('conta-b@exemplo.test'), fotoB);
@@ -445,7 +511,7 @@ test('8) grande volume: 4.000 notas e 4.000 tomadas com XML, arquivo em várias 
   await db.run('DELETE FROM prestadores WHERE usuario_id = ?', u);
   const e = await enviar(api, texto, { nome: 'grande.nsbackup' });
   const t3 = Date.now();
-  const r = await api('POST', `/api/backup/${e.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' });
+  const r = await api('POST', `/api/backup/${e.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' });
   const t4 = Date.now();
   assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300));
   const depois = await fotografia(db, u);
@@ -464,15 +530,15 @@ test('9) permissões e sigilo: só o dono vê e usa; nada sensível em claro no 
   await intruso('POST', '/api/conta/cadastrar', { email: 'intruso@exemplo.test', senha: 'senha-segura-1' });
   assert.equal((await intruso('GET', '/api/backup')).body.backups.length, 0);
   assert.equal((await app.inject({ method: 'GET', url: `/api/backup/${b.id}/partes/0`, headers: { cookie: intruso.cookie() } })).statusCode, 404);
-  for (const [m, url, corpo] of [['POST', `/api/backup/${b.id}/conferir`, { senha: SENHA }], ['POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, confirmacao: 'RESTAURAR' }],
+  for (const [m, url, corpo] of [['POST', `/api/backup/${b.id}/conferir`, { senha: SENHA }], ['POST', `/api/backup/${b.id}/restaurar`, { senha: SENHA, senhaConta: CONTA, confirmacao: 'RESTAURAR' }],
     ['POST', `/api/backup/${b.id}/baixado`, { sha256: b.sha256 }], ['DELETE', `/api/backup/${b.id}`], ['PUT', `/api/backup/${b.id}/partes/0`, { dados: 'x' }]]) {
     assert.equal((await intruso(m, url, corpo)).status, 404, `${m} ${url}`);
   }
   // Sem sessão: 401. Sem o cabeçalho anti-CSRF: 403.
   assert.equal((await app.inject({ method: 'GET', url: '/api/backup' })).statusCode, 401);
-  assert.equal(await api.semCsrf('POST', '/api/backup', { senha: SENHA }), 403);
+  assert.equal(await api.semCsrf('POST', '/api/backup', { senha: SENHA, senhaConta: CONTA }), 403);
   // Senha fraca não gera backup.
-  assert.equal((await api('POST', '/api/backup', { senha: 'curta' })).body.codigo, 'BACKUP_SENHA_CURTA');
+  assert.equal((await api('POST', '/api/backup', { senha: 'curta', senhaConta: CONTA })).body.codigo, 'BACKUP_SENHA_CURTA');
   // Nada sensível em claro no arquivo baixado.
   for (const segredo of [cert.senha, CHAVE_IA, SENHA_EMAIL, 'contato@estudio.test', 'maria@exemplo.com', 'Maria da Silva', '52998224725', CNPJ, '<NFSe', 'fiscal@estudio.test', SENHA]) {
     assert.ok(!texto.includes(segredo), `o arquivo não contém "${segredo}" em claro`);
@@ -483,7 +549,7 @@ test('9) permissões e sigilo: só o dono vê e usa; nada sensível em claro no 
   assert.ok(!guardado.includes(SENHA), 'a senha do backup não aparece no banco');
   assert.ok(!guardado.includes(texto.slice(0, 200)), 'as partes no banco não são o arquivo em claro');
   // Duas operações ao mesmo tempo na mesma conta: uma espera a outra (sem misturar dados).
-  const [x, y] = await Promise.all([api('POST', '/api/backup', { senha: SENHA }), api('POST', '/api/backup', { senha: SENHA })]);
+  const [x, y] = await Promise.all([api('POST', '/api/backup', { senha: SENHA, senhaConta: CONTA }), api('POST', '/api/backup', { senha: SENHA, senhaConta: CONTA })]);
   assert.deepEqual([x.status, y.status].sort(), [200, 409]);
   assert.equal([x, y].find((z) => z.status === 409).body.codigo, 'BACKUP_EM_ANDAMENTO');
 });

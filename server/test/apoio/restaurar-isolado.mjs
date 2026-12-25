@@ -36,7 +36,7 @@ try {
   }
   const conferido = await api('POST', `/api/backup/${id}/conferir`, { senha });
   if (conferido.status !== 200) falhar('conferir', conferido);
-  const restaurado = await api('POST', `/api/backup/${id}/restaurar`, { senha, confirmacao: 'RESTAURAR' });
+  const restaurado = await api('POST', `/api/backup/${id}/restaurar`, { senha, senhaConta: 'senha-segura-1', confirmacao: 'RESTAURAR' });
   if (restaurado.status !== 200) falhar('restaurar', restaurado);
   const usuarioId = (await app.ctx.db.get("SELECT id FROM usuarios WHERE email = 'reinstalado@exemplo.test'")).id;
   const foto = await fotografia(app.ctx.db, usuarioId);

@@ -10,7 +10,7 @@
 // instante de emissão não acontecem na prática.
 import { XMLParser } from 'fast-xml-parser';
 
-const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false });
+const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, htmlEntities: true });
 const instante = (v) => {
   const t = new Date(String(typeof v === 'object' && v !== null ? v['#text'] ?? '' : v ?? '').trim()).getTime();
   return Number.isFinite(t) ? t : null;

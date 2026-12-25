@@ -8,7 +8,9 @@ import { config } from '../config.js';
 import { resumoNota } from './notas.js';
 import { hojeBrasilia } from '../fiscal/dps.js';
 import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
+import { avisoFimDasRegras } from '../fiscal/regras/vigencia.js';
 import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
+import { respostaDoCertificado } from '../db/repositorio.js';
 
 export function exigirPrestador(req) {
   if (!req.prestador) throw new ErroApp(409, 'Escolha ou cadastre uma empresa primeiro.', { acao: 'empresas' });
@@ -107,11 +109,14 @@ export function lerPerfil(b = {}, { ambienteAtual } = {}) {
     if (iss !== null && (Number.isNaN(iss) || iss <= 0 || iss > 5)) erros.aliqIss = 'A alíquota do ISS deve ficar entre 0 e 5% (regra E0595).';
     fiscalNO.aliqIss = iss !== null && !Number.isNaN(iss) ? iss.toFixed(2) : null;
   }
+  // O leiaute da DPS exige de 6 a 20 dígitos: telefone incompleto faria toda emissão falhar.
+  const fone = somenteDigitos(b.fone).slice(0, 20);
+  if (fone && fone.length < 6) erros.fone = 'Telefone incompleto. Informe DDD e número, ou deixe em branco.';
   if (Object.keys(erros).length) throw invalido('Confira os dados do perfil.', erros);
   return {
     tipoDocumento: doc.tipo, documento: doc.numero, nome: String(b.nome || '').trim().slice(0, 300), municipioIbge: String(b.municipioIbge),
     opSimpNac: String(b.opSimpNac), regEspTrib: '0', inscricaoMunicipal: String(b.inscricaoMunicipal || '').trim().slice(0, 15) || null,
-    email: String(b.email || '').trim().slice(0, 80) || null, fone: somenteDigitos(b.fone).slice(0, 20) || null, serieDps: serie, ambiente,
+    email: String(b.email || '').trim().slice(0, 80) || null, fone: fone || null, serieDps: serie, ambiente,
     fiscal: meEpp
       ? { regApTribSN: String(b.regApTribSN), pTotTribSN: pTot.toFixed(2), aliqIssSN: aliq !== null ? aliq.toFixed(2) : null }
       : naoOptante ? fiscalNO : {},
@@ -124,20 +129,28 @@ export const certPublico = (c) => c && {
 };
 
 // Lê o .pfx enviado pelo app (empresa ou procurador) e devolve os dados do certificado.
-export function lerPfxEnviado(b = {}) {
+// `conferirCadeia`: certificado autoassinado, ou de uma cadeia que não é da ICP-Brasil, não entra (a Receita o recusaria
+// e ele serviria para se passar por outra empresa).
+export function lerPfxEnviado(b = {}, conferirCadeia = null) {
   if (b.consentimento !== true) throw invalido('Para emitir por você, precisamos da sua autorização para guardar o certificado com segurança.');
   const pfx = Buffer.from(String(b.pfxBase64 || ''), 'base64');
   if (pfx.length < 100 || pfx.length > 200_000) throw invalido('Envie o arquivo do certificado A1 (.pfx ou .p12).');
-  try { return { pfx, senha: String(b.senha || ''), info: lerCertificado(pfx, String(b.senha || '')) }; } catch (e) {
+  let info;
+  try { info = lerCertificado(pfx, String(b.senha || '')); } catch (e) {
     if (e instanceof ErroCertificado) throw invalido(e.message);
     throw e;
   }
+  if (conferirCadeia?.(info) === 'falsa') throw invalido('Este certificado não foi emitido pela ICP-Brasil (a assinatura da autoridade certificadora não confere). A Receita só aceita certificados ICP-Brasil.');
+  return { pfx, senha: String(b.senha || ''), info };
 }
 
 // Como a Receita respondeu à última consulta das notas desta empresa (só leitura).
 export async function situacaoReceita(repo, p) {
   const d = await repo.distribuicao(p.id, p.ambiente, p.documento);
-  return { consultadaEm: d.sincronizadoEm, recusadaEm: d.recusadaEm, recusaMotivo: d.recusaMotivo };
+  const atual = (await repo.certificadoEmissao(p))?.documento;
+  // Outro certificado passou a assinar (procuração ligada, escritório trocado): a resposta antiga não diz nada sobre ele.
+  const r = respostaDoCertificado({ sincronizado_em: d.sincronizadoEm, falha_em: d.recusadaEm, certificado: d.certificado }, atual);
+  return { consultadaEm: r.sincronizadoEm, recusadaEm: r.recusadaEm, recusaMotivo: r.recusadaEm ? d.recusaMotivo : null };
 }
 
 export async function rotasPerfil(app) {
@@ -179,7 +192,7 @@ export async function rotasPerfil(app) {
   // Envio do certificado A1: chega por HTTPS, é verificado e guardado cifrado.
   app.post('/certificado', async (req) => {
     const p = exigirPrestador(req);
-    const { pfx, senha, info } = lerPfxEnviado(req.body);
+    const { pfx, senha, info } = lerPfxEnviado(req.body, app.ctx.conferirCadeia);
     const problemas = verificarParaEmitente(info, p.documento);
     if (problemas.length) throw new ErroApp(422, 'Este certificado não pode ser usado para emitir.', { problemas });
     await repo.salvarCertificado(p.id, { pfx, senha, info });
@@ -235,6 +248,8 @@ export async function rotasPerfil(app) {
       certificadoValidoAte: cert?.validoAte || null,
       // Por procuração, quem assina é o certificado do escritório: é ele que precisa ser trocado.
       certificadoDoEscritorio: !!cert?.procurador,
+      // Certificado da própria empresa, usado na NF-e de quem emite por procuração.
+      certificadoNfeValidoAte: await repo.certificadoNfeValidoAte(p.id),
       // A Receita recusou a última consulta (por procuração: sinal de que ela não está vigente).
       receita,
       rascunhos: porSituacao.rascunho || 0,
@@ -242,6 +257,8 @@ export async function rotasPerfil(app) {
       rejeitadas: porSituacao.rejeitada || 0,
       emitidas: porSituacao.emitida || 0,
       painel,
+      // Competências além das regras atuais dependem de atualização do app: avisa antes.
+      avisoRegras: avisoFimDasRegras(hojeBrasilia()),
       // As mais recentes de qualquer situação, para a lista curta do Início.
       recentes: await Promise.all(recentes.map((n) => resumoNota(repo, p, n))),
     };

@@ -22,7 +22,8 @@ Nota Sem Stress/                              (pasta principal; o nome pode ser 
 - **Sem duplicar:** cada arquivo é gravado com "substituir". O app guarda o que já copiou; rodar de novo não reenvia.
 - **Mudou, vai de novo:** NFS-e cancelada depois da cópia volta com a marca CANCELADA no PDF; NF-e de entrada que só
   tinha o resumo é copiada de novo quando chega a completa (com o DANFE); NFS-e importada que depois foi conferida com a
-  Receita também.
+  Receita também. NF-e de entrada cancelada pelo emitente é copiada de novo, junto com um arquivo com
+  `CANCELADA` no nome (o XML do evento; sem ele, um aviso em texto). O arquivo antigo fica, porque o app não apaga.
 - **Um arquivo não trava os outros:** o XML vai primeiro. O que falhar (ex.: DANFE com a ACBr fora do ar) é tentado de novo
   com espera cada vez maior, até uma vez por dia, sempre depois das notas que nunca falharam, e a tela mostra quantos
   arquivos esperam. Cada rodada começa pela empresa depois da última atendida.

@@ -111,7 +111,8 @@ export function trabalhoAoVivo({ aoMudar = () => {}, iniciais = [] } = {}) {
       }
     },
     parando() { dizer('Parando…'); },
-    encerrar() { clearInterval(relogio); if (quadro) cancelAnimationFrame(quadro); if (anuncio && el.isConnected) anuncio.textContent = 'O assistente respondeu.'; },
+    // `respondeu`: só o sucesso é anunciado. Em erro, parada ou devolução, o leitor de tela não pode ouvir que houve resposta.
+    encerrar(respondeu = false) { clearInterval(relogio); if (quadro) cancelAnimationFrame(quadro); if (anuncio && el.isConnected) anuncio.textContent = respondeu ? 'O assistente respondeu.' : ''; },
     dizer,
   };
 }
@@ -159,17 +160,25 @@ export function cartaoConfirmacao(n, { aoDecidir, aoCorrigir }) {
   };
   emitir.addEventListener('click', () => decidir(true));
   naoEmitir.addEventListener('click', () => decidir(false));
+  // A nota mudou depois deste resumo: o botão de emitir sai, para ninguém confirmar o que não viu.
+  if (n.mudou) emitir.hidden = true;
   const outra = n.empresaId !== estado.conta?.prestadorId;
   return h('section', { class: 'cartao ia-confirmar', 'aria-label': 'Nota pronta para emitir' },
     h('div', { class: 'ia-confirmar-topo' }, h('h3', {}, 'Nota pronta para emitir'), h('strong', { class: 'ia-confirmar-valor' }, moeda(n.valor))),
     outra ? h('p', { class: 'ia-real' }, `Atenção: esta nota sai por outra empresa, ${n.empresaNome}.`) : null,
+    n.substitui ? h('p', { class: 'ia-real ia-substitui', role: 'alert' }, h('strong', {}, 'Substituição. '), n.substitui) : null,
+    n.mudou ? h('p', { class: 'ia-real', role: 'alert' }, 'Esta nota mudou depois do pedido de emissão. Peça ao assistente para conferir de novo, ou abra a nota para revisar e emitir.') : null,
     h('dl', { class: 'ia-resumo' },
       h('dt', {}, 'Empresa'), h('dd', {}, n.empresaNome || '—'),
       h('dt', {}, 'Cliente'), h('dd', {}, n.cliente),
       h('dt', {}, 'Serviço'), h('dd', {}, n.servico || '—'),
       h('dt', {}, 'Descrição'), h('dd', {}, n.descricao || '—'),
       h('dt', {}, 'Competência'), h('dd', {}, data(n.competencia)),
-      h('dt', {}, 'ISS'), h('dd', {}, n.issRetido ? 'Retido pelo cliente' : 'Não retido')),
+      h('dt', {}, 'ISS'), h('dd', {}, n.issRetido ? 'Retido pelo cliente' : 'Não retido'),
+      // Retenções, alíquota, local, obra, IBS/CBS…: tudo o que vai na nota além do básico.
+      (n.linhas || []).flatMap((l) => [h('dt', {}, l.rotulo), h('dd', {}, l.valor)])),
+    (n.avisos || []).map((a) => h('p', { class: 'ia-real' }, h('strong', {}, 'Atenção: '), a)),
+    outra ? null : h('p', {}, h('a', { href: `#/nota/${n.id}/revisao` }, 'Abrir a revisão completa da nota')),
     h('p', { class: n.homologacao || estado.demo ? 'suave' : 'ia-real' }, estado.demo ? 'Demonstração: a Receita é simulada e nenhuma nota é real.' : n.homologacao
       ? 'Ambiente de testes: a nota não terá validade jurídica.'
       : 'Ao tocar em "Emitir agora", a NFS-e é enviada à Receita e vale como nota fiscal.'),

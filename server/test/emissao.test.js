@@ -476,17 +476,24 @@ test('Lucro Presumido: retenções federais só com cliente CNPJ e valores coere
   }
 });
 
-test('API exige versão no PUT e revisão aprovada no emitir; cadastro posterior do cliente não muda snapshot revisado', async () => {
+test('API exige versão no PUT e revisão aprovada no emitir; cliente corrigido depois da revisão pede revisão nova', async () => {
   const u = await usuarioPronto('revisao-cas@exemplo.com');
   const n = await novoRascunho(u);
   assert.equal((await u.api('PUT', `/api/notas/${n.id}`, { rascunho: { ...n.rascunho, valor: '999,00' } })).status, 409);
   assert.equal((await u.api('POST', `/api/notas/${n.id}/emitir`, {})).status, 409);
   const revisao = await u.api('POST', `/api/notas/${n.id}/validar`, { versao: n.versao });
   await u.api('PUT', `/api/clientes/${u.clienteId}`, { documento: '529.982.247-25', nome: 'Nome atualizado depois da revisão' });
-  const e = await u.api('POST', `/api/notas/${n.id}/emitir`, { versao: revisao.body.versao, revisao: revisao.body.revisao });
+  // Nem o dado antigo (o cadastro foi corrigido) nem um dado não revisado: nada vai à Receita antes de revisar de novo.
+  const enviadas = sefin.estado.recebidas.length;
+  const velha = await u.api('POST', `/api/notas/${n.id}/emitir`, { versao: revisao.body.versao, revisao: revisao.body.revisao });
+  assert.equal(velha.status, 409, JSON.stringify(velha.body));
+  assert.equal(sefin.estado.recebidas.length, enviadas);
+  const atual = (await u.api('GET', `/api/notas/${n.id}`)).body.nota;
+  const nova = await u.api('POST', `/api/notas/${n.id}/validar`, { versao: atual.versao });
+  const e = await u.api('POST', `/api/notas/${n.id}/emitir`, { versao: nova.body.versao, revisao: nova.body.revisao });
   assert.equal(e.status, 200, JSON.stringify(e.body));
-  assert.equal(e.body.nota.rascunho.tomador.nome, 'Maria da Silva');
-  assert.match(sefin.estado.recebidas.at(-1), /<xNome>Maria da Silva<\/xNome>/);
+  assert.equal(e.body.nota.rascunho.tomador.nome, 'Nome atualizado depois da revisão');
+  assert.match(sefin.estado.recebidas.at(-1), /<xNome>Nome atualizado depois da revisão<\/xNome>/);
 });
 
 // ---------------- Construção civil: dados da obra (Anexo I, E0370/E0380) ----------------

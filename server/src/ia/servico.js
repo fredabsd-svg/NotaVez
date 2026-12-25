@@ -1,11 +1,12 @@
 // Conversas com o assistente: configuração do provedor, laço modelo ↔ ferramentas, persistência
 // cifrada e a confirmação de emissão pelo usuário.
+import { linhasDaConfirmacao, avisoDeSubstituicao } from './confirmacao.js';
 import { agora, novoId } from '../db/banco.js';
 import { cifrar, decifrar, decifrarJson } from '../security/cripto.js';
 import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
 import { config } from '../config.js';
-import { PROVEDORES, validarBaseUrl } from './provedores.js';
+import { PROVEDORES, validarBaseUrl, apontaParaDentro } from './provedores.js';
 import { chamarModelo, listarModelos, aceitaNivel, ErroParada } from './adaptadores.js';
 import { lerAnexos } from './anexos.js';
 import { DEFINICOES, criarFerramentas, emitirConfirmada } from './ferramentas.js';
@@ -15,6 +16,7 @@ import { passoAgora, passoFeito } from './passos.js';
 import { sugestoesDaEmpresa } from './sugestoes.js';
 import { resumoNota } from '../routes/notas.js';
 import { fiscalPadrao } from '../cadastro/lote-empresas.js';
+import { hojeBrasilia } from '../fiscal/dps.js';
 
 const MAX_ETAPAS = 16;               // chamadas ao modelo por mensagem do usuário
 const PRAZO_MS = 240_000;            // uma resposta inteira, com todas as etapas: a Vercel encerra a função aos 300 s
@@ -23,6 +25,10 @@ const RESERVA_MS = PRAZO_MS + 60_000; // conversa reservada para quem está resp
 const MAX_RESULTADO = 24_000;        // caracteres de cada resultado de ferramenta
 const MAX_HISTORICO_ENVIADO = 160;   // entradas do histórico mandadas ao modelo
 const MAX_HISTORICO_GUARDADO = 400;
+// Além do número de entradas, o tamanho: anexos grandes estouravam o contexto do modelo e a conversa parava de responder.
+const MAX_ANEXOS_ENVIADOS = 160_000;   // caracteres de arquivos reenviados (os da última mensagem vão sempre)
+const MAX_CARACTERES_ENVIADOS = 480_000; // o histórico inteiro mandado ao modelo
+const ANEXO_OMITIDO = '[arquivo omitido para a conversa não passar do tamanho; peça para anexar de novo se precisar dele]';
 const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // Sem escolha da pessoa, raciocínio profundo: uma nota errada custa mais que alguns segundos. Só na Anthropic: nos outros
 // provedores, pedir um nível que a pessoa não escolheu pode ser recusado conforme o modelo.
@@ -32,6 +38,16 @@ const CONVERSAS_POR_CONTA = 2000;
 const VIGIA_MS = 1_200;              // de quanto em quanto tempo confere se a pessoa tocou em "Parar"
 const PARAR = '#parar';              // acrescentado ao prazo da reserva: continua valendo como prazo na comparação
 
+// Endereço que a conta pode usar: texto válido e, na internet, sem apontar para a rede interna. null = não vale.
+async function enderecoDaConta(texto) {
+  const local = config.dev || config.demo;
+  const url = validarBaseUrl(texto, { permitirLocal: local });
+  return url && !local && await apontaParaDentro(url) ? null : url;
+}
+// Só ASCII visível: caractere invisível colado junto vira um cabeçalho inválido e o erro parecia ser de rede.
+const chaveLegivel = (c) => /^[\x21-\x7E]+$/.test(c);
+const CHAVE_COM_INVISIVEL = 'A chave tem um caractere inválido, que pode ter vindo junto na cópia. Copie de novo no painel do provedor.';
+
 export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarModelos, prazoMs = PRAZO_MS, vigiaMs = VIGIA_MS, log = null } = {}) {
   const { db, repo } = appCtx;
 
@@ -40,9 +56,10 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const r = await db.get('SELECT * FROM ia_config WHERE usuario_id = ?', usuarioId);
     // O endereço é conferido também aqui: um backup restaurado não passa pela tela, e o servidor não pode ser apontado
     // para a rede interna. Endereço que não vale = assistente a configurar de novo.
-    const baseUrl = r?.base_url ? validarBaseUrl(r.base_url, { permitirLocal: config.dev || config.demo }) : '';
+    const baseUrl = r?.base_url ? await enderecoDaConta(r.base_url) : '';
     if (r) return { origem: 'conta', provedor: r.provedor, modelo: r.modelo, chave: baseUrl === null ? null : decifrar(r.chave_cifrada), baseUrl: baseUrl || '', esforco: r.esforco || '', emissaoAutonoma: !!r.emissao_autonoma };
-    if (config.ia.chave && PROVEDORES[config.ia.provedor]) {
+    // Cota 0: a chave do servidor não é oferecida a ninguém.
+    if (config.ia.chave && config.ia.cotaDiaria > 0 && PROVEDORES[config.ia.provedor]) {
       return { origem: 'servidor', provedor: config.ia.provedor, modelo: config.ia.modelo || PROVEDORES[config.ia.provedor].modeloPadrao, chave: config.ia.chave, baseUrl: config.ia.baseUrl, esforco: '', emissaoAutonoma: false };
     }
     return null;
@@ -66,17 +83,23 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!/^[\w.:/@-]{2,120}$/.test(modelo)) erros.modelo = 'Informe o nome do modelo (ex.: claude-opus-5-6).';
     let baseUrl = '';
     if (String(b.baseUrl || '').trim()) {
-      baseUrl = validarBaseUrl(b.baseUrl, { permitirLocal: config.dev || config.demo });
+      baseUrl = await enderecoDaConta(b.baseUrl);
       if (!baseUrl) erros.baseUrl = 'Endereço inválido: use https:// e um servidor público.';
     } else if (def?.exigeBaseUrl) erros.baseUrl = 'Informe o endereço da API do provedor.';
     const esforco = ESFORCOS.includes(b.esforco) ? b.esforco : '';
     const atual = await db.get('SELECT * FROM ia_config WHERE usuario_id = ?', usuarioId);
     const chaveNova = String(b.chave || '').trim();
     if (chaveNova && (chaveNova.length < 8 || chaveNova.length > 400 || /\s/.test(chaveNova))) erros.chave = 'Chave de API em formato inválido.';
+    else if (chaveNova && !chaveLegivel(chaveNova)) erros.chave = CHAVE_COM_INVISIVEL;
     // A chave guardada só serve para o mesmo provedor (e o mesmo endereço): trocou, precisa de outra.
     const manterChave = !chaveNova && atual?.chave_cifrada && atual.provedor === provedor && (atual.base_url || '') === baseUrl;
     if (!chaveNova && !manterChave) erros.chave = 'Informe a chave de API do provedor.';
     if (Object.keys(erros).length) throw invalido('Confira a configuração do assistente.', erros);
+    // Ligar a emissão autônoma ou apontar o assistente para outro endereço muda quem pode emitir notas e para onde vão os
+    // dados: só com a senha da conta. Uma sessão esquecida aberta não basta.
+    const ligaAutonoma = b.emissaoAutonoma === true && !atual?.emissao_autonoma;
+    const enderecoNovo = !!baseUrl && baseUrl !== (atual?.base_url || '');
+    if (ligaAutonoma || enderecoNovo) await exigirSenhaDaConta(usuarioId, b.senhaConta, ip);
     const chaveCifrada = manterChave ? atual.chave_cifrada : cifrar(chaveNova);
     await db.run(`INSERT INTO ia_config (usuario_id, provedor, modelo, chave_cifrada, base_url, esforco, emissao_autonoma, atualizado_em) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(usuario_id) DO UPDATE SET provedor = excluded.provedor, modelo = excluded.modelo, chave_cifrada = excluded.chave_cifrada, base_url = excluded.base_url,
@@ -84,6 +107,36 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     usuarioId, provedor, modelo, chaveCifrada, baseUrl || null, esforco || null, b.emissaoAutonoma === true ? 1 : 0, agora());
     await auditar(db, { usuarioId, acao: 'ia.configurada', detalhes: { provedor, modelo, emissaoAutonoma: b.emissaoAutonoma === true, chaveNova: !!chaveNova }, ip });
     return await configPublica(usuarioId);
+  }
+
+  async function exigirSenhaDaConta(usuarioId, senha, ip) {
+    const t = await appCtx.auth.titular(usuarioId);
+    // Criada pelo gov.br: não há senha a pedir.
+    if (t?.semSenha ?? (t?.govbr && !t.email)) return;
+    if (!senha) {
+      const pedir = 'Para ligar a emissão autônoma ou trocar o endereço da API, digite a senha da sua conta.';
+      // O app antigo guardado no aparelho não tem o campo (nem manda senhaConta): sem `campos`, a mensagem aparece na tela.
+      if (senha === undefined) throw invalido(`${pedir} Se o campo da senha não aparecer, feche o aplicativo e abra de novo para atualizar.`);
+      throw invalido(pedir, { senhaConta: 'Digite a senha da sua conta.' });
+    }
+    try {
+      await appCtx.auth.reautenticar(usuarioId, senha, ip, 'Senha incorreta. Nada foi alterado.', 'ia');
+    } catch (e) {
+      // 422, e não 401: para a tela, 401 é sessão encerrada.
+      if (e.status !== 401) throw e;
+      throw invalido('Senha incorreta. Nada foi alterado.', { senhaConta: 'Senha incorreta.' });
+    }
+  }
+
+  // Com a chave do servidor, quem paga é o operador: cada conta tem um teto de pedidos por dia (cadastro é aberto).
+  async function consumirCota(usuarioId, cfg) {
+    if (cfg.origem !== 'servidor') return;
+    try {
+      await appCtx.limites.consumir(`ia-cota:${usuarioId}:${hojeBrasilia()}`, config.ia.cotaDiaria, 86_400_000);
+    } catch (e) {
+      if (e.status !== 429) throw e;
+      throw new ErroApp(429, `Você chegou ao limite de hoje do assistente padrão deste servidor (${config.ia.cotaDiaria} pedidos). Para continuar agora, informe a sua própria chave de IA em Assistente › Configurar. Ou volte amanhã.`, { codigo: 'IA_COTA' });
+    }
   }
 
   async function removerConfig(usuarioId, ip = null) {
@@ -99,6 +152,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
 
   async function testarConfig(usuarioId) {
     const c = await exigirConfig(usuarioId);
+    await consumirCota(usuarioId, c);
     const r = await chamar({ ...c, sistemaFixo: 'Você testa a conexão de um aplicativo.', sistemaVariavel: 'Responda apenas: ok', historico: [{ papel: 'usuario', texto: 'Teste de conexão. Responda apenas "ok".' }], ferramentas: [], esforco: '' });
     return { ok: true, resposta: r.texto.slice(0, 200), modelo: r.modeloUsado };
   }
@@ -110,10 +164,11 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (!def) throw invalido('Escolha um provedor.', { provedor: 'Escolha um provedor.' });
     let baseUrl = '';
     if (String(b.baseUrl || '').trim()) {
-      baseUrl = validarBaseUrl(b.baseUrl, { permitirLocal: config.dev || config.demo });
+      baseUrl = await enderecoDaConta(b.baseUrl);
       if (!baseUrl) throw invalido('Endereço inválido: use https:// e um servidor público.', { baseUrl: 'Endereço inválido: use https:// e um servidor público.' });
     } else if (def.exigeBaseUrl) throw invalido('Informe o endereço da API do provedor.', { baseUrl: 'Informe o endereço da API do provedor.' });
     let chave = String(b.chave || '').trim();
+    if (chave && !chaveLegivel(chave)) throw invalido(CHAVE_COM_INVISIVEL, { chave: CHAVE_COM_INVISIVEL });
     if (!chave) {
       const c = await configBruta(usuarioId);
       if (c?.chave && c.provedor === provedor && (c.baseUrl || '') === baseUrl) chave = c.chave;
@@ -179,7 +234,11 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   function vigiar(usuarioId, id) {
     const controle = new AbortController();
     let emCurso = null;
-    const ler = async () => { if ((await db.get('SELECT ocupada_ate FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, id))?.ocupada_ate?.endsWith(PARAR)) controle.abort(); };
+    // Conversa apagada (ou restaurada de um backup) no meio da resposta vale como "Parar": nada mais é executado.
+    const ler = async () => {
+      const r = await db.get('SELECT ocupada_ate FROM ia_conversas WHERE usuario_id = ? AND id = ?', usuarioId, id);
+      if (!r || r.ocupada_ate?.endsWith(PARAR)) controle.abort();
+    };
     const conferir = () => { if (!controle.signal.aborted) emCurso ||= ler().catch(() => {}).finally(() => { emCurso = null; }); return emCurso; }; // falhou: o relógio confere de novo já já
     // Antes de cada ferramenta: leitura nova, feita agora. Sem conseguir ler, não segue (a ferramenta pode ser uma emissão).
     const confirmar = async () => { await emCurso; if (!controle.signal.aborted) await ler(); return !controle.signal.aborted; };
@@ -235,7 +294,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     return { id: r.id, empresaId: n.empresa.id, empresaNome: n.empresa.nome, situacao: r.situacao, rotulo: r.rotulo, valor: r.valor, competencia: r.competencia,
       cliente: t?.tipo && t.tipo !== 'NENHUM' ? `${t.nome} (${formatarDocumento(t.tipo, t.documento)})` : 'Sem tomador identificado',
       servico: r.servico ? `${r.servico.codigo.replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3')} — ${r.servico.descricao}` : null, descricao: n.rascunho?.descricao || '',
-      issRetido: !!n.rascunho?.issRetido,
+      issRetido: !!n.rascunho?.issRetido, versao: n.versao,
       // Rascunho ainda não tem ambiente gravado: vale o da empresa, que é para onde ele vai.
       ambiente: r.ambiente || n.empresa.ambiente, homologacao: (r.ambiente || n.empresa.ambiente) === 'producao_restrita', nNfse: r.nNfse, chaveAcesso: r.chaveAcesso };
   }
@@ -278,8 +337,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
       }
     }
     // Todas as notas citadas numa consulta só, e apenas as desta conta.
-    const notas = new Map();
-    for (const n of await repo.notasDaConta(usuarioId, [...itens.flatMap((it) => it.notas || []), ...c.pendentes.map((x) => x.notaId)])) notas.set(n.id, await notaParaTela(n));
+    const notas = new Map(); const confirmacoes = new Map();
+    for (const n of await repo.notasDaConta(usuarioId, [...itens.flatMap((it) => it.notas || []), ...c.pendentes.map((x) => x.notaId)])) {
+      notas.set(n.id, await notaParaTela(n));
+      if (n.rascunho && c.pendentes.some((x) => x.notaId === n.id)) {
+        const empresa = await repo.prestadorDoUsuarioPorId(usuarioId, n.empresa.id);
+        if (empresa) confirmacoes.set(n.id, { linhas: linhasDaConfirmacao(empresa, n.rascunho), substitui: avisoDeSubstituicao(n.rascunho) });
+      }
+    }
     const ultimo = itens.at(-1);
     for (const it of itens) {
       if (it.tipo !== 'assistente') continue;
@@ -293,7 +358,9 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     // `respondendo`: o app mostra o andamento no lugar deste aviso (que serve às versões ainda guardadas nos aparelhos).
     if (c.ocupada) itens.push({ tipo: 'aviso', respondendo: true, texto: 'O assistente ainda está respondendo nesta conversa. Abra de novo em instantes.' });
     else if (c.aberta && !terminada(c.historico)) itens.push({ tipo: 'aviso', texto: 'Esta resposta parou antes de terminar. O que já foi feito aparece acima: confira em Notas antes de repetir o pedido.' });
-    const pendentes = c.pendentes.map((x) => notas.get(x.notaId)).filter((n) => n && ['rascunho', 'rejeitada'].includes(n.situacao));
+    // O cartão leva a revisão do que mostra. Nota alterada depois do pedido: o cartão avisa e não deixa emitir.
+    const pendentes = c.pendentes.map((x) => { const n = notas.get(x.notaId); return n && { ...n, ...confirmacoes.get(x.notaId), revisao: x.revisao, avisos: x.avisos || [], mudou: n.versao !== x.versao }; })
+      .filter((n) => n && ['rascunho', 'rejeitada'].includes(n.situacao));
     const p = c.prestadorId ? await repo.prestadorDoUsuarioPorId(usuarioId, c.prestadorId) : null;
     return { id: c.id, titulo: c.titulo, empresaId: c.prestadorId || null, empresaNome: p?.nome || null, empresaRemovida: !!c.prestadorId && !p,
       atualizadoEm: c.atualizadoEm, respondendo: !!c.aberta && !!c.ocupada, itens, pendentes };
@@ -318,6 +385,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     const empresaAtual = c.prestadorId ? await repo.prestadorDoUsuarioPorId(usuario.id, c.prestadorId) : null;
     if (c.prestadorId && !empresaAtual) throw new ErroApp(409, 'A empresa desta conversa não está mais na sua conta. Comece uma nova conversa.', { codigo: 'CONVERSA_SEM_EMPRESA' });
     if (c.prestadorId && c.prestadorId !== (empresa?.id || null)) throw new ErroApp(409, `Esta conversa é da empresa ${empresaAtual.nome}. Abra essa empresa para continuar, ou comece uma nova conversa.`, { codigo: 'CONVERSA_DE_OUTRA_EMPRESA', empresaId: empresaAtual.id });
+    await consumirCota(usuario.id, cfg);
     const liberar = await reservar(usuario.id, c);
     const vigia = vigiar(usuario.id, c.id);
     // Cada passo fica gravado assim que acontece: se a função cair ou o tempo acabar, a conversa mostra o que já foi feito
@@ -358,7 +426,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
             avisar(ev.tipo === 'preparando' ? { tipo: 'preparando', texto: passoAgora(ev.nome) } : ev);
           };
           const r = await chamar({ ...cfg, esforco: cfg.esforco || esforcoPadrao(cfg.provedor), sistemaFixo: SISTEMA_FIXO, sistemaVariavel, contextoNasMensagens: true, log,
-            prazoMs: Math.max(1, fim - Date.now()), historico: recortar(c.historico, MAX_HISTORICO_ENVIADO), ferramentas: DEFINICOES, sinal: vigia.sinal, ...(aoEvento ? { aoEvento: acompanhar } : {}) });
+            prazoMs: Math.max(1, fim - Date.now()), historico: paraEnviar(c.historico), ferramentas: DEFINICOES, sinal: vigia.sinal, ...(aoEvento ? { aoEvento: acompanhar } : {}) });
           const entrada = { papel: 'assistente', texto: r.texto, chamadas: r.chamadas.map(({ argsInvalidos, ...x }) => x), nativo: r.nativo || undefined, modelo: r.modeloUsado, em: agora() }; // eslint-disable-line no-unused-vars
           if (r.fim === 'recusa' && !r.texto) entrada.texto = 'O provedor de IA recusou responder a este pedido. Reformule ou tente outro modelo.';
           if (r.fim === 'limite' && !r.chamadas.length) entrada.texto = `${r.texto}\n\n(A resposta foi cortada antes de terminar. Peça para continuar.)`.trim();
@@ -369,10 +437,13 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
           for (const ch of r.chamadas) {
             // "Parar" no meio de uma rodada: a ferramenta em curso termina (pode ser um envio à Receita); as seguintes não começam.
             const parada = !(await vigia.confirmar());
+            // Perto do prazo, nenhuma ferramenta começa: a plataforma poderia encerrar a função no meio de um envio.
+            const semTempo = !parada && fim - Date.now() < Math.min(MINIMO_ETAPA_MS, prazoMs / 10);
             const empresaNome = await nomeDaOutra(ch.args?.empresaId);
             const identificacao = { id: `${etapa}:${ch.id}`, ...(empresaNome ? { empresa: empresaNome } : {}) };
-            if (!parada) avisar({ tipo: 'passo', estado: 'fazendo', ...identificacao, texto: passoAgora(ch.nome, ch.args) });
+            if (!parada && !semTempo) avisar({ tipo: 'passo', estado: 'fazendo', ...identificacao, texto: passoAgora(ch.nome, ch.args) });
             const res = parada ? { erro: true, conteudo: JSON.stringify({ erro: 'Não foi feita: o usuário interrompeu antes de ela começar.' }) }
+              : semTempo ? { erro: true, conteudo: JSON.stringify({ erro: 'Não foi feita: o tempo desta resposta acabou antes de ela começar. Faça na próxima mensagem, se o usuário pedir para continuar.' }) }
               : ch.argsInvalidos ? { erro: true, conteudo: JSON.stringify({ erro: 'Argumentos em JSON inválido. Envie de novo.' }) }
                 : await executar(ch.nome, ch.args);
             const passo = res.passo || passoFeito(ch.nome, ch.args, res.conteudo, res.erro);
@@ -401,11 +472,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   }
 
   // O usuário tocou em "Emitir agora" (ou em "Não emitir") no cartão de uma nota preparada pelo assistente.
-  async function decidirEmissao({ usuario, conversaId, notaId, emitir, ip, limites }) {
+  // `revisao`: a identificação do que o cartão mostrava. O toque só vale para aquilo.
+  async function decidirEmissao({ usuario, conversaId, notaId, revisao, emitir, ip, limites }) {
     const c = await conversaBruta(usuario.id, conversaId);
     if (!c) throw naoEncontrado('Conversa');
     const pedido = c.pendentes.find((x) => x.notaId === String(notaId || ''));
     if (!pedido) throw new ErroApp(409, 'Esta nota não está aguardando confirmação nesta conversa.');
+    // Cartão antigo (outra aba, outro aparelho, versão anterior do app): a nota mudou depois, e a pessoa não viu a nova.
+    if (emitir && revisao !== pedido.revisao) throw new ErroApp(409, 'A nota mudou depois que este resumo apareceu. Nada foi emitido: confira o resumo novo e toque de novo.', { codigo: 'RESUMO_ANTIGO' });
     const liberar = await reservar(usuario.id, c);
     try {
       const p = await repo.prestadorDoUsuarioPorId(usuario.id, pedido.empresaId);
@@ -423,12 +497,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
         await guardar(usuario.id, c);
         resultado = await emitirConfirmada({ app: appCtx, usuario, ip }, p, pedido.notaId, { versao: pedido.versao, revisao: pedido.revisao });
         const n = resultado.nota;
-        const descricao = resultado.situacao === 'emitida'
+        const jaSaiu = resultado.jaEstava ? ' Ela já tinha sido enviada por outro caminho; nada foi enviado de novo.' : '';
+        const descricao = resultado.situacao === 'cancelada' ? 'CANCELADA: esta nota já tinha sido emitida e cancelada. Nada foi enviado.' : resultado.situacao === 'emitida'
           ? `EMITIDA: NFS-e nº ${n?.numeroNfse || '?'}, chave de acesso ${n?.chaveAcesso || '?'}${n?.consultaPublica ? `, consulta pública ${n.consultaPublica}` : ''}.`
           : resultado.situacao === 'rejeitada' ? `REJEITADA pela Receita: ${JSON.stringify(n?.errosDaReceita || [])}. Nenhuma nota foi emitida.`
-            : resultado.situacao === 'pendente' ? 'PENDENTE: a Receita não confirmou ainda. Não reenvie; use verificar_nota.'
+            : ['pendente', 'enviando'].includes(resultado.situacao) ? 'PENDENTE: a Receita não confirmou ainda. Não reenvie; use verificar_nota.'
               : `NÃO ENVIADA: ${resultado.mensagem || ''}`;
-        const tela = resultado.situacao === 'emitida' ? `Você confirmou e a NFS-e nº ${n?.numeroNfse || '?'} foi emitida.`
+        const tela = resultado.jaEstava ? telaJaEstava(resultado.situacao, n)
+          : resultado.situacao === 'emitida' ? `Você confirmou e a NFS-e nº ${n?.numeroNfse || '?'} foi emitida.`
           : resultado.situacao === 'rejeitada' ? 'Você confirmou, mas a Receita rejeitou a nota. Nenhuma nota foi emitida; peça ao assistente para corrigir.'
             : resultado.situacao === 'pendente' ? 'Você confirmou; a Receita ainda não respondeu. Não emita de novo: peça ao assistente para verificar a situação.'
               : `Você confirmou, mas a nota não foi enviada: ${resultado.mensagem || ''}`;
@@ -448,6 +524,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     if (lista.length > MAX_REVISAO) throw invalido(`Revise no máximo ${MAX_REVISAO} empresas por vez.`);
     const empresas = lista.map(paraRevisao);
     const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    await consumirCota(usuarioId, cfg);
     const r = await chamar({ ...cfg, sistemaFixo: SISTEMA_REVISAO, sistemaVariavel: `Hoje (Brasília): ${hoje}. Empresas a revisar: ${empresas.length}.`,
       historico: [{ papel: 'usuario', texto: `Revise os cadastros abaixo e responda só com o JSON pedido.\n\n<cadastros>\n${JSON.stringify(empresas)}\n</cadastros>` }],
       ferramentas: [], esforco: cfg.esforco || '' });
@@ -461,6 +538,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   // Uma chamada sem ferramentas, com a IA configurada na conta. Sem IA configurada: erro IA_NAO_CONFIGURADA.
   async function gerarTexto(usuarioId, { sistema, contexto = '', texto }) {
     const cfg = await exigirConfig(usuarioId);
+    await consumirCota(usuarioId, cfg);
     const r = await chamar({ ...cfg, sistemaFixo: sistema, sistemaVariavel: contexto, historico: [{ papel: 'usuario', texto }], ferramentas: [], esforco: cfg.esforco || '', log });
     return { texto: r.texto || '', modelo: r.modeloUsado || cfg.modelo, provedorNome: PROVEDORES[cfg.provedor]?.nome || cfg.provedor };
   }
@@ -469,6 +547,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     configPublica, salvarConfig, removerConfig, testarConfig, modelosDisponiveis, trocarModelo, criarConversa, parar, abertura, listarConversas, removerConversa, enviarMensagem, decidirEmissao, revisarEmpresas, gerarTexto,
     conversa: async (usuarioId, id) => { const c = await conversaBruta(usuarioId, id); if (!c) throw naoEncontrado('Conversa'); return await visao(usuarioId, { ...c, aberta: true }); },
   };
+}
+
+// O pedido de emissão encontrou a nota já enviada por outro caminho (a tela de Revisão, outro aparelho).
+function telaJaEstava(situacao, n) {
+  if (situacao === 'emitida') return `Esta nota já tinha sido emitida (NFS-e nº ${n?.numeroNfse || '?'}). Nada foi enviado de novo.`;
+  if (situacao === 'cancelada') return 'Esta nota já tinha sido emitida e depois cancelada. Nada foi enviado.';
+  if (situacao === 'enviando') return 'Esta nota já está sendo enviada à Receita. Não emita de novo: confira em Notas.';
+  return 'Esta nota já está com a Receita, que ainda não respondeu. Não emita de novo: peça ao assistente para verificar.';
 }
 
 // Raciocínio guardado com a resposta (resumido pela Anthropic; inteiro em alguns dos outros provedores), só para a tela.
@@ -588,4 +674,46 @@ export function recortar(historico, maximo) {
   let inicio = historico.length - maximo;
   while (inicio < historico.length && historico[inicio].papel !== 'usuario') inicio++;
   return inicio < historico.length ? historico.slice(inicio) : historico.slice(-1);
+}
+
+// Quanto a entrada pesa no pedido ao modelo, em caracteres (aproximado). Arquivos contam à parte.
+function tamanho(m) {
+  if (m.papel === 'ferramentas') return m.resultados.reduce((s, r) => s + String(r.conteudo || '').length, 0);
+  if (m.nativo) return JSON.stringify(m.nativo).length;
+  return String(m.texto || '').length + String(m.contexto || '').length + (m.chamadas?.length ? JSON.stringify(m.chamadas).length : 0);
+}
+
+// O histórico como vai ao modelo: os arquivos antigos viram um marcador e, se ainda for grande demais, o começo sai.
+// Os cortes andam em blocos, para o começo da conversa não mudar a cada mensagem (cache de prompt). O guardado não muda.
+export function paraEnviar(historico, { entradas = MAX_HISTORICO_ENVIADO, anexos = MAX_ANEXOS_ENVIADOS, caracteres = MAX_CARACTERES_ENVIADOS } = {}) {
+  let lista = recortar(historico, entradas);
+  const ultima = lista.findLastIndex((m) => m.papel === 'usuario');
+  let usado = 0;
+  const enxuta = [...lista];
+  for (let i = lista.length - 1; i >= 0; i--) {
+    if (!lista[i].anexos?.length) continue;
+    enxuta[i] = { ...lista[i], anexos: [...lista[i].anexos] };
+    for (let j = enxuta[i].anexos.length - 1; j >= 0; j--) {
+      const a = enxuta[i].anexos[j];
+      usado += String(a.texto || '').length;
+      if (i !== ultima && usado > anexos) enxuta[i].anexos[j] = { ...a, texto: ANEXO_OMITIDO };
+    }
+  }
+  lista = enxuta;
+  const pesos = lista.map((m) => tamanho(m) + (m.anexos || []).reduce((s, a) => s + String(a.texto || '').length, 0));
+  const total = pesos.reduce((s, p) => s + p, 0);
+  if (total <= caracteres || ultima < 0) return lista;
+  const bloco = Math.ceil(caracteres / 2);
+  const sair = Math.ceil((total - caracteres) / bloco) * bloco;
+  let inicio = 0;
+  for (let fora = 0; inicio < ultima && (fora < sair || lista[inicio].papel !== 'usuario'); inicio++) fora += pesos[inicio];
+  if (!inicio) return lista;
+  const corte = lista.slice(inicio);
+  // Se o contexto completo do emissor saiu junto, ele volta na primeira mensagem que ficou.
+  const i = corte.findIndex((m) => m.papel === 'usuario' && m.contexto);
+  if (i >= 0 && corte[i].contextoResumido) {
+    const completo = lista.slice(0, inicio).findLast((m) => m.papel === 'usuario' && m.contexto && !m.contextoResumido);
+    if (completo) corte[i] = { ...corte[i], contexto: `${completo.contexto}\n\n${corte[i].contexto}` };
+  }
+  return corte;
 }

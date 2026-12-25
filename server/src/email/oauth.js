@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { agora } from '../db/banco.js';
 import { cifrar, decifrar } from '../security/cripto.js';
 import { ErroApp } from '../util/erros.js';
-import { montarMensagem, enderecoValido } from '../security/smtp.js';
+import { montarMensagem, enderecoValido, MSG_ENVIO_INCERTO } from '../security/smtp.js';
 
 const VALIDADE_FLUXO_MS = 10 * 60_000;
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
@@ -67,12 +67,15 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
   // Access tokens em memória (por refresh token), até 1 min antes de vencer.
   const cache = new Map();
 
-  async function chamarJson(url, opcoes, rotulo) {
+  // `envio`: o pedido é o envio do e-mail; sem resposta, ele pode ter saído (não mandar "tente de novo").
+  async function chamarJson(url, opcoes, rotulo, { envio = false } = {}) {
     let r;
-    try { r = await buscar(url, { redirect: 'error', signal: AbortSignal.timeout(20_000), ...opcoes }); } catch {
+    try { r = await buscar(url, { redirect: 'error', signal: AbortSignal.timeout(envio ? 60_000 : 20_000), ...opcoes }); } catch {
+      if (envio) throw new ErroApp(502, MSG_ENVIO_INCERTO, { codigo: 'EMAIL_INCERTO' });
       throw new ErroApp(502, `Sem resposta do ${rotulo}. Tente de novo em instantes.`, { codigo: 'EMAIL_FALHOU' });
     }
-    const texto = await r.text();
+    // Conexão cortada no meio da resposta: o status já diz o que aconteceu.
+    const texto = await r.text().catch(() => '');
     let corpo = null;
     try { corpo = texto ? JSON.parse(texto) : null; } catch { corpo = null; }
     return { status: r.status, ok: r.ok, corpo };
@@ -142,7 +145,14 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
     const def = PROVEDORES_OAUTH[cfg.tipo];
     const r = await pedirToken(cfg.tipo, { grant_type: 'refresh_token', refresh_token: cfg.refreshToken, ...(credencialDe(cfg.tipo) === 'microsoft' ? { scope: def.escopos.join(' ') } : {}) });
     if (!r.ok || !r.corpo?.access_token) {
-      if (r.status === 400 || r.status === 401) throw erroReconectar(cfg.tipo, r.corpo?.error || '');
+      // Só estes dizem que a autorização da pessoa acabou. Segredo do app vencido ou errado é problema do servidor:
+      // entrar de novo não resolve, e quem cuida do servidor precisa ficar sabendo.
+      const codigo = String(r.corpo?.error || '');
+      if (['invalid_grant', 'interaction_required', 'consent_required'].includes(codigo)) throw erroReconectar(cfg.tipo, codigo);
+      if (['invalid_client', 'unauthorized_client'].includes(codigo)) {
+        console.error(`Login da ${def.nome} recusou as credenciais do app (${codigo}): confira o client secret no servidor.`);
+        throw new ErroApp(502, `A ligação deste servidor com a ${def.nome} está com problema (${codigo}). Entrar de novo não resolve: avise o responsável pelo app.`, { codigo: 'EMAIL_OAUTH_INDISPONIVEL' });
+      }
       throw new ErroApp(502, `O login da ${def.nome} não respondeu agora. Tente de novo em instantes.`, { codigo: 'EMAIL_FALHOU' });
     }
     const novo = r.corpo.refresh_token && r.corpo.refresh_token !== cfg.refreshToken ? r.corpo.refresh_token : null;
@@ -155,31 +165,44 @@ export function criarOAuthEmail({ db, credenciais = {}, fetch: buscar = globalTh
   // aoRenovar: guarda o refresh token novo ANTES de enviar (se o envio falhar, o antigo já não vale mais).
   async function enviar(cfg, m, { aoRenovar } = {}) {
     if (!disponivel(cfg.tipo)) throw new ErroApp(409, `O envio pela conta ${PROVEDORES_OAUTH[cfg.tipo]?.nome || ''} foi desativado neste servidor. Configure outro e-mail em Conta › E-mail para enviar notas.`, { codigo: 'EMAIL_OAUTH_INDISPONIVEL' });
-    const { accessToken, refreshToken } = await acesso(cfg);
-    if (refreshToken) await aoRenovar?.(refreshToken);
+    let atual = cfg;
+    const token = async (opcoes) => {
+      const t = await acesso(atual, opcoes);
+      if (t.refreshToken) {
+        await aoRenovar?.(t.refreshToken, atual.refreshToken);
+        atual = { ...atual, refreshToken: t.refreshToken };
+      }
+      return t.accessToken;
+    };
+    let r = await transmitir(cfg, m, await token());
+    // Token cancelado antes do prazo: com 401 nada foi enviado, então renova e repete uma vez só.
+    if (r.status === 401) r = await transmitir(cfg, m, await token({ renovar: true }));
+    if (!r.ok) throw erroApi(cfg.tipo, r);
+    return { ok: true };
+  }
+
+  async function transmitir(cfg, m, accessToken) {
     const autorizacao = { Authorization: `Bearer ${accessToken}` };
     if (cfg.tipo === 'google') {
       const raw = Buffer.from(montarMensagem({ de: cfg.conta, nomeRemetente: m.nomeRemetente, para: m.para, cco: m.cco, responderPara: m.responderPara,
         assunto: m.assunto, texto: m.texto, anexos: m.anexos })).toString('base64url');
-      const r = await chamarJson('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { ...autorizacao, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw }) }, 'Gmail');
-      if (!r.ok) throw erroApi('google', r);
-    } else {
-      const quem = (lista) => lista.map((address) => ({ emailAddress: { address } }));
-      const message = {
-        subject: m.assunto, body: { contentType: 'Text', content: m.texto }, toRecipients: quem(m.para), bccRecipients: quem(m.cco || []),
-        ...(m.responderPara ? { replyTo: quem([m.responderPara]) } : {}),
-        attachments: (m.anexos || []).map((a) => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: a.nome, contentType: a.tipo, contentBytes: Buffer.from(a.conteudo).toString('base64') })),
-      };
-      const r = await chamarJson('https://graph.microsoft.com/v1.0/me/sendMail', { method: 'POST', headers: { ...autorizacao, 'Content-Type': 'application/json' }, body: JSON.stringify({ message, saveToSentItems: true }) }, 'Microsoft Graph');
-      if (!r.ok) throw erroApi('microsoft', r);
+      return await chamarJson('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { ...autorizacao, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw }) }, 'Gmail', { envio: true });
     }
-    return { ok: true };
+    const quem = (lista) => lista.map((address) => ({ emailAddress: { address } }));
+    const message = {
+      subject: m.assunto, body: { contentType: 'Text', content: m.texto }, toRecipients: quem(m.para), bccRecipients: quem(m.cco || []),
+      ...(m.responderPara ? { replyTo: quem([m.responderPara]) } : {}),
+      attachments: (m.anexos || []).map((a) => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: a.nome, contentType: a.tipo, contentBytes: Buffer.from(a.conteudo).toString('base64') })),
+    };
+    return await chamarJson('https://graph.microsoft.com/v1.0/me/sendMail', { method: 'POST', headers: { ...autorizacao, 'Content-Type': 'application/json' }, body: JSON.stringify({ message, saveToSentItems: true }) }, 'Microsoft Graph', { envio: true });
   }
 
   function erroApi(provedor, r) {
     const nome = PROVEDORES_OAUTH[provedor].nome;
     const detalhe = String(r.corpo?.error?.message || r.corpo?.error_description || r.corpo?.error?.code || '').slice(0, 200);
     if (r.status === 401) return erroReconectar(provedor);
+    // Gateway sem resposta do serviço atrás dele: o pedido pode ter sido atendido.
+    if (r.status === 502 || r.status === 504) return new ErroApp(502, MSG_ENVIO_INCERTO, { codigo: 'EMAIL_INCERTO' });
     const codigoMs = r.corpo?.error?.code;
     const mensagem = codigoMs === 'MailboxNotEnabledForRESTAPI' || codigoMs === 'MailboxNotHostedInExchangeOnline'
       ? 'Esta conta Microsoft não tem caixa de e-mail no Exchange Online (Microsoft 365 ou Outlook.com), então não pode enviar por aqui.'

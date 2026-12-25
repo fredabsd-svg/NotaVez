@@ -2,8 +2,7 @@
 // Tributação fixa: sem alíquota (E0600), sem retenção (E0583), sem tributos
 // federais (E0676), sem pTotTribSN (E0710) → indTotTrib = 0; regEspTrib = 0 (E0174).
 import { validarComum } from './comum.js';
-import { inicioObrigatoriedade } from '../ibscbs.js';
-import { FIM_REGRAS_2026, AVISO_SIMPLES_SEM_IBSCBS } from './vigencia.js';
+import { FIM_REGRAS_2026 } from './vigencia.js';
 
 // Limite de receita bruta do MEI por ano-calendário; no ano de abertura, o valor por mês de atividade (fração conta como mês).
 // 2026: LC 123/2006, art. 18-A, §§ 1º e 2º (gov.br/memp, conferido em 11/11/2026). 2027: LC 238/2026, art. 2º (Planalto, conferido em
@@ -27,8 +26,6 @@ export const pacote = {
   regTrib: () => ({ opSimpNac: '2', regEspTrib: '0' }),
   tributacao: () => ({ tribISSQN: '1', tpRetISSQN: '1', totTrib: { indTotTrib: '0' } }),
   exigencias: () => ({ retencaoPermitida: false, aliquota: { modo: 'proibida', regra: 'E0600', motivo: 'MEI não informa alíquota: o ISS é pago no DAS.' } }),
-
-  avisos: ({ nota }) => (nota.competencia >= inicioObrigatoriedade(nota.cTribNac, { simples: true }) ? [AVISO_SIMPLES_SEM_IBSCBS] : []),
 
   validar(ctx) {
     const e = validarComum(ctx);

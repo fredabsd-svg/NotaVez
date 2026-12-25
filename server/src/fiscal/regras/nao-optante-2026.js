@@ -10,8 +10,9 @@
 // Total aprox.:   pTotTrib (federal/estadual/municipal) — indTotTrib e pTotTribSN são
 //                 proibidos para não optante (E0713).
 // IBS/CBS:        grupo informado sempre (permitido desde 01/01/2026, E0850; exigido pelo
-//                 Ato Conjunto RFB/CGIBS nº 4/2026, alterado pelo nº 7/2026: 01/10/2026 em geral,
+//                 Ato Conjunto RFB/CGIBS nº 4/2026, alterado pelos nº 7 e 27/2026: 01/10/2026 em geral,
 //                 01/01/2027 ou 01/03/2027 em alguns serviços — ver inicioObrigatoriedade).
+//                 Competência anterior a 2026: o grupo não vai (a Receita o recusa, E0850).
 import { validarComum, tomadorIdentificado, percentual, arredondarBancario } from './comum.js';
 import { retencoes, camposRetencao, validarRetencoes, totalRetido } from './retencoes.js';
 import { resolverIbsCbs } from '../ibscbs.js';
@@ -28,6 +29,9 @@ export const CSTS_PIS_COFINS = {
 };
 
 export { tipoRetencaoPisCofins } from './retencoes.js';
+
+// Nota emitida em atraso, de serviço prestado antes de 2026: sem grupo IBS/CBS (E0850).
+const temIbsCbs = (nota) => !(nota.competencia < '2026-01-01');
 
 function pisCofins(prestador, nota) {
   const cst = String(prestador.cstPisCofins || '01');
@@ -93,7 +97,7 @@ export const pacote = {
     };
   },
 
-  ibscbs: (ctx) => resolverIbsCbs(ctx.nota).grupo,
+  ibscbs: (ctx) => (temIbsCbs(ctx.nota) ? resolverIbsCbs(ctx.nota).grupo : null),
 
   exigencias(ctx) {
     const pc = pisCofins(ctx.prestador, ctx.nota);
@@ -104,7 +108,7 @@ export const pacote = {
       aliquota: exigenciaAliquota(ctx),
       pisCofins: { cst: pc.CST, descricao: CSTS_PIS_COFINS[pc.CST] || pc.CST, vPis: pc.vPis ?? null, vCofins: pc.vCofins ?? null },
       retencoesFederais: retidos,
-      ibscbs: resolverIbsCbs(ctx.nota),
+      ...(temIbsCbs(ctx.nota) ? { ibscbs: resolverIbsCbs(ctx.nota) } : {}),
     };
   },
 
@@ -144,7 +148,7 @@ export const pacote = {
     validarRetencoes(nota, add);
 
     // IBS/CBS
-    for (const x of resolverIbsCbs(nota).erros) e.push(x);
+    if (temIbsCbs(nota)) for (const x of resolverIbsCbs(nota).erros) e.push(x);
 
     return e;
   },

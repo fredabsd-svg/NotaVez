@@ -68,6 +68,8 @@ export function criarGovBr(db, { clientId, clientSecret, redirectUri, base = BAS
         response_type: 'code', client_id: clientId, scope: 'openid email profile', redirect_uri: redirectUri,
         nonce, state, code_challenge: b64url(createHash('sha256').update(verificador).digest()), code_challenge_method: 'S256',
       });
+      // Excluir a conta pede a senha do gov.br de novo (OpenID Connect): a sessão aberta no navegador não basta.
+      if (modo === 'excluir') qs.set('prompt', 'login');
       return { token, url: `${raiz}/authorize?${qs}` };
     },
 
@@ -95,6 +97,8 @@ export function criarGovBr(db, { clientId, clientSecret, redirectUri, base = BAS
       return {
         modo: fluxo.modo, usuarioId: fluxo.usuario_id,
         cpf: String(claims.sub), nome: claims.social_name || claims.name || null,
+        // Quando a pessoa se autenticou, em segundos (null se o gov.br não informar).
+        autenticadoEm: Number(claims.auth_time) > 0 ? (Number(claims.auth_time) > 1e12 ? Number(claims.auth_time) / 1000 : Number(claims.auth_time)) : null,
         email: claims.email || null, emailVerificado: claims.email_verified === true || claims.email_verified === 'true',
       };
     },

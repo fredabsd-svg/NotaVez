@@ -24,6 +24,8 @@
       --btn-altura: 52px; --icone: 44px; --numero: 36px;
       color-scheme: light dark;
     }
+    /* Antes do @media: depois dele, esconderia a logo também no tema escuro. */
+    .logo-escura { display: none; }
     @media (prefers-color-scheme: dark) {
       :root {
         --azul: #58a6ff; --azul-escuro: #8ec0f7; --azul-claro: #10243a;
@@ -41,7 +43,6 @@
     .pular { position: absolute; left: -999px; }
     .pular:focus { left: var(--e3); top: var(--e3); background: var(--cartao); padding: var(--e2); z-index: 9; }
     .largura { max-width: 1120px; margin: 0 auto; padding: 0 var(--e3); }
-    .logo-escura { display: none; }
 
     header { padding: var(--e3) 0; border-bottom: 1px solid var(--borda); }
     header .largura { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); }
@@ -128,7 +129,7 @@
         <p>App instalável para emitir a <strong>NFS-e do Padrão Nacional</strong> em poucos toques. Feito para MEI e pequenas empresas: ME/EPP do Simples, Lucro Presumido e Lucro Real.</p>
         <div class="acoes">
           <a class="btn btn-primario" href="#experimentar">Experimentar a demonstração</a>
-          <a class="btn btn-secundario" href="https://github.com/fredabsd-svg/nota-sem-stress">Ver o código no GitHub</a>
+          <a class="btn btn-secundario" href="https://github.com/fredabsd-svg/NotaVez">Ver o código no GitHub</a>
         </div>
       </div>
       <div class="vitrine">
@@ -227,13 +228,13 @@
           <strong>Situação atual:</strong> o servidor sobe em <strong>produção</strong> e foi feito para o escritório que atende as empresas por <strong>procuração eletrônica</strong>. Os testes automatizados rodam contra uma Receita <strong>simulada</strong>; a integração ainda não foi exercitada contra a Receita real: comece pela consulta de leitura ("Conferir todas na Receita") e acompanhe a primeira nota de cada regime.
         </div>
         <p>Requisito: Node.js 22.13 ou mais recente.</p>
-<pre><code>git clone https://github.com/fredabsd-svg/nota-sem-stress.git
-cd nota-sem-stress/server
+<pre><code>git clone https://github.com/fredabsd-svg/NotaVez.git
+cd NotaVez/server
 npm install
 npm run demo   <span class="c"># http://localhost:8080 com a Receita SIMULADA</span>
-npm test       <span class="c"># 38 testes</span></code></pre>
+npm test       <span class="c"># testes com a Receita simulada</span></code></pre>
         <p>O terminal mostra um CNPJ e um certificado fictícios. Uma faixa fixa no topo avisa que nenhuma nota real é emitida.</p>
-        <p><a href="https://github.com/fredabsd-svg/nota-sem-stress/blob/main/docs/01-requisitos-oficiais.md">Requisitos oficiais</a> · <a href="https://github.com/fredabsd-svg/nota-sem-stress/blob/main/docs/02-fluxo-e-prototipo.md">Todas as telas</a> · <a href="https://github.com/fredabsd-svg/nota-sem-stress/blob/main/docs/05-testes-homologacao.md">Testes e homologação</a> · <a href="https://github.com/fredabsd-svg/nota-sem-stress/blob/main/docs/06-plano-apps-nativos.md">Plano para as lojas</a></p>
+        <p><a href="https://github.com/fredabsd-svg/NotaVez/blob/main/docs/01-requisitos-oficiais.md">Requisitos oficiais</a> · <a href="https://github.com/fredabsd-svg/NotaVez/blob/main/docs/02-fluxo-e-prototipo.md">Todas as telas</a> · <a href="https://github.com/fredabsd-svg/NotaVez/blob/main/docs/05-testes-homologacao.md">Testes e homologação</a> · <a href="https://github.com/fredabsd-svg/NotaVez/blob/main/docs/06-plano-apps-nativos.md">Plano para as lojas</a></p>
       </div>
     </section>
   </main>
