@@ -19,7 +19,7 @@ import { lerServico } from '../routes/servicos.js';
 
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const LIMITE_LISTA = 40;
-const EMPRESAS_POR_PAGINA = 50;  // cabe no resultado que o modelo recebe (24.000 caracteres)
+const EMPRESAS_POR_PAGINA = 35;  // cabe no resultado que o modelo recebe (24.000 caracteres), mesmo com todas com aviso
 const MAX_VARREDURA = 5000;      // notas lidas numa busca ou soma
 const MAX_AGUARDANDO = 30;       // notas com o botão "Emitir agora" na mesma conversa (mesmo teto por minuto da emissão)
 
@@ -223,12 +223,12 @@ export function criarFerramentas(ctx) {
       return {
         total: lista.length, totalNaConta: todas.length, pagina, paginas,
         empresas: lista.slice((pagina - 1) * EMPRESAS_POR_PAGINA, pagina * EMPRESAS_POR_PAGINA).map((e) => ({
-          id: e.id, nome: e.nome, cnpj: formatarDocumento(e.tipoDocumento, e.documento), regime: regimeDescricao(e),
+          id: e.id, nome: e.nome ? String(e.nome).slice(0, 100) : e.nome, cnpj: formatarDocumento(e.tipoDocumento, e.documento), regime: regimeDescricao(e),
           municipio: municipio(e.municipioIbge) ? `${municipio(e.municipioIbge).nome}/${municipio(e.municipioIbge).uf}` : null,
           ambiente: e.ambiente, porProcuracao: !!e.usaProcuracao, certificadoValidoAte: e.certificadoValidoAte,
           rascunhos: e.rascunhos, pendentes: e.pendentes, rejeitadas: e.rejeitadas, emitidasNoMes: e.emitidasNoMes,
           certificadoNfeValidoAte: e.certificadoNfeValidoAte || undefined, aberta: e.id === empresaPadrao?.id,
-          receitaRecusou: e.consultaRecusadaMotivo ? String(e.consultaRecusadaMotivo).slice(0, 120) : undefined,
+          receitaRecusou: e.consultaRecusadaMotivo ? String(e.consultaRecusadaMotivo).slice(0, 80) : undefined,
         })),
       };
     },
@@ -465,7 +465,12 @@ export function criarFerramentas(ctx) {
         const i = pendentes.findIndex((x) => x.notaId === n.id);
         const pedido = { notaId: n.id, empresaId: p.id, versao: v.versao, revisao: v.revisao, pedidoEm: new Date().toISOString(), avisos: (v.avisos || []).slice(0, 5) };
         if (i >= 0) pendentes[i] = pedido; else pendentes.push(pedido);
-        // Nada de tirar as mais antigas: a pessoa foi avisada de que elas têm o botão.
+        // Nada de tirar as mais antigas: a pessoa foi avisada de que elas têm o botão. Só sai da fila o que já não tem cartão
+        // (emitida por outra tela ou descartada), senão as vagas acabam para sempre nesta conversa.
+        if (i < 0 && pendentes.length > MAX_AGUARDANDO) {
+          const comCartao = new Set((await repo.notasDaConta(usuario.id, pendentes.map((x) => x.notaId))).filter((x) => ['rascunho', 'rejeitada'].includes(x.situacao)).map((x) => x.id));
+          pendentes.splice(0, pendentes.length, ...pendentes.filter((x) => comCartao.has(x.notaId)));
+        }
         if (i < 0 && pendentes.length > MAX_AGUARDANDO) {
           pendentes.pop();
           return { situacao: 'nao_enviada', mensagem: `Já há ${MAX_AGUARDANDO} notas esperando a confirmação nesta conversa. Esta continua como rascunho, sem o botão "Emitir agora". Diga isso ao usuário: depois de confirmar as outras, ele pode pedir esta de novo.`, nota: await notaCurta(repo, p, n) };
@@ -602,7 +607,7 @@ export function criarFerramentas(ctx) {
       // Soma de só uma parte não pode parecer total: o número vai para o fechamento.
       if (lista.length > MAX_VARREDURA) {
         if (!competencia) throw invalido(`São mais de ${MAX_VARREDURA} notas tomadas. Peça um mês (competencia) para somar.`);
-        throw invalido(`São mais de ${MAX_VARREDURA} notas tomadas neste mês: não dá para somar por aqui. Oriente o usuário a conferir na tela Tomadas.`);
+        throw invalido(`São mais de ${MAX_VARREDURA} notas tomadas neste mês: não dá para somar por aqui. Oriente o usuário a somar por períodos menores na tela Tomadas, que filtra por datas.`);
       }
       const validas = lista.filter((t) => t.situacao !== 'cancelada');
       const soma = (k) => validas.reduce((s, t) => s + Number(t[k] || 0), 0).toFixed(2);
@@ -649,8 +654,11 @@ export async function emitirConfirmada({ app, usuario, ip }, p, notaId, { versao
       await auditar(db, { usuarioId: usuario.id, prestadorId: p.id, acao: 'emissao.nao_concluida', entidade: 'nota', entidadeId: notaId, detalhes: { via: 'ia', status: e.status }, ip });
       // "Já está sendo enviada", "já foi emitida": a recusa é deste pedido, e não da nota. Quem manda é a situação dela agora.
       const agoraNota = await repo.nota(p.id, notaId);
-      const jaSaiu = !e.extra?.resultadoIncerto && ['emitida', 'pendente', 'enviando'].includes(agoraNota?.situacao);
-      return { situacao: e.extra?.resultadoIncerto ? 'pendente' : jaSaiu ? agoraNota.situacao : 'nao_enviada', ...(jaSaiu ? { jaEstava: true } : {}), mensagem: e.message, ...e.extra, nota: agoraNota ? await notaCurta(repo, p, agoraNota) : undefined };
+      let outra = ['emitida', 'cancelada', 'pendente', 'enviando'].includes(agoraNota?.situacao) ? agoraNota.situacao : null;
+      // O outro pedido ainda está conferindo a nota (segue como rascunho no banco): ela está a caminho, não "não enviada".
+      if (!outra && e.extra?.codigo === 'NOTA_EM_PROCESSAMENTO') outra = 'enviando';
+      const jaSaiu = !e.extra?.resultadoIncerto && !!outra;
+      return { situacao: e.extra?.resultadoIncerto ? 'pendente' : jaSaiu ? outra : 'nao_enviada', ...(jaSaiu ? { jaEstava: true } : {}), mensagem: e.message, ...e.extra, nota: agoraNota ? await notaCurta(repo, p, agoraNota) : undefined };
     }
     throw e;
   }

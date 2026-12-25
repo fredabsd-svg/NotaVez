@@ -63,8 +63,13 @@ test('A038, A158: listar_empresas pagina, busca por nome e conta as rejeitadas',
   const f = ferramentas(c, { appCtx: { ...app.ctx, repo: { ...app.ctx.repo, listarPrestadores: async () => lista } } });
   const um = await f('listar_empresas', {});
   assert.ok(um.tamanho < 24_000, `cabe no resultado: ${um.tamanho}`);
-  assert.deepEqual([um.dados.total, um.dados.paginas, um.dados.empresas.length], [201, 5, 50]);
-  assert.deepEqual((await f('listar_empresas', { pagina: 5 })).dados.empresas.map((e) => e.id), ['zeta']);
+  // Pior caso: nome comprido e todas com aviso da Receita.
+  const cheias = lista.map((e) => ({ ...e, nome: 'Associação dos Prestadores de Serviços '.repeat(5), usaProcuracao: true, certificadoValidoAte: '2027-01-01T00:00:00.000Z', consultaRecusadaMotivo: 'x'.repeat(300) }));
+  const pior = await ferramentas(c, { appCtx: { ...app.ctx, repo: { ...app.ctx.repo, listarPrestadores: async () => cheias } } })('listar_empresas', {});
+  assert.ok(pior.tamanho < 24_000, `pior caso cabe: ${pior.tamanho}`);
+  assert.deepEqual([um.dados.total, um.dados.paginas, um.dados.empresas.length], [201, 6, 35]);
+  const fim = (await f('listar_empresas', { pagina: 6 })).dados.empresas.map((e) => e.id);
+  assert.deepEqual([fim.length, fim.at(-1)], [26, 'zeta']);
   assert.deepEqual((await f('listar_empresas', { busca: 'zeta' })).dados.empresas.map((e) => [e.id, e.rejeitadas]), [['zeta', 2]]);
   assert.deepEqual((await f('listar_empresas', { busca: '99.888.777' })).dados.empresas.map((e) => e.id), ['zeta']);
   // A contagem real vem do banco.
@@ -116,6 +121,12 @@ test('A148: nenhuma nota perde o botão em silêncio; acima do teto, a resposta 
   }
   assert.equal(pendentes.length, 30);
   assert.equal(ultima.dados.situacao, 'nao_enviada');
+  // Emitida ou descartada por outra tela não tem mais cartão: não ocupa vaga.
+  await app.ctx.db.run("UPDATE notas SET situacao = 'emitida' WHERE id = ?", pendentes[0].notaId);
+  await app.ctx.repo.removerRascunho(c.empresa.id, pendentes[1].notaId);
+  const nova = await app.ctx.repo.criarNota(c.empresa.id, rascunho());
+  assert.equal((await f('emitir_nota', { notaId: nova })).dados.situacao, 'aguardando_confirmacao');
+  assert.ok(pendentes.length <= 30);
 });
 
 test('A151: "500.000" são quinhentos mil no cálculo do Simples', async () => {
@@ -132,6 +143,14 @@ test('A152: nota já emitida por outro caminho não vira "não enviada"', async 
   const emissao = { emitir: async () => { await app.ctx.db.run("UPDATE notas SET situacao = 'emitida' WHERE id = ?", id); const { ErroApp } = await import('../src/util/erros.js'); throw new ErroApp(409, 'Esta nota já foi emitida.'); } };
   const r = await emitirConfirmada({ app: { ...app.ctx, emissao }, usuario: { id: c.id } }, c.empresa, id, {});
   assert.deepEqual([r.situacao, r.jaEstava], ['emitida', true]);
+  // Toque no cartão enquanto a tela de Revisão ainda confere a mesma nota (ela segue como rascunho no banco).
+  const outra = await app.ctx.repo.criarNota(c.empresa.id, rascunho());
+  const { versao, revisao } = await app.ctx.emissao.validarNota(c.empresa, outra);
+  const emAndamento = app.ctx.emissao.emitir(c.empresa, outra, { versao, revisao }).catch(() => {});
+  const s = await emitirConfirmada({ app: app.ctx, usuario: { id: c.id } }, c.empresa, outra, { versao, revisao });
+  await emAndamento;
+  assert.notEqual(s.situacao, 'nao_enviada', s.mensagem);
+  assert.equal(s.jaEstava, true);
 });
 
 test('A153, A165: com a chave do servidor há cota diária; com a própria chave, não', async () => {
@@ -199,7 +218,10 @@ test('N-ia-conversa-2: ligar a emissão autônoma ou trocar o endereço pede a s
   const c = await conta();
   await comChave(c);
   const base = { provedor: 'anthropic', modelo: 'modelo-teste', chave: 'chave-de-teste-123' };
-  const sem = await c.api('PUT', '/api/ia/config', { ...base, emissaoAutonoma: true });
+  // App antigo (sem o campo): a mensagem vem sem `campos`, para aparecer na tela dele.
+  const antigo = await c.api('PUT', '/api/ia/config', { ...base, emissaoAutonoma: true });
+  assert.deepEqual([antigo.status, antigo.body.campos], [422, undefined]);
+  const sem = await c.api('PUT', '/api/ia/config', { ...base, emissaoAutonoma: true, senhaConta: '' });
   assert.equal(sem.status, 422);
   assert.ok(sem.body.campos.senhaConta);
   assert.equal((await c.api('PUT', '/api/ia/config', { ...base, emissaoAutonoma: true, senhaConta: 'errada-errada' })).status, 422);

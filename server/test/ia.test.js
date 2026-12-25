@@ -217,7 +217,7 @@ test('cartão antigo não emite a versão nova: o toque vale só para o que o ca
   assert.equal((await api('POST', `/api/notas/${visto.id}/emitir`, { versao: v.versao, revisao: v.revisao })).body.nota.situacao, 'emitida');
   const r = await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: visto.id, revisao: novo.revisao, emitir: true });
   assert.equal(r.body.resultado.situacao, 'emitida', JSON.stringify(r.body.resultado));
-  assert.match(r.body.conversa.itens.at(-1).texto, /já estava emitida/);
+  assert.match(r.body.conversa.itens.at(-1).texto, /já tinha sido emitida/);
   assert.equal(sefin.estado.recebidas.length, antes + 1);
 });
 

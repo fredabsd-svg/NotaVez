@@ -111,10 +111,16 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
 
   async function exigirSenhaDaConta(usuarioId, senha, ip) {
     const t = await appCtx.auth.titular(usuarioId);
-    if (t?.govbr && !t.email) return; // criada pelo gov.br: não há senha (mesmo critério da exclusão da conta)
-    if (!senha) throw invalido('Para ligar a emissão autônoma ou trocar o endereço da API, digite a senha da sua conta.', { senhaConta: 'Digite a senha da sua conta.' });
+    // Criada pelo gov.br: não há senha a pedir.
+    if (t?.semSenha ?? (t?.govbr && !t.email)) return;
+    if (!senha) {
+      const pedir = 'Para ligar a emissão autônoma ou trocar o endereço da API, digite a senha da sua conta.';
+      // O app antigo guardado no aparelho não tem o campo (nem manda senhaConta): sem `campos`, a mensagem aparece na tela.
+      if (senha === undefined) throw invalido(`${pedir} Se o campo da senha não aparecer, feche o aplicativo e abra de novo para atualizar.`);
+      throw invalido(pedir, { senhaConta: 'Digite a senha da sua conta.' });
+    }
     try {
-      await appCtx.auth.reautenticar(usuarioId, senha, ip);
+      await appCtx.auth.reautenticar(usuarioId, senha, ip, 'Senha incorreta. Nada foi alterado.', 'ia');
     } catch (e) {
       // 422, e não 401: para a tela, 401 é sessão encerrada.
       if (e.status !== 401) throw e;
@@ -546,6 +552,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
 // O pedido de emissão encontrou a nota já enviada por outro caminho (a tela de Revisão, outro aparelho).
 function telaJaEstava(situacao, n) {
   if (situacao === 'emitida') return `Esta nota já tinha sido emitida (NFS-e nº ${n?.numeroNfse || '?'}). Nada foi enviado de novo.`;
+  if (situacao === 'cancelada') return 'Esta nota já tinha sido emitida e depois cancelada. Nada foi enviado.';
   if (situacao === 'enviando') return 'Esta nota já está sendo enviada à Receita. Não emita de novo: confira em Notas.';
   return 'Esta nota já está com a Receita, que ainda não respondeu. Não emita de novo: peça ao assistente para verificar.';
 }

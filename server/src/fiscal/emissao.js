@@ -185,7 +185,7 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
   }
 
   async function comTrava(notaId, fn) {
-    if (travas.has(notaId)) throw new ErroApp(409, 'Esta nota já está sendo processada. Aguarde.');
+    if (travas.has(notaId)) throw new ErroApp(409, 'Esta nota já está sendo processada. Aguarde.', { codigo: 'NOTA_EM_PROCESSAMENTO' });
     travas.add(notaId);
     try { return await fn(); } finally { travas.delete(notaId); }
   }
