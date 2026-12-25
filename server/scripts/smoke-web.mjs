@@ -411,8 +411,9 @@ try {
   assert.equal(await page.getByRole('checkbox', { name: /EMPRESA FICTICIA SMOKE MEI/ }).isChecked(), false);
   // "Conferir todas na Receita" leva à lista de empresas, que acompanha a consulta.
   await page.getByRole('button', { name: 'Conferir todas na Receita' }).click();
+  // Primeiro a troca de tela: enquanto espera, o próprio botão também diz "Consultando a Receita…".
+  await page.waitForURL(/#\/empresas$/);
   await page.getByText(/Última busca em todas as empresas|Consultando a Receita/).first().waitFor();
-  assert.match(page.url(), /#\/empresas$/);
   await page.goto(`${base}/#/empresas`);
   await page.getByRole('button', { name: /EMPRESA FICTICIA SMOKE MEI/ }).click();
   await page.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
