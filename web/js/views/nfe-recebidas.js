@@ -220,7 +220,8 @@ export async function lista(_, query) {
       } catch (e) {
         // A mesma justificativa vai para todas: se ela não serve, para na primeira.
         if (i === 0 && e.dados?.campos?.justificativa) { aviso(e.message, 8000); progresso.textContent = ''; atualizarBarra(); return; }
-        const semResposta = e.status === 0 || e.dados?.codigo === 'ACBR_INCERTO' || (e.status >= 500 && e.status !== 503);
+        // 401: a empresa ou a conta mudou enquanto a resposta chegava, e o envio pode já ter sido feito.
+        const semResposta = e.status === 0 || e.status === 401 || e.dados?.codigo === 'ACBR_INCERTO' || (e.status >= 500 && e.status !== 503);
         (semResposta ? incertas : falhas).push(`${nome}: ${e.message}`);
       }
     }

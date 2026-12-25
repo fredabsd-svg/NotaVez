@@ -294,7 +294,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
   // Certificado renovado na empresa: envia o novo à ACBr. Só o certificado ausente ou vencido (conferido aqui, antes de
   // chamar) é ignorado, porque aparece nas pendências; a recusa da ACBr, que também tem status 422, não se perde.
   const enviarCertificado = (prestador, l) => garantirCertificadoNaAcbr(prestador, l).catch((e) => { if (!(e instanceof ErroAcbr) && e.status === 422) return false; throw e; });
-  const avisoCertificado = (e) => `A ACBr não aceitou o certificado da empresa: ${e.message} Sem ele, as notas novas podem parar de chegar. Envie o certificado de novo em Dados da empresa › Certificado. Se o erro continuar, fale com o suporte.`;
+  const avisoCertificado = (e) => `A ACBr não aceitou o certificado da empresa: ${e.message.replace(/[\s.]*$/, '.')} Sem ele, as notas novas podem parar de chegar. Envie o certificado de novo em Dados da empresa › Certificado. Se o erro continuar, fale com o suporte.`;
 
   // ------------------------------------------------------------------ leitura (sincronização) com a ACBr
   const idAcbr = (x) => String(x?.id ?? '').slice(0, 100);

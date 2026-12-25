@@ -65,6 +65,7 @@ test('A048: certificado novo recusado pela ACBr vira aviso, sem interromper a le
       assert.equal(r.status, 200, JSON.stringify(r.body));
       const estado = await e.estado();
       assert.match(estado.ultimoErro, /não aceitou o certificado/);
+      assert.match(estado.ultimoErro, /\. Sem ele, as notas/, 'a mensagem da ACBr termina em ponto antes da frase seguinte');
       assert.equal((await e.lista()).total, 1, 'a leitura aconteceu');
     }
     assert.ok((await app.ctx.db.get('SELECT acbr_confirmada_em AS x FROM nfe_distribuicao WHERE prestador_id = ?', e.prestador)).x, 'a automação foi publicada');
