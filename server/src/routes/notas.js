@@ -133,7 +133,7 @@ export async function resumoNota(repo, prestador, n, completo = false) {
     // Esta nota substitui outra (grupo subst da DPS).
     substitui: r.substituicao ? { notaId: r.substituicao.notaId, nNfse: r.substituicao.nNfse, motivo: MOTIVOS_SUBSTITUICAO[r.substituicao.cMotivo] } : null,
     // E-mails já enviados com esta nota (só a data e os destinatários, para a tela).
-    emails: n.situacao === 'emitida' ? (await repo.enviosEmail(prestador.id, n.id)).map((e) => ({ enviadoEm: e.enviadoEm, para: e.para })) : [],
+    emails: n.situacao === 'emitida' ? (await repo.enviosEmail(prestador.id, n.id)).filter((e) => e.situacao !== 'incerto').map((e) => ({ enviadoEm: e.enviadoEm, para: e.para })) : [],
   };
 }
 

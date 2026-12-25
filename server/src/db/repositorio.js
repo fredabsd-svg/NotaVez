@@ -551,6 +551,6 @@ export function criarRepositorio(db) {
       return { id, enviadoEm };
     },
     enviosEmail: async (prestadorId, notaId) => (await db.all('SELECT id, dados_cifrados, enviado_em FROM notas_emails WHERE prestador_id = ? AND nota_id = ? ORDER BY enviado_em DESC, id', prestadorId, notaId))
-      .map((r) => { const d = decifrarJson(r.dados_cifrados) || {}; return { id: r.id, enviadoEm: r.enviado_em, para: d.para || [], cco: d.cco || [], assunto: d.assunto || '', anexos: d.anexos || [] }; }),
+      .map((r) => { const d = decifrarJson(r.dados_cifrados) || {}; return { id: r.id, enviadoEm: r.enviado_em, para: d.para || [], cco: d.cco || [], assunto: d.assunto || '', anexos: d.anexos || [], ...(d.situacao ? { situacao: d.situacao } : {}) }; }),
   };
 }

@@ -7,12 +7,12 @@ Na nota emitida, há dois botões para enviar ao cliente:
 
 A tela de envio por e-mail:
 
-- **Para**: vem do cadastro do cliente (ou do e-mail que veio na própria NFS-e). Dá para trocar ou incluir outros, separados por vírgula (até 10 destinatários). Se o cliente não tem e-mail no cadastro, a tela oferece salvar o e-mail digitado no cadastro dele.
+- **Para**: vem do cadastro do cliente. E-mails diferentes gravados na nota aparecem como sugestão desmarcada (sem cliente no cadastro, o campo vem com o e-mail da nota). Dá para trocar ou incluir outros, separados por vírgula (até 10 destinatários). Se o cliente não tem e-mail no cadastro, a tela oferece salvar o e-mail digitado no cadastro dele.
 - **Anexos**: o DANFSe (PDF, gerado do XML oficial, com as mesmas marcas d'água das outras telas) e o XML oficial da NFS-e. Os dois vêm marcados.
-- **Assunto e mensagem**: saem do **modelo da conta** (veja abaixo), preenchido com os dados do XML oficial. A IA configurada na conta escreve só o tipo do serviço (ex.: "serviços contábeis") a partir da descrição da nota. Os dois campos são editáveis, e "Ajustar o texto com a IA" muda o texto atual conforme um pedido ("mencione que o boleto vai em outro e-mail"), mantendo o resto.
+- **Assunto e mensagem**: saem do **modelo da conta** (veja abaixo), preenchido com os dados do XML oficial. A IA configurada na conta (com a chave da própria conta) escreve só o tipo do serviço (ex.: "serviços contábeis") a partir da descrição da nota; a tela avisa. Com a chave do servidor, nada vai à IA sem a pessoa pedir o ajuste. Os dois campos são editáveis, e "Ajustar o texto com a IA" muda o texto atual conforme um pedido ("mencione que o boleto vai em outro e-mail"), mantendo o resto.
 - **Receber uma cópia**: a cópia vai em cópia oculta para o e-mail que envia.
 - Antes de enviar, a tela avisa se a mensagem (talvez editada) deixou de citar o número da nota, a competência, o valor ou a retenção. É só um aviso.
-- Depois do envio, a nota mostra "Enviada por e-mail em ... para ...", e a tela de envio lista os envios anteriores.
+- Depois do envio, a nota mostra "Enviada por e-mail em ... para ...", e a tela de envio lista os envios anteriores. Se o servidor de e-mail não confirmar depois de receber a mensagem, o app avisa que ela pode ter saído e registra o envio como "sem confirmação".
 
 Notas canceladas, rascunhos e notas de outra conta não podem ser enviados.
 
@@ -59,7 +59,7 @@ Vale para todas as empresas da conta. Há duas formas:
 
 ## Segurança
 
-- Conta conectada: só o refresh token fica guardado, cifrado. O pedido de conexão é de uso único, vale 10 minutos e fica ligado à conta e ao navegador (cookie + `state` + PKCE). Desconectar revoga o acesso no Google.
+- Conta conectada: só o refresh token fica guardado, cifrado. O pedido de conexão é de uso único, vale 10 minutos e fica ligado à conta e ao navegador (cookie + `state` + PKCE). Desconectar revoga o acesso no Google, a não ser que outra conta do app use a mesma caixa.
 - A configuração inteira (servidor, usuário, senha, remetente) fica **cifrada** (AES-256-GCM) na tabela `email_config`; a senha nunca volta para a tela. O histórico de envios (`notas_emails`) guarda destinatários e assunto cifrados. A auditoria registra só quantidades e anexos.
 - Conexão sempre protegida: SSL/TLS desde o início (porta 465) ou STARTTLS obrigatório (587); nada de senha ou conteúdo sem TLS. O certificado do servidor é conferido pelo nome.
 - O servidor informado pelo usuário é resolvido e **endereços internos** (rede local, nuvem, loopback, reservados) são recusados; a conexão vai ao IP conferido. Portas aceitas: 25, 465, 587 e 2525.

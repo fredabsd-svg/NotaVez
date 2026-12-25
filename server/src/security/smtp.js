@@ -34,7 +34,12 @@ export function cabecalhoUtf8(s) {
   return partes.map((p) => `=?UTF-8?B?${b64(p)}?=`).join(`${CRLF} `);
 }
 
-const nomeEndereco = (nome, email) => (nome ? `${/^[\w .-]*$/.test(nome) ? `"${nome}"` : cabecalhoUtf8(nome)} <${email}>` : `<${email}>`);
+// Nome do remetente: entre aspas (vírgula, parênteses, dois-pontos e @ quebrariam o endereço); com acento, codificado.
+function nomeEndereco(nome, email) {
+  const n = String(nome || '').replace(/[\r\n\t]+/g, ' ').trim();
+  if (!n) return `<${email}>`;
+  return `${/^[\x20-\x7e]*$/.test(n) ? `"${n.replace(/[\\"]/g, '\\$&')}"` : cabecalhoUtf8(n)} <${email}>`;
+}
 const nomeArquivo = (n) => String(n || 'anexo').replace(/[^\w.-]+/g, '_').slice(0, 120);
 
 // Mensagem MIME: texto simples; com anexos, multipart/mixed. Só base64 no corpo (nenhuma linha começa com ".").
@@ -140,29 +145,41 @@ async function conectar(ips, porta, seguro, opcoesTls, limiteMs) {
   throw erroConexao(ultimo);
 }
 
+// Depois que a mensagem foi transmitida, a falta de resposta não quer dizer que falhou.
+export const MSG_ENVIO_INCERTO = 'Não sabemos se o e-mail saiu: o servidor de e-mail não confirmou. Antes de reenviar, confira a pasta Enviados ou pergunte ao cliente se a nota chegou.';
+
 function leitor(socket) {
   let buffer = '';
   let espera = null;
+  let caiu = null; // erro guardado: quem pedir a próxima resposta depois dele não pode ficar esperando para sempre
   const respostas = [];
+  // Servidor que despeja dados sem fim: corta a conexão (o tempo de inatividade nunca dispararia).
+  const estourou = () => {
+    buffer = '';
+    aoErro(new ErroSmtp('Resposta inválida do servidor de e-mail.'));
+    socket.destroy();
+  };
   const entregar = () => {
     // Resposta completa: última linha no formato "NNN texto" (sem hífen).
     for (;;) {
       const linhas = buffer.split(CRLF);
       const fim = linhas.findIndex((l) => /^\d{3} /.test(l) || /^\d{3}$/.test(l));
-      if (fim < 0 || fim >= linhas.length - 1) return;
+      if (fim < 0 || fim >= linhas.length - 1) break;
       const bloco = linhas.slice(0, fim + 1);
       buffer = linhas.slice(fim + 1).join(CRLF);
       respostas.push({ codigo: Number(bloco[fim].slice(0, 3)), texto: bloco.join('\n') });
       if (espera) { const e = espera; espera = null; e.ok(respostas.shift()); }
+      if (respostas.length > 50) return estourou();
     }
-    if (buffer.length > 64_000) aoErro(new ErroSmtp('Resposta inválida do servidor de e-mail.'));
+    if (buffer.length > 64_000) estourou();
   };
   const aoDado = (d) => { buffer += d.toString('utf8'); entregar(); };
-  function aoErro(err) { if (espera) { const e = espera; espera = null; e.falha(err); } }
+  function aoErro(err) { caiu ||= err; if (espera) { const e = espera; espera = null; e.falha(err); } }
   return {
     ligar(s) { s.on('data', aoDado); s.on('error', aoErro); s.on('close', () => aoErro(new ErroSmtp('O servidor de e-mail encerrou a conexão.'))); },
     desligar(s) { s.off('data', aoDado); },
-    proxima: () => (respostas.length ? Promise.resolve(respostas.shift()) : new Promise((ok, falha) => { espera = { ok, falha }; })),
+    proxima: () => (respostas.length ? Promise.resolve(respostas.shift())
+      : caiu ? Promise.reject(caiu) : new Promise((ok, falha) => { espera = { ok, falha }; })),
   };
 }
 
@@ -188,7 +205,7 @@ function erroDaEtapa(etapa, r, extra = {}) {
 // Envia uma mensagem. para/cc/cco: listas de e-mails; anexos: [{ nome, tipo, conteudo: Buffer }].
 export async function enviarEmail({
   host, porta, seguranca = 'ssl', usuario = '', senha = '', de, nomeRemetente = '', para, cc = [], cco = [], responderPara = '',
-  assunto, texto, anexos = [], timeoutMs = 25_000, ca, permitirRedeLocal = false, resolver,
+  assunto, texto, anexos = [], timeoutMs = 25_000, prazoTotalMs = 90_000, ca, permitirRedeLocal = false, resolver,
 }) {
   const lista = (x) => (Array.isArray(x) ? x : x ? [x] : []);
   para = lista(para); cc = lista(cc); cco = lista(cco);
@@ -210,6 +227,8 @@ export async function enviarEmail({
   let ler = leitor(socket);
   ler.ligar(socket);
   socket.once('error', () => {});
+  // Prazo da conversa inteira: um servidor que responde a conta-gotas não segura o envio para sempre.
+  const prazo = setTimeout(() => socket.destroy(new ErroSmtp('O servidor de e-mail demorou demais para concluir. Confira o servidor.', { etapa: 'conexao' })), prazoTotalMs);
   const enviar = (linha) => socket.write(linha + CRLF);
   const esperar = async (esperado, etapa, extra) => {
     let r;
@@ -264,10 +283,16 @@ export async function enviarEmail({
     await esperar([354], 'envio');
     const mensagem = montarMensagem({ de, nomeRemetente, para, cc, responderPara, assunto, texto, anexos });
     socket.write(`${mensagem.replace(/^\./gm, '..')}${CRLF}.${CRLF}`);
-    const r = await esperar([250], 'envio');
+    // A partir daqui o servidor pode ter aceitado a mensagem: espera mais e, sem resposta, o resultado é incerto.
+    // Só uma recusa explícita (resposta com outro código) é falha.
+    socket.setTimeout(timeoutMs * 2, tempo);
+    let r;
+    try { r = await ler.proxima(); } catch { throw new ErroSmtp(MSG_ENVIO_INCERTO, { etapa: 'incerto' }); }
+    if (r.codigo !== 250) throw erroDaEtapa('envio', r);
     enviar('QUIT');
     return { aceito: true, resposta: resumoResposta(r.texto) };
   } finally {
+    clearTimeout(prazo);
     socket.end();
   }
 }

@@ -49,7 +49,9 @@ export function fatosDaNota(xml, { prestador = {}, consultaPublica = null, homol
   if (cp) retencoes.push({ tributo: 'INSS', valor: cp });
   const tpPc = txt(pc.tpRetPisCofins);
   const contribuicoes = (numero(tribFed.vRetCSLL) || 0) + (tpPc === '1' ? (numero(pc.vPis) || 0) + (numero(pc.vCofins) || 0) : 0);
-  if (contribuicoes > 0) retencoes.push({ tributo: CONTRIBUICOES[tpPc] || 'CSLL', valor: Math.round(contribuicoes * 100) / 100 });
+  // Código antigo 1 com CSLL retida: a soma leva os três tributos, e o rótulo precisa dizer.
+  const rotulo = tpPc === '1' && numero(tribFed.vRetCSLL) > 0 ? 'PIS/COFINS/CSLL' : CONTRIBUICOES[tpPc] || 'CSLL';
+  if (contribuicoes > 0) retencoes.push({ tributo: rotulo, valor: Math.round(contribuicoes * 100) / 100 });
 
   const somaRetida = Math.round(retencoes.reduce((s, r) => s + (r.valor || 0), 0) * 100) / 100;
   const totalRetido = numero(vNfse.vTotalRet) ?? somaRetida;
