@@ -244,6 +244,13 @@ test('editar rascunho e mexer em serviços fica na trilha, sem uma linha por toq
   assert.deepEqual(linhas.map((l) => l.acao), ['servico.criado', 'servico.editado', 'servico.removido', 'rascunho.editado', 'rascunho.editado']);
   assert.deepEqual(JSON.parse(linhas.at(-1).detalhes).campos.sort(), ['descricao', 'valor']);
   assert.doesNotMatch(JSON.stringify(linhas), /abcd|99/);
+  // A edição feita pelo assistente também fica registrada.
+  const { criarFerramentas } = await import('../src/ia/ferramentas.js');
+  const empresa = await app.ctx.repo.prestadorDoUsuarioPorId(n.usuarioId, (await db.get('SELECT id FROM prestadores WHERE usuario_id = ?', n.usuarioId)).id);
+  const assistente = criarFerramentas({ app: app.ctx, usuario: { id: n.usuarioId }, empresaPadrao: empresa, ip: '198.18.0.1', pendentes: [] });
+  await assistente('alterar_rascunho', { notaId: nota.id, valor: '55.00' });
+  const ultima = await db.get("SELECT detalhes FROM auditoria WHERE acao = 'rascunho.editado' ORDER BY id DESC LIMIT 1");
+  assert.deepEqual(JSON.parse(ultima.detalhes), { via: 'ia', campos: ['valor'] });
 }));
 
 test('excluir a conta revoga a autorização do Google', async () => {

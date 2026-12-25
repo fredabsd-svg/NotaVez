@@ -31,7 +31,7 @@ function acessoGovbr(conta) {
     if (conta.semSenha || !conta.email) {
       return h('section', { class: 'cartao cartao-ok' }, h('strong', {}, 'Conta gov.br vinculada'),
         h('p', {}, 'Você entra com o botão "Entrar com gov.br".'),
-        conta.semSenha && conta.email ? h('p', { class: 'suave' }, 'Esta conta ainda não tem senha. Para criar uma, saia e use "Esqueci a minha senha".') : null);
+        conta.semSenha && conta.email ? h('p', { class: 'suave' }, 'Esta conta ainda não tem senha. Para criar uma, saia e use "Esqueci a minha senha". Isso desvincula o gov.br: depois, vincule de novo aqui.') : null);
     }
     const senha = campo({ rotulo: 'Senha atual, para desvincular', tipo: 'password', atributos: { autocomplete: 'current-password' } });
     return h('section', { class: 'cartao cartao-ok' }, h('strong', {}, 'Conta gov.br vinculada'),
@@ -84,7 +84,7 @@ function sessoesAbertas(sessoes) {
   };
   const outras = sessoes.filter((s) => !s.atual);
   caixa.append(h('h2', { id: 'titulo-sessoes', style: 'margin-top:0' }, 'Sessões abertas'),
-    h('p', { class: 'suave' }, 'Cada linha é um aparelho ou navegador em que a conta está aberta. Não reconheceu? Encerre e troque a senha.'),
+    h('p', { class: 'suave' }, 'Cada linha é um aparelho ou navegador em que a conta está aberta. Não reconheceu? Encerre e troque a senha. Confira também o gov.br, o e-mail de envio, o OneDrive e o assistente: trocar a senha não mexe neles.'),
     h('ul', { class: 'sessoes' }, sessoes.map((s) => h('li', {},
       h('p', {}, h('strong', {}, s.atual ? 'Este aparelho' : 'Outro aparelho ou navegador'), h('br'),
         `Entrou em ${dataHora(s.criadaEm)}. ${s.ultimoUsoEm ? `Último uso em ${dataHora(s.ultimoUsoEm)}.` : 'Sem registro do último uso.'}`),
@@ -102,7 +102,7 @@ export async function tela(_, query = {}) {
   if (query.govbr === 'vinculado') aviso('Conta gov.br vinculada.');
   if (query.govbr === 'pendente') aviso('Há nota com resultado ainda não confirmado. Verifique a situação antes de excluir a conta.', 8000);
   if (query.govbr === 'outro') aviso('A conta gov.br usada agora não é a vinculada a este acesso. Nada foi excluído.', 8000);
-  if (query.govbr === 'reautenticar') aviso('Nada foi excluído. Feche todas as janelas do navegador, abra o app de novo e confirme a exclusão com o gov.br.', 10000);
+  if (query.govbr === 'reautenticar') aviso('Nada foi excluído. Saia da sua conta no site gov.br (ou feche todas as janelas do navegador) e confirme a exclusão de novo.', 10000);
   const senha = campo({ rotulo: 'Confirme sua senha para excluir', tipo: 'password', atributos: { autocomplete: 'current-password', required: true } });
   const concordo = h('input', { type: 'checkbox', id: 'exclusao-confirmada', required: true });
   const erro = h('p', { role: 'alert', class: 'erro-campo', hidden: true });

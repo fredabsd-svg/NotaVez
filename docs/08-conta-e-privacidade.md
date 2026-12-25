@@ -10,6 +10,8 @@ Alterações exigem `X-NotaVez: 1`, mesma origem e cookie HttpOnly. A API tem no
 | DELETE `/api/conta` | sessão + senha atual | `{senha}`; `200 {ok:true}`; `401` senha incorreta; `409 CONTA_COM_EMISSAO_PENDENTE` com `notaId` |
 | POST `/api/conta/recuperar` | público | `{email}`; mensagem genérica; `503` sem entrega; não retorna token |
 | POST `/api/conta/redefinir` | público | `{token, senha}`; revoga sessões/tokens; `422` inválido, expirado ou usado |
+| POST `/api/conta/senha` | sessão | `{senhaAtual, senhaNova}`; encerra as outras sessões e devolve um código de recuperação novo |
+| GET/DELETE `/api/conta/sessoes`, DELETE `/api/conta/sessoes/:id` | sessão | lista (sem IP) e encerra sessões abertas |
 | GET `/api/conta/transparencia` | público | `{responsavel, contatoPrivacidade, retencao, configurada}` |
 
 As tabelas `recuperacoes_senha` e `limites_conta` fazem parte do esquema (`server/src/db/schema.sql`). Tokens contêm 32 bytes aleatórios e apenas HMAC é persistido, TTL padrão 30 minutos (opção `recuperacaoTtlMs`, até 24 horas). Nova solicitação invalida token anterior. Limites por identidade/IP persistem no banco (PostgreSQL) e expiram em 15 minutos. A chave mestra precisa ser estável entre processos/reinícios.

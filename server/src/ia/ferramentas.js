@@ -415,6 +415,8 @@ export function criarFerramentas(ctx) {
       if (mudancas.servicoId && !r.servicoId) throw new ErroApp(404, 'Serviço salvo não encontrado. Use listar_servicos. Nada foi alterado.');
       if (!r.competencia) r.competencia = atual.rascunho.competencia || hojeBrasilia();
       if (!await repo.atualizarRascunho(p.id, atual.id, r, atual.versao)) throw new ErroApp(409, 'O rascunho foi alterado em outro aparelho agora mesmo. Tente de novo.');
+      // Valor e tributação mudados pelo assistente também ficam na trilha (só os nomes dos campos).
+      await reg(p, 'rascunho.editado', { entidade: 'nota', entidadeId: atual.id, detalhes: { campos: Object.keys(mudancas) } });
       const n = await repo.nota(p.id, atual.id);
       return { nota: await notaCurta(repo, p, n), validacao: await validarId(p, n) };
     },
