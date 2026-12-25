@@ -16,6 +16,7 @@ const PRAZO_MS = 180_000;
 // Postgres de verdade, só pela variável própria (banco descartável): NOTAVEZ_TESTE_DATABASE_URL.
 const ambiente = { ...process.env, NODE_ENV: 'test' };
 delete ambiente.DATABASE_URL;
+delete ambiente.NOTAVEZ_DB; // a pasta do banco embutido do app também não
 
 function rodar(arquivo) {
   return new Promise((ok) => {

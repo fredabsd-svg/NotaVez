@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,8 +53,8 @@ test('scripts que gravam dados fictícios apagam DATABASE_URL antes de abrir o b
 
 test('demonstração com DATABASE_URL no terminal sobe na própria pasta', { timeout: 90_000 }, async () => {
   const pasta = await mkdtemp(join(tmpdir(), 'nv-demo-'));
-  const env = { ...process.env, DATABASE_URL: FECHADO, NOTAVEZ_DEMO_DADOS: pasta, PORT: '0', HOST: '127.0.0.1', NODE_ENV: '' };
-  delete env.NOTAVEZ_DB;
+  const doApp = join(pasta, 'banco-do-app'); // como num servidor próprio com NOTAVEZ_DB exportada
+  const env = { ...process.env, DATABASE_URL: FECHADO, NOTAVEZ_DB: doApp, NOTAVEZ_DEMO_DADOS: pasta, PORT: '0', HOST: '127.0.0.1', NODE_ENV: '' };
   const filho = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/demo.js'], { cwd: raiz, env });
   let saida = '';
   try {
@@ -63,6 +64,8 @@ test('demonstração com DATABASE_URL no terminal sobe na própria pasta', { tim
       filho.on('exit', () => falha(new Error(`a demonstração não subiu: ${saida}`)));
     });
     assert.match(saida, /DATABASE_URL ignorada/);
+    assert.match(saida, /NOTAVEZ_DB ignorada/);
+    assert.equal(existsSync(doApp), false, 'a demonstração não toca o banco do app');
   } finally {
     filho.removeAllListeners('exit');
     const saiu = new Promise((ok) => { filho.on('exit', ok); });
@@ -105,6 +108,25 @@ test('saúde: informa a última rodada de cada tarefa e responde 503 com o banco
     assert.equal(r.statusCode, 503);
     assert.equal(r.json().ok, false);
   } finally { if (!aberto) app.ctx.db.fechar = async () => {}; await app.close(); }
+});
+
+test('saúde: rodada sem nada feito (conta parada ou tempo esgotado) não vira "concluída"', async () => {
+  const app = await subir();
+  try {
+    await app.ctx.anotarRodadas({ notas: { total: 2, empresas: 0, emDia: 0, falhas: 0, faltaram: 2 },
+      nfe: { empresas: 3, concluidas: 0, falhas: 0, restantes: 3 }, onedrive: { contas: 1, emDia: 0, arquivos: 0, falhas: 1, restantes: 0 } });
+    assert.deepEqual((await app.inject({ url: '/api/saude' })).json().tarefas, {});
+    // Uma conta parada entre outras em dia: a tarefa rodou.
+    await app.ctx.anotarRodadas({ onedrive: { contas: 2, emDia: 1, arquivos: 0, falhas: 1, restantes: 0 } });
+    assert.deepEqual(Object.keys((await app.inject({ url: '/api/saude' })).json().tarefas), ['onedrive']);
+  } finally { await app.close(); }
+});
+
+test('restaurar pela linha de comando sem dizer o banco não finge que deu certo', () => {
+  const env = { ...process.env }; delete env.DATABASE_URL; delete env.NOTAVEZ_DB;
+  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/backup.mjs', '--restaurar', '/nao/existe'], { cwd: raiz, env, encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /Diga qual é o banco novo/);
 });
 
 test('falha ao entregar o link de recuperação fica no log, sem dado da pessoa', async () => {

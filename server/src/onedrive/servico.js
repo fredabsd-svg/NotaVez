@@ -336,13 +336,15 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
   async function exportarTodas({ ateMs = Date.now() + 200_000 } = {}) {
     if (!disponivel()) return { contas: 0, configurado: false };
     const contas = await db.all('SELECT usuario_id FROM onedrive_config WHERE ativo = 1 ORDER BY GREATEST(ultima_exportacao_em, exportando_ate) ASC NULLS FIRST');
-    const res = { contas: contas.length, arquivos: 0, falhas: 0, restantes: 0 };
+    const res = { contas: contas.length, emDia: 0, arquivos: 0, falhas: 0, restantes: 0 };
     for (const { usuario_id: u } of contas) {
       if (ateMs - Date.now() < 10_000) { res.restantes++; continue; }
       try {
         const r = await exportarConta(u, { ateMs });
         res.arquivos += r.arquivos || 0;
         res.falhas += r.falhas || 0;
+        // Conexão expirada ou recusada não lança: volta com `parou`, e a rodada dessa conta não deu certo.
+        if (r.parou) res.falhas++; else if (!r.falhas && !r.restantes) res.emDia++;
         if (r.restantes) res.restantes++;
       } catch { res.falhas++; }
     }

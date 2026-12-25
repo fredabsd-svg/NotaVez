@@ -85,11 +85,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const restaurar = args[0] === '--restaurar';
   const destino = args[restaurar ? 1 : 0];
   if (restaurar && destino) {
-    const { abrirBanco } = await import('../src/db/banco.js');
-    const db = await abrirBanco(process.env.NOTAVEZ_DB); // cria as tabelas que faltam no banco novo
-    try { const r = await restaurarEmBancoVazio(db, destino); console.log(`Restauração concluída: ${Object.keys(r.arquivos).length} tabelas. Use a mesma chave mestra de quando o backup foi feito.`); }
-    catch (e) { console.error(`Restauração não feita. ${e.codigo === 'BANCO_COM_DADOS' ? e.message : 'Confira o banco e a pasta do backup. Nada foi gravado.'}`); process.exitCode = 1; }
-    finally { await db.fechar(); }
+    const pasta = process.env.NOTAVEZ_DB;
+    let db = null;
+    try {
+      // Sem dizer qual banco, o Postgres embutido abriria um na memória: a restauração "daria certo" e sumiria.
+      if (!process.env.DATABASE_URL && (!pasta || pasta === ':memory:')) throw Object.assign(new Error('Diga qual é o banco novo: DATABASE_URL (Postgres) ou NOTAVEZ_DB (pasta do banco embutido).'), { codigo: 'SEM_BANCO' });
+      const { abrirBanco } = await import('../src/db/banco.js');
+      // 'se-faltar': cria as tabelas num banco novo, sem mexer no esquema de um banco que já é usado e será recusado.
+      db = await abrirBanco(pasta, { esquema: 'se-faltar' });
+      const r = await restaurarEmBancoVazio(db, destino);
+      console.log(`Restauração concluída: ${Object.keys(r.arquivos).length} tabelas. Use a mesma chave mestra de quando o backup foi feito.`);
+    } catch (e) {
+      console.error(`Restauração não feita. ${['SEM_BANCO', 'BANCO_COM_DADOS'].includes(e.codigo) || e.code === 'BANCO_EM_USO' ? e.message : 'Confira o banco e a pasta do backup. Nada foi gravado.'}`);
+      process.exitCode = 1;
+    } finally { await db?.fechar(); }
   } else if (!destino || destino.startsWith('--')) {
     console.error('Uso: node scripts/backup.mjs /backups/nova-pasta   ou   node scripts/backup.mjs --restaurar /backups/pasta   (banco: DATABASE_URL ou NOTAVEZ_DB)');
     process.exitCode = 1;

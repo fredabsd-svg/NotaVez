@@ -208,9 +208,11 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   // Rodada em que tudo falhou (ou integração não configurada) não conta como concluída.
   const anotarRodadas = async (rodadas) => {
     for (const [nome, r] of Object.entries(rodadas)) {
-      const feitas = (r.empresas ?? 0) + (r.emDia ?? 0) + (r.concluidas ?? 0) + (r.arquivos ?? 0);
+      // Na NF-e, `empresas` é o total da fila: só conta a que foi concluída.
+      const feitas = nome === 'nfe' ? r.concluidas : (r.empresas ?? 0) + (r.emDia ?? 0) + (r.arquivos ?? 0);
+      // Falhou, ou ficou gente para trás (tempo esgotado), sem nada feito.
       const deuErrado = r.erro || r.configurada === false || r.configurado === false || r.emAndamento
-        || (r.falhas > 0 && !(nome === 'nfe' ? r.concluidas : feitas));
+        || ((r.falhas > 0 || r.faltaram > 0 || r.restantes > 0) && !feitas);
       if (!deuErrado) await app.ctx.tarefaConcluida(nome);
     }
   };
