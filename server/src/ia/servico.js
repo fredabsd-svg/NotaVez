@@ -1,5 +1,6 @@
 // Conversas com o assistente: configuração do provedor, laço modelo ↔ ferramentas, persistência
 // cifrada e a confirmação de emissão pelo usuário.
+import { linhasDaConfirmacao, avisoDeSubstituicao } from './confirmacao.js';
 import { agora, novoId } from '../db/banco.js';
 import { cifrar, decifrar, decifrarJson } from '../security/cripto.js';
 import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
@@ -235,7 +236,7 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     return { id: r.id, empresaId: n.empresa.id, empresaNome: n.empresa.nome, situacao: r.situacao, rotulo: r.rotulo, valor: r.valor, competencia: r.competencia,
       cliente: t?.tipo && t.tipo !== 'NENHUM' ? `${t.nome} (${formatarDocumento(t.tipo, t.documento)})` : 'Sem tomador identificado',
       servico: r.servico ? `${r.servico.codigo.replace(/^(\d{2})(\d{2})(\d{2})$/, '$1.$2.$3')} — ${r.servico.descricao}` : null, descricao: n.rascunho?.descricao || '',
-      issRetido: !!n.rascunho?.issRetido,
+      issRetido: !!n.rascunho?.issRetido, versao: n.versao,
       // Rascunho ainda não tem ambiente gravado: vale o da empresa, que é para onde ele vai.
       ambiente: r.ambiente || n.empresa.ambiente, homologacao: (r.ambiente || n.empresa.ambiente) === 'producao_restrita', nNfse: r.nNfse, chaveAcesso: r.chaveAcesso };
   }
@@ -278,8 +279,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
       }
     }
     // Todas as notas citadas numa consulta só, e apenas as desta conta.
-    const notas = new Map();
-    for (const n of await repo.notasDaConta(usuarioId, [...itens.flatMap((it) => it.notas || []), ...c.pendentes.map((x) => x.notaId)])) notas.set(n.id, await notaParaTela(n));
+    const notas = new Map(); const confirmacoes = new Map();
+    for (const n of await repo.notasDaConta(usuarioId, [...itens.flatMap((it) => it.notas || []), ...c.pendentes.map((x) => x.notaId)])) {
+      notas.set(n.id, await notaParaTela(n));
+      if (n.rascunho && c.pendentes.some((x) => x.notaId === n.id)) {
+        const empresa = await repo.prestadorDoUsuarioPorId(usuarioId, n.empresa.id);
+        if (empresa) confirmacoes.set(n.id, { linhas: linhasDaConfirmacao(empresa, n.rascunho), substitui: avisoDeSubstituicao(n.rascunho) });
+      }
+    }
     const ultimo = itens.at(-1);
     for (const it of itens) {
       if (it.tipo !== 'assistente') continue;
@@ -293,7 +300,9 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
     // `respondendo`: o app mostra o andamento no lugar deste aviso (que serve às versões ainda guardadas nos aparelhos).
     if (c.ocupada) itens.push({ tipo: 'aviso', respondendo: true, texto: 'O assistente ainda está respondendo nesta conversa. Abra de novo em instantes.' });
     else if (c.aberta && !terminada(c.historico)) itens.push({ tipo: 'aviso', texto: 'Esta resposta parou antes de terminar. O que já foi feito aparece acima: confira em Notas antes de repetir o pedido.' });
-    const pendentes = c.pendentes.map((x) => notas.get(x.notaId)).filter((n) => n && ['rascunho', 'rejeitada'].includes(n.situacao));
+    // O cartão leva a revisão do que mostra. Nota alterada depois do pedido: o cartão avisa e não deixa emitir.
+    const pendentes = c.pendentes.map((x) => { const n = notas.get(x.notaId); return n && { ...n, ...confirmacoes.get(x.notaId), revisao: x.revisao, avisos: x.avisos || [], mudou: n.versao !== x.versao }; })
+      .filter((n) => n && ['rascunho', 'rejeitada'].includes(n.situacao));
     const p = c.prestadorId ? await repo.prestadorDoUsuarioPorId(usuarioId, c.prestadorId) : null;
     return { id: c.id, titulo: c.titulo, empresaId: c.prestadorId || null, empresaNome: p?.nome || null, empresaRemovida: !!c.prestadorId && !p,
       atualizadoEm: c.atualizadoEm, respondendo: !!c.aberta && !!c.ocupada, itens, pendentes };
@@ -401,11 +410,14 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
   }
 
   // O usuário tocou em "Emitir agora" (ou em "Não emitir") no cartão de uma nota preparada pelo assistente.
-  async function decidirEmissao({ usuario, conversaId, notaId, emitir, ip, limites }) {
+  // `revisao`: a identificação do que o cartão mostrava. O toque só vale para aquilo.
+  async function decidirEmissao({ usuario, conversaId, notaId, revisao, emitir, ip, limites }) {
     const c = await conversaBruta(usuario.id, conversaId);
     if (!c) throw naoEncontrado('Conversa');
     const pedido = c.pendentes.find((x) => x.notaId === String(notaId || ''));
     if (!pedido) throw new ErroApp(409, 'Esta nota não está aguardando confirmação nesta conversa.');
+    // Cartão antigo (outra aba, outro aparelho, versão anterior do app): a nota mudou depois, e a pessoa não viu a nova.
+    if (emitir && revisao !== pedido.revisao) throw new ErroApp(409, 'A nota mudou depois que este resumo apareceu. Nada foi emitido: confira o resumo novo e toque de novo.', { codigo: 'RESUMO_ANTIGO' });
     const liberar = await reservar(usuario.id, c);
     try {
       const p = await repo.prestadorDoUsuarioPorId(usuario.id, pedido.empresaId);
@@ -423,12 +435,13 @@ export function criarServicoIa(appCtx, { chamar = chamarModelo, listar = listarM
         await guardar(usuario.id, c);
         resultado = await emitirConfirmada({ app: appCtx, usuario, ip }, p, pedido.notaId, { versao: pedido.versao, revisao: pedido.revisao });
         const n = resultado.nota;
-        const descricao = resultado.situacao === 'emitida'
+        const jaSaiu = resultado.jaEstava ? ' Ela já tinha sido enviada por outro caminho; nada foi enviado de novo.' : '';
+        const descricao = resultado.situacao === 'cancelada' ? 'CANCELADA: esta nota já tinha sido emitida e cancelada. Nada foi enviado.' : resultado.situacao === 'emitida'
           ? `EMITIDA: NFS-e nº ${n?.numeroNfse || '?'}, chave de acesso ${n?.chaveAcesso || '?'}${n?.consultaPublica ? `, consulta pública ${n.consultaPublica}` : ''}.`
           : resultado.situacao === 'rejeitada' ? `REJEITADA pela Receita: ${JSON.stringify(n?.errosDaReceita || [])}. Nenhuma nota foi emitida.`
             : resultado.situacao === 'pendente' ? 'PENDENTE: a Receita não confirmou ainda. Não reenvie; use verificar_nota.'
               : `NÃO ENVIADA: ${resultado.mensagem || ''}`;
-        const tela = resultado.situacao === 'emitida' ? `Você confirmou e a NFS-e nº ${n?.numeroNfse || '?'} foi emitida.`
+        const tela = resultado.situacao === 'cancelada' ? 'Esta nota já tinha sido emitida e cancelada. Nada foi enviado.' : resultado.situacao === 'emitida' ? (jaSaiu ? `A NFS-e nº ${n?.numeroNfse || '?'} já estava emitida.${jaSaiu}` : `Você confirmou e a NFS-e nº ${n?.numeroNfse || '?'} foi emitida.`)
           : resultado.situacao === 'rejeitada' ? 'Você confirmou, mas a Receita rejeitou a nota. Nenhuma nota foi emitida; peça ao assistente para corrigir.'
             : resultado.situacao === 'pendente' ? 'Você confirmou; a Receita ainda não respondeu. Não emita de novo: peça ao assistente para verificar a situação.'
               : `Você confirmou, mas a nota não foi enviada: ${resultado.mensagem || ''}`;

@@ -204,7 +204,8 @@ export async function tela({ id } = {}) {
     erro.hidden = true;
     const c = conversa.id;
     try {
-      const r = await api('POST', `/api/ia/conversas/${c}/emissao`, { notaId: n.id, emitir });
+      // `revisao`: identifica o que este cartão mostrava. Se a nota mudou, o servidor recusa e o cartão é redesenhado.
+      const r = await api('POST', `/api/ia/conversas/${c}/emissao`, { notaId: n.id, revisao: n.revisao, emitir });
       if (conversa.id === c) {
         desenhar(r.conversa);
         // O cartão saiu da tela: o foco vai para o resultado, e o leitor de tela o ouve.
@@ -214,7 +215,14 @@ export async function tela({ id } = {}) {
       if (r.resultado?.situacao === 'emitida') aviso('NFS-e emitida.');
       else if (r.resultado) aviso(r.resultado.mensagem || `Situação: ${r.resultado.situacao}`, 7000);
       estado.inicio = null;
-    } catch (e) { mostrarErro(e.message); }
+    } catch (e) {
+      // Resposta perdida no meio da emissão: a nota pode ter saído. Nunca dizer que não saiu, nem oferecer emitir de novo às cegas.
+      const incerto = emitir && (e.status === 0 || e.status >= 500);
+      mostrarErro(incerto ? 'A resposta se perdeu no caminho e a nota pode ter sido emitida. Não peça a emissão de novo: confira a situação dela em Notas.' : e.message);
+      if (incerto || e.dados?.codigo === 'RESUMO_ANTIGO') {
+        try { const atual = await api('GET', `/api/ia/conversas/${c}`); if (conversa.id === c) desenhar(atual.conversa); } catch { /* sem conexão: o aviso acima já orienta */ }
+      }
+    }
   }
   const corrigir = (n) => escrever(`Na nota de ${moeda(n.valor)} para ${String(n.cliente).replace(/ \(.*\)$/, '')}, mude `);
 

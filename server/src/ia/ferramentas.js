@@ -12,6 +12,7 @@ import { escolherPacote } from '../fiscal/regras/index.js';
 import { limiteReceitaMei } from '../fiscal/regras/mei-2026.js';
 import { aliquotaSimples } from '../fiscal/regras/simples-servicos.js';
 import { passoFeito } from './passos.js';
+import { avisoDeSubstituicao } from './confirmacao.js';
 import { resumoNota, comTomadorAtual, comServico, clonarNota } from '../routes/notas.js';
 import { perfilPublico, regimeDescricao, elegibilidadeDe, painelDe, certPublico, situacaoReceita, lerPerfil } from '../routes/perfil.js';
 import { lerServico } from '../routes/servicos.js';
@@ -117,6 +118,32 @@ export const DEFINICOES = [
 ];
 
 // ------------------------------------------------------------------ apoio
+// "Só os campos enviados mudam" vale também dentro dos grupos: o modelo que manda só o IRRF não pode apagar as outras
+// retenções, nem quem manda só o e-mail pode tirar o cliente da nota.
+export function mesclarRascunho(atual, mudancas) {
+  const base = { ...atual, ...mudancas };
+  const grupo = (a, b) => (b && typeof b === 'object' && a && typeof a === 'object' ? { ...a, ...b } : b);
+  if (mudancas.retencoesFederais) base.retencoesFederais = grupo(atual.retencoesFederais, mudancas.retencoesFederais);
+  if (mudancas.tomador) {
+    const t = mudancas.tomador; const antes = atual.tomador;
+    const documento = (x) => normalizarCnpj(x?.documento);
+    // Outra pessoa: nada do cliente anterior passa para ela.
+    const mesmo = antes && !(t.tipo && t.tipo !== antes.tipo) && !(t.documento && documento(t) !== documento(antes));
+    base.tomador = mesmo ? { ...antes, ...t, endereco: grupo(antes.endereco, t.endereco === undefined ? antes.endereco : t.endereco) } : t;
+  }
+  if (mudancas.obra) {
+    const o = mudancas.obra; const antes = atual.obra;
+    base.obra = antes && (!o.tipo || o.tipo === antes.tipo) ? { ...antes, ...o, endereco: grupo(antes.endereco, o.endereco === undefined ? antes.endereco : o.endereco) } : o;
+  }
+  return base;
+}
+// Data que não dá para ler (ex.: "dezembro", 31/02) é recusada: antes, virava hoje sem ninguém saber.
+function conferirCompetencia(campos) {
+  if (campos.competencia === undefined || campos.competencia === null || campos.competencia === '') return;
+  const s = String(campos.competencia);
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : null;
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) throw invalido('Competência inválida: use uma data que exista, no formato AAAA-MM-DD. Nada foi alterado.', { competencia: 'Use AAAA-MM-DD.' });
+}
 async function notaCurta(repo, p, n) {
   const r = await resumoNota(repo, p, n, true);
   return {
@@ -130,6 +157,8 @@ async function notaCurta(repo, p, n) {
       retencoesFederais: r.rascunho?.retencoesFederais || null, cNBS: r.rascunho?.cNBS || null, cIndOp: r.rascunho?.cIndOp || null, cClassTrib: r.rascunho?.cClassTrib || null,
     },
     camposARevisar: r.rascunho?.revisar?.length ? r.rascunho.revisar : undefined,
+    // Diga à pessoa: emitir esta nota cancela outra.
+    substituicao: ['rascunho', 'rejeitada'].includes(r.situacao) && r.rascunho ? avisoDeSubstituicao(r.rascunho) || undefined : undefined,
     ambiente: r.ambiente, notaDeTeste: r.homologacao,
     numeroNfse: r.nNfse || undefined, chaveAcesso: r.chaveAcesso || undefined, emitidaEm: r.emitidaEm || undefined,
     consultaPublica: r.documentos?.consultaPublica || undefined,
@@ -350,7 +379,10 @@ export function criarFerramentas(ctx) {
 
     async criar_rascunho(a) {
       const p = await empresa(a);
-      const r = await comTomadorAtual(repo, p.id, await comServico(repo, p.id, lerRascunho(a)));
+      // Só os campos da ferramenta: substituir uma nota (que cancela a original) começa na tela da nota, nunca aqui.
+      const campos = Object.fromEntries(Object.entries(a).filter(([k]) => k in camposNota));
+      conferirCompetencia(campos);
+      const r = await comTomadorAtual(repo, p.id, await comServico(repo, p.id, lerRascunho(campos)));
       if (r.clienteId === null && a.clienteId) throw new ErroApp(404, 'Cliente não encontrado. Use buscar_clientes.');
       if (r.servicoId === null && a.servicoId) throw new ErroApp(404, 'Serviço salvo não encontrado. Use listar_servicos.');
       if (!r.competencia) r.competencia = hojeBrasilia();
@@ -365,7 +397,8 @@ export function criarFerramentas(ctx) {
       const atual = await nota(p, a.notaId);
       if (!['rascunho', 'rejeitada'].includes(atual.situacao)) throw new ErroApp(409, 'Esta nota já foi enviada e não pode mais ser alterada. Para uma nova, use clonar_nota.');
       const mudancas = Object.fromEntries(Object.entries(a).filter(([k]) => k in camposNota));
-      let base = { ...atual.rascunho, ...mudancas };
+      conferirCompetencia(mudancas);
+      let base = mesclarRascunho(atual.rascunho, mudancas);
       // Trocou o tomador avulso: sai o vínculo com o cliente salvo (e vice-versa).
       if (mudancas.tomador && !mudancas.clienteId) base.clienteId = null;
       if (mudancas.clienteId) base.tomador = null;
@@ -375,6 +408,9 @@ export function criarFerramentas(ctx) {
       let r = lerRascunho(base);
       if (r.servicoId && r.servicoId !== atual.rascunho.servicoId) r = await comServico(repo, p.id, { ...r, descricao: mudancas.descricao ?? '', valor: mudancas.valor ?? '' });
       r = await comTomadorAtual(repo, p.id, r);
+      // Cadastro inexistente: recusa, em vez de gravar a nota sem cliente.
+      if (mudancas.clienteId && !r.clienteId) throw new ErroApp(404, 'Cliente não encontrado. Use buscar_clientes. Nada foi alterado.');
+      if (mudancas.servicoId && !r.servicoId) throw new ErroApp(404, 'Serviço salvo não encontrado. Use listar_servicos. Nada foi alterado.');
       if (!r.competencia) r.competencia = atual.rascunho.competencia || hojeBrasilia();
       if (!await repo.atualizarRascunho(p.id, atual.id, r, atual.versao)) throw new ErroApp(409, 'O rascunho foi alterado em outro aparelho agora mesmo. Tente de novo.');
       const n = await repo.nota(p.id, atual.id);
@@ -395,9 +431,10 @@ export function criarFerramentas(ctx) {
       if (['pendente', 'enviando'].includes(n.situacao)) return { situacao: n.situacao, jaEstava: true, mensagem: 'Nota pendente de confirmação da Receita. NÃO reenvie: use verificar_nota.' };
       const v = await emissao.validarNota(p, n.id);
       if (!v.ok) return { situacao: 'nao_enviada', mensagem: 'A nota não passou na validação. Nada foi enviado. Corrija com alterar_rascunho.', erros: validacaoCurta(v).erros };
-      if (!emissaoAutonoma) {
+      // Substituta: emitir cancela a nota original, sem volta. Mesmo no modo autônomo, só com o toque da pessoa.
+      if (!emissaoAutonoma || n.rascunho.substituicao) {
         const i = pendentes.findIndex((x) => x.notaId === n.id);
-        const pedido = { notaId: n.id, empresaId: p.id, versao: v.versao, revisao: v.revisao, pedidoEm: new Date().toISOString() };
+        const pedido = { notaId: n.id, empresaId: p.id, versao: v.versao, revisao: v.revisao, pedidoEm: new Date().toISOString(), avisos: (v.avisos || []).slice(0, 5) };
         if (i >= 0) pendentes[i] = pedido; else pendentes.push(pedido);
         while (pendentes.length > 5) pendentes.shift();
         return {
@@ -560,7 +597,11 @@ export async function emitirConfirmada({ app, usuario, ip }, p, notaId, { versao
   } catch (e) {
     if (e instanceof ErroApp) {
       await auditar(db, { usuarioId: usuario.id, prestadorId: p.id, acao: 'emissao.nao_concluida', entidade: 'nota', entidadeId: notaId, detalhes: { via: 'ia', status: e.status }, ip });
-      return { situacao: e.extra?.resultadoIncerto ? 'pendente' : 'nao_enviada', mensagem: e.message, ...e.extra, nota: await repo.nota(p.id, notaId) ? await notaCurta(repo, p, await repo.nota(p.id, notaId)) : undefined };
+      // A nota pode já ter saído por outro caminho (a tela da nota, outra aba): vale a situação dela, e não "não enviada".
+      const atual = await repo.nota(p.id, notaId);
+      const jaSaiu = ['emitida', 'cancelada', 'pendente', 'enviando'].includes(atual?.situacao);
+      return { mensagem: e.message, ...e.extra, situacao: e.extra?.resultadoIncerto || ['pendente', 'enviando'].includes(atual?.situacao) ? 'pendente' : jaSaiu ? atual.situacao : 'nao_enviada',
+        ...(jaSaiu && !e.extra?.resultadoIncerto ? { jaEstava: true } : {}), nota: atual ? await notaCurta(repo, p, atual) : undefined };
     }
     throw e;
   }

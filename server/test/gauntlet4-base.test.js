@@ -201,14 +201,14 @@ test('4) passar do limite ao tocar em "Emitir agora" responde 429, não emite e 
   const chave = `custo:${c.usuarioId}`;
   for (let i = 0; i < 30; i++) await app.ctx.limites.consumir(chave, 30, 60_000).catch(() => {});
   const antes = sefin.estado.geradas.size; naoTratadas.length = 0;
-  const r = await c.api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendentes[0].id, emitir: true });
+  const r = await c.api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendentes[0].id, revisao: pendentes[0].revisao, emitir: true });
   await esperar(50);
   assert.equal(r.status, 429, JSON.stringify(r.body).slice(0, 200));
   assert.deepEqual(naoTratadas, [], 'promessa rejeitada sem tratamento derruba o processo');
   assert.equal(sefin.estado.geradas.size, antes);
   assert.equal(certo(await c.api('GET', `/api/ia/conversas/${conv.id}`)).conversa.pendentes.length, 1);
   await app.ctx.db.run('DELETE FROM limites_requisicoes');
-  assert.equal(certo(await c.api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendentes[0].id, emitir: true })).resultado.situacao, 'emitida');
+  assert.equal(certo(await c.api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendentes[0].id, revisao: pendentes[0].revisao, emitir: true })).resultado.situacao, 'emitida');
 });
 
 // ------------------------------------------------------------------ 5. backup bruto do servidor

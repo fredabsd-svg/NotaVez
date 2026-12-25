@@ -158,7 +158,7 @@ test('modo com confirmação: a IA prepara, o usuário toca em "Emitir agora" e 
 
   // Outra nota não pode ser confirmada por esta conversa.
   assert.equal((await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: 'outra', emitir: true })).status, 409);
-  const e = await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendente.id, emitir: true });
+  const e = await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendente.id, revisao: pendente.revisao, emitir: true });
   assert.equal(e.status, 200, JSON.stringify(e.body));
   assert.equal(e.body.resultado.situacao, 'emitida');
   assert.equal(sefin.estado.recebidas.length, antes + 1);
@@ -169,7 +169,7 @@ test('modo com confirmação: a IA prepara, o usuário toca em "Emitir agora" e 
   assert.equal(nota.body.nota.situacao, 'emitida');
   assert.ok(nota.body.nota.chaveAcesso);
   // Confirmar de novo não reenvia.
-  assert.equal((await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendente.id, emitir: true })).status, 409);
+  assert.equal((await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendente.id, revisao: pendente.revisao, emitir: true })).status, 409);
   assert.equal(sefin.estado.recebidas.length, antes + 1);
   // A auditoria registra que a emissão veio do assistente, por confirmação.
   const aud = await app.ctx.db.all("SELECT detalhes FROM auditoria WHERE acao = 'emissao.solicitada' AND entidade_id = ?", pendente.id);
@@ -186,10 +186,83 @@ test('rascunho alterado depois da revisão: a confirmação é recusada e nada �
   const n = (await api('GET', `/api/notas/${pendente.id}`)).body.nota;
   assert.equal((await api('PUT', `/api/notas/${pendente.id}`, { rascunho: { ...n.rascunho, valor: '999,00' }, versao: n.versao })).status, 200);
   const antes = sefin.estado.recebidas.length;
-  const e = await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendente.id, emitir: true });
+  const e = await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: pendente.id, revisao: pendente.revisao, emitir: true });
   assert.equal(e.status, 200);
   assert.equal(e.body.resultado.situacao, 'nao_enviada');
   assert.equal(sefin.estado.recebidas.length, antes);
+});
+
+// O resultado da ferramenta desta rodada (na conversa continuada, o histórico traz também os das anteriores).
+const daRodada = (op) => (op.historico.at(-1).papel === 'usuario' ? null : ultimos(op)[0]);
+test('cartão antigo não emite a versão nova: o toque vale só para o que o cartão mostrava', async () => {
+  const api = await contaPronta('ia-cartao-antigo@exemplo.com');
+  await api('PUT', '/api/ia/config', { provedor: 'openai', modelo: 'gpt-5', chave: 'sk-teste-openai-0000' });
+  const conv = (await api('POST', '/api/ia/conversas', {})).body.conversa;
+  modelo = roteiroEmissao();
+  const visto = (await api('POST', `/api/ia/conversas/${conv.id}/mensagens`, { texto: 'emitir nota da Maria' })).body.conversa.pendentes[0];
+  // Em outra aba, o assistente muda o valor e pede a emissão de novo.
+  modelo = (op) => { const u = daRodada(op); return !u ? pede(['alterar_rascunho', { notaId: visto.id, valor: '9999.00' }]) : u.nome === 'alterar_rascunho' ? pede(['emitir_nota', { notaId: visto.id }]) : diz('Pronto.'); };
+  const novo = (await api('POST', `/api/ia/conversas/${conv.id}/mensagens`, { texto: 'muda para 9999' })).body.conversa.pendentes[0];
+  assert.equal(novo.valor, '9999.00');
+  assert.notEqual(novo.revisao, visto.revisao);
+  const antes = sefin.estado.recebidas.length;
+  for (const revisao of [visto.revisao, undefined]) {
+    const r = await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: visto.id, revisao, emitir: true });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.codigo, 'RESUMO_ANTIGO');
+  }
+  assert.equal(sefin.estado.recebidas.length, antes, 'nada saiu');
+  // Emitida pela tela da nota antes do toque: o chat não diz "não enviada", nem envia de novo.
+  const v = (await api('POST', `/api/notas/${visto.id}/validar`, {})).body;
+  assert.equal((await api('POST', `/api/notas/${visto.id}/emitir`, { versao: v.versao, revisao: v.revisao })).body.nota.situacao, 'emitida');
+  const r = await api('POST', `/api/ia/conversas/${conv.id}/emissao`, { notaId: visto.id, revisao: novo.revisao, emitir: true });
+  assert.equal(r.body.resultado.situacao, 'emitida', JSON.stringify(r.body.resultado));
+  assert.match(r.body.conversa.itens.at(-1).texto, /já estava emitida/);
+  assert.equal(sefin.estado.recebidas.length, antes + 1);
+});
+
+test('nota substituta: o cartão avisa que a original será cancelada, e nem no modo autônomo ela sai sem o toque', async () => {
+  const api = await contaPronta('ia-substituta@exemplo.com');
+  await api('PUT', '/api/ia/config', { provedor: 'deepseek', modelo: 'deepseek-chat', chave: 'sk-teste-deepseek', emissaoAutonoma: true });
+  let conv = (await api('POST', '/api/ia/conversas', {})).body.conversa;
+  modelo = roteiroEmissao();
+  await api('POST', `/api/ia/conversas/${conv.id}/mensagens`, { texto: 'emitir' });
+  const original = (await api('GET', '/api/notas?situacao=emitida')).body.notas[0];
+  const sub = (await api('POST', `/api/notas/${original.id}/substituir`, { cMotivo: '99', xMotivo: 'motivo de teste com quinze letras' })).body.nota;
+  conv = (await api('POST', '/api/ia/conversas', {})).body.conversa;
+  let visto = null;
+  modelo = (op) => { const u = ultimos(op)[0]; if (u?.nome === 'ver_nota') visto = u.dados; return !u ? pede(['ver_nota', { notaId: sub.id }]) : u.nome === 'ver_nota' ? pede(['alterar_rascunho', { notaId: sub.id, confirmarRevisao: ['competencia', 'valor', 'descricao', 'tributacao'] }]) : u.nome === 'alterar_rascunho' ? pede(['emitir_nota', { notaId: sub.id }]) : diz('Confira.'); };
+  const antes = sefin.estado.recebidas.length;
+  const c = (await api('POST', `/api/ia/conversas/${conv.id}/mensagens`, { texto: 'emita o rascunho' })).body.conversa;
+  assert.match(visto.substituicao, /CANCELADA/);
+  assert.equal(c.pendentes.length, 1, 'fica esperando o toque');
+  assert.match(c.pendentes[0].substitui, new RegExp(`nº ${original.nNfse} é CANCELADA`));
+  assert.equal(sefin.estado.recebidas.length, antes);
+  assert.equal((await api('GET', `/api/notas/${original.id}`)).body.nota.situacao, 'emitida');
+});
+
+test('alterar_rascunho muda só o que foi pedido, inclusive dentro dos grupos, e recusa o que não entendeu', async () => {
+  const { mesclarRascunho } = await import('../src/ia/ferramentas.js');
+  const atual = { retencoesFederais: { pis: true, cofins: true, csll: true, valorContribuicoes: '46.50', irrf: null, cp: '110.00' },
+    tomador: { tipo: 'CNPJ', documento: '11444777000161', nome: 'Cliente', email: 'a@a.example', endereco: { cep: '01001000', numero: '1' } }, obra: { tipo: 'cno', cno: '123456789012', inscImobFisc: '77' } };
+  assert.deepEqual(mesclarRascunho(atual, { retencoesFederais: { irrf: '15.00' } }).retencoesFederais, { ...atual.retencoesFederais, irrf: '15.00' });
+  assert.deepEqual(mesclarRascunho(atual, { tomador: { email: 'b@b.example' } }).tomador, { ...atual.tomador, email: 'b@b.example' });
+  assert.deepEqual(mesclarRascunho(atual, { tomador: { endereco: { numero: '2' } } }).tomador.endereco, { cep: '01001000', numero: '2' });
+  const outro = { tipo: 'CPF', documento: '52998224725', nome: 'Maria' };
+  assert.deepEqual(mesclarRascunho(atual, { tomador: outro }).tomador, outro, 'outra pessoa não herda e-mail nem endereço');
+  assert.equal(mesclarRascunho(atual, { obra: { inscImobFisc: '88' } }).obra.cno, '123456789012');
+
+  const api = await contaPronta('ia-alterar@exemplo.com');
+  await api('PUT', '/api/ia/config', { provedor: 'openai', modelo: 'gpt-5', chave: 'sk-teste-openai-0000' });
+  const conv = (await api('POST', '/api/ia/conversas', {})).body.conversa;
+  modelo = roteiroEmissao();
+  const n = (await api('POST', `/api/ia/conversas/${conv.id}/mensagens`, { texto: 'emitir nota da Maria' })).body.conversa.pendentes[0];
+  const tentar = async (args) => { let r = null; modelo = (op) => { const u = daRodada(op); if (!u) return pede(['alterar_rascunho', { notaId: n.id, ...args }]); r = u.dados; return diz('ok'); }; await api('POST', `/api/ia/conversas/${conv.id}/mensagens`, { texto: 'x' }); return r; };
+  assert.match(JSON.stringify(await tentar({ clienteId: 'nao-existe' })), /Cliente não encontrado/);
+  for (const competencia of ['dezembro', '2026-02-31']) assert.match(JSON.stringify(await tentar({ competencia })), /Competência inválida/);
+  const depois = (await api('GET', `/api/notas/${n.id}`)).body.nota;
+  assert.equal(depois.clienteNome, 'Maria da Silva');
+  assert.equal(depois.versao, n.versao, 'nada foi gravado');
 });
 
 test('modo autônomo: a IA emite sozinha e relata número e chave', async () => {
