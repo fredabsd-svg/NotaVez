@@ -1,7 +1,7 @@
 // Service worker: guarda só a "casca" do app (HTML, CSS, JS, ícones) para abrir
 // sem internet. Respostas da API NUNCA são guardadas aqui (dados fiscais e pessoais).
 // A versão termina com o resumo do conteúdo da casca: "npm run versao-web" (em server/) atualiza, e um teste confere.
-const VERSAO = 'notavez-v34-ec755a5c';
+const VERSAO = 'notavez-v34-18714cab';
 const CASCA = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css', '/css/listas.css', '/css/nota.css', '/css/inicio.css', '/css/telas.css',
   '/js/arranque.js', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/store.js', '/js/rascunho.js', '/js/corrigir.js', '/js/trocar-empresa.js',
@@ -15,7 +15,7 @@ const CASCA = [
 // Letras e imagens têm cache próprio, para uma versão nova do app não baixar tudo de novo: o nome só muda quando algum
 // arquivo de web/img ou web/fontes muda ("npm run versao-web" calcula). Aqui vai o que a moldura precisa sem internet
 // (cenas, parede, tampo, marcas e peças pequenas); as demais imagens entram quando aparecem pela primeira vez.
-const ARTE = 'notavez-arte-7f7b0d36';
+const ARTE = 'notavez-arte-993190a6';
 const PECAS = ['ampulheta', 'arquivo', 'assistente', 'busca', 'carimbo', 'certificado', 'clientes', 'concluido', 'conta', 'email', 'empresa', 'erro', 'escaninho', 'fichario', 'nfe', 'notas', 'pasta-rascunho', 'sem-acesso', 'servicos', 'vazio'];
 const MOLDURA = [
   '/fontes/texto.woff2', '/fontes/titulo.woff2',

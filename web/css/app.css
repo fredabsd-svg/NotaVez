@@ -253,8 +253,7 @@ details[open]:not(.cartao-pronto, .ia-trabalho) > summary::before { transform: r
 .item[aria-pressed="true"], .item.selecionado { border: 1.5px solid var(--link); background: var(--azul-claro); }
 .item-seta::after { content: ""; flex: none; width: 8px; height: 8px; border: solid var(--quieto); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-right: 4px; }
 /* Iniciais do cliente/fornecedor: ajuda a achar a linha de relance. */
-.avatar, .avatar-empresa { flex: none; width: 32px; height: 32px; display: grid; place-items: center; font: 700 var(--t12)/1 var(--f-titulo); letter-spacing: .02em; }
-.avatar { border-radius: 50%; background: var(--azul-claro); color: var(--link); }
+.avatar-empresa { flex: none; width: 32px; height: 32px; display: grid; place-items: center; font: 700 var(--t12)/1 var(--f-titulo); letter-spacing: .02em; }
 .avatar-empresa { border-radius: 8px; }
 .cor-1 { background: var(--ini1); color: var(--ini1-t); } .cor-2 { background: var(--ini2); color: var(--ini2-t); }
 .cor-3 { background: var(--ini3); color: var(--ini3-t); } .cor-4 { background: var(--ini4); color: var(--ini4-t); }
@@ -420,9 +419,15 @@ body:is(.nova-rebaixada, :has(main .r-pendente, main .nota-pendente)) .abas .aba
 .btn.abertura-voltar { width: auto; min-width: 0; margin: 0; flex: none; }
 .peca-abertura { pointer-events: none; }
 
-.abertura-inicio, .abertura-momento { min-height: var(--alt-cena); padding-bottom: calc(var(--sobe) + 6px);
-  background: var(--cena) right bottom / auto var(--alt-cena) no-repeat, linear-gradient(var(--parede) calc(100% - var(--alt-cena) * .479), var(--tampo) 0); }
-.abertura-momento.com-marca { background-image: var(--cena-marca), linear-gradient(var(--parede) calc(100% - var(--alt-cena) * .479), var(--tampo) 0); }
+/* --costura: a cena some aos poucos no alto e na ponta esquerda, para não deixar emenda quando a abertura é maior que ela
+   (texto em mais linhas, monitor muito largo). 4,898 é a proporção da imagem; 0,479, a altura do tampo nela. */
+.abertura-inicio, .abertura-momento { min-height: var(--alt-cena); padding-bottom: max(var(--sobe) + 6px, var(--alt-cena) * .479 + 4px);
+  --costura: linear-gradient(var(--parede), transparent) left bottom calc(var(--alt-cena) - 48px) / 100% 48px no-repeat,
+    linear-gradient(90deg, var(--parede), transparent) right calc(var(--alt-cena) * 4.898 - 160px) bottom calc(var(--alt-cena) * .479) / 160px calc(var(--alt-cena) * .521) no-repeat,
+    linear-gradient(90deg, var(--tampo), transparent) right calc(var(--alt-cena) * 4.898 - 160px) bottom 0 / 160px calc(var(--alt-cena) * .479) no-repeat;
+  --imagem: var(--cena);
+  background: var(--costura), var(--imagem) right bottom / auto var(--alt-cena) no-repeat, linear-gradient(var(--parede) calc(100% - var(--alt-cena) * .479), var(--tampo) 0); }
+.abertura-momento.com-marca { --imagem: var(--cena-marca); }
 .abertura-inicio .abertura-texto, .abertura-momento .abertura-texto { max-width: calc(100% - var(--objeto)); padding: var(--e6) var(--margem) 0; }
 .abertura-inicio h1, .abertura-momento h1 { font-size: var(--t40); }
 /* Momento sem cena (pendente, rejeitada…): a parede, o fio do tampo e a peça em pé sobre ele. */
@@ -447,6 +452,13 @@ body:is(.nova-rebaixada, :has(main .r-pendente, main .nota-pendente)) .abas .aba
 .abertura-lista .abertura-texto:not(:has(.abertura-acoes:not([hidden]))) .abertura-voltar, .abertura-trabalho .abertura-texto:not(:has(.abertura-acoes:not([hidden]))) .abertura-voltar { margin-left: auto; }
 .abertura-lista .peca-abertura { position: absolute; right: var(--margem); bottom: 14px; z-index: 1; height: calc(var(--alt-lista) - 20px); width: auto; filter: drop-shadow(-3px 3px 2px var(--sombra-contato)); }
 .abertura-inicio .abertura-voltar, .abertura-momento .abertura-voltar { position: absolute; top: var(--e2); right: var(--margem); }
+/* Uma coluna só no computador estreito: a folha cobriria a cena. Ficam o fio do tampo e o carimbo em pé, como nas listas. */
+@media (min-width: 56.25em) and (max-width: 68.6875em) {
+  .abertura-momento:not(.momento-objeto) { --tampo-h: 28px; min-height: 0; padding-bottom: calc(var(--tampo-h) + var(--e3));
+    background: var(--mesa-img) left bottom / 100% var(--tampo-h) no-repeat, var(--muro) center / 100% 100% no-repeat var(--parede); }
+  .abertura-momento:not(.momento-objeto)::after { content: ""; position: absolute; right: calc(var(--margem) + var(--e4)); bottom: 14px; width: 84px; height: min(130px, 100% - 60px); background: url(../img/pecas/carimbo-p.webp) right bottom / contain no-repeat; filter: drop-shadow(-3px 3px 3px var(--sombra-contato)); pointer-events: none; }
+  .abertura-momento:not(.momento-objeto) .abertura-texto { max-width: calc(100% - 128px); }
+}
 @media (min-width: 56.25em) and (max-width: 68.6875em) { .abertura-inicio h1, .abertura-momento h1 { font-size: var(--t28); } .abertura-inicio .abertura-texto, .abertura-momento .abertura-texto { padding-top: var(--e3); } }
 
 /* O que está parado: etiqueta com ícone e cor da situação, clicável (ui.js: etiquetaParado()). */
@@ -474,6 +486,9 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   .abertura-momento:not(.momento-objeto) + main:has(> :first-child > :first-child:is(.folha, .cartao, .colunas, .nota, .vazio)) { padding-top: 0; margin-top: calc(var(--sobe) * -1); }
   .momento-objeto + main:has(> :first-child > :first-child:is(.folha, .cartao, .colunas, .nota)) { padding-top: 0; margin-top: -52px; }
   .abertura-inicio + main .coluna-apoio, .abertura-momento:not(.momento-objeto) + main .coluna-apoio { margin-top: calc(var(--sobe) + var(--e4)); }
+}
+@media (min-width: 56.25em) and (max-width: 68.6875em) {
+  .abertura-momento:not(.momento-objeto) + main:has(> :first-child > :first-child:is(.folha, .cartao, .colunas, .nota, .vazio)) { margin-top: -12px; }
 }
 @media (max-width: 68.6875em) { .abertura + main .coluna-apoio { margin-top: 0 !important; } }
 
@@ -547,6 +562,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
 .troca-item[aria-selected="true"], .troca-item.abrindo { background: var(--azul-claro); box-shadow: inset 4px 0 0 var(--azul); }
 .troca[aria-busy="true"] .troca-item:not(.abrindo) { opacity: .45; }
 .troca-item .avatar-empresa { grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
+.troca-item .selo { max-width: 100%; white-space: normal; }
 .troca-nome { grid-column: 2; font-weight: 700; line-height: 1.3; }
 .troca-sub { grid-column: 2; font-size: var(--t12); color: var(--quieto); font-variant-numeric: tabular-nums; }
 .troca-motivos { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--e1); }
@@ -604,8 +620,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
 
   /* Momento e Início: a cena fica numa faixa embaixo do texto, nunca atrás dele. */
   /* O gradiente esfuma o alto da imagem na parede lisa (sem emenda à vista). */
-  .abertura-inicio, .abertura-momento:not(.momento-objeto) { min-height: 0; padding-bottom: 136px; background: linear-gradient(var(--parede), transparent) left bottom 108px / 100% 42px no-repeat, var(--cena) right bottom / auto 150px no-repeat, linear-gradient(var(--parede) calc(100% - 72px), var(--tampo) 0); }
-  .abertura-momento.com-marca:not(.momento-objeto) { background-image: linear-gradient(var(--parede), transparent), var(--cena-marca), linear-gradient(var(--parede) calc(100% - 72px), var(--tampo) 0); }
+  .abertura-inicio, .abertura-momento:not(.momento-objeto) { min-height: 0; padding-bottom: 136px; background: linear-gradient(var(--parede), transparent) left bottom 108px / 100% 42px no-repeat, var(--imagem) right bottom / auto 150px no-repeat, linear-gradient(var(--parede) calc(100% - 72px), var(--tampo) 0); }
   .abertura-inicio .abertura-texto, .abertura-momento .abertura-texto { max-width: none; padding: var(--e2) var(--e3) 0; gap: var(--e1); }
   .abertura-inicio h1, .abertura-momento h1 { font-size: var(--t28); }
   /* O nome completo já está no alto: o h1 do Início fica para o leitor de tela. */

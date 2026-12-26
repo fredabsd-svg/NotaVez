@@ -208,6 +208,13 @@ details.folha > summary { padding: 0 var(--e4); }
   a.linha-nota.compacta .ln-meta > .ln-num { display: none; }
 }
 /* A descrição só onde cabe sem apertar os nomes; o CNPJ e o número das tomadas, idem. */
+/* Sem lugar para tudo numa linha: as situações ficam na primeira; a busca e o mês, juntos na segunda. */
+@media (min-width: 56.25em) and (max-width: 84.9375em) {
+  .ferramentas > .filtros-caixa:first-child > .filtros, .emp-ferramentas .filtros { flex: 1 1 100%; }
+  .ferramentas > .troca-recebidas ~ .filtros-caixa > .filtros { flex: 1 0 auto; min-width: 24rem; }
+  .emp-ferramentas .filtros button { flex: none; }
+}
+@media (min-width: 80em) { .tabela-tomadas .col-doc { white-space: nowrap; } }
 @media (min-width: 56.25em) and (max-width: 79.9375em) { .tabela-notas .col-desc, .tabela-tomadas .col-doc { display: none; } }
 @media (min-width: 56.25em) and (max-width: 68.6875em) { .tabela-tomadas .col-num, .tabela-nfe .col-data { display: none; } .tabela.densa th, .tabela.densa td { padding-inline: var(--e2); } .tabela-notas .col-num { white-space: normal; } }
 /* A descrição ocupa o que sobra, numa linha só: quem pede duas linhas é o nome. O texto inteiro está na nota. */

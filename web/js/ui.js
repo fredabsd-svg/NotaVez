@@ -316,7 +316,7 @@ export function folhaDaNota(dados = {}, situacao = 'rascunho', { titulo = 'Nota 
   const corpo = [
     opcional('substitui', 'Substitui', dados.substitui, 'nota-larga'),
     campoNota('servico', 'Serviço (lista nacional)', dados.servico, 'nota-meia'),
-    campoNota('descricao', 'Descrição na nota', dados.descricao ? h('span', { class: 'nota-texto' }, dados.descricao) : null, 'nota-meia'),
+    campoNota('descricao', 'Descrição na nota', dados.descricao ? h('span', { class: 'nota-texto' }, dados.descricao) : null, (dados.descricao || '').length > 140 ? 'nota-larga' : 'nota-meia'), // texto comprido usa a linha toda
     depois ? null : competencia,
     campoNota('local', 'Local da prestação', dados.local, 'nota-meia'),
     opcional('obra', 'Obra', dados.obra, 'nota-larga'),

@@ -79,7 +79,7 @@ async function sessao(opcoes, pasta = TELAS) {
     await p.evaluate(() => document.getElementById('aviso')?.replaceChildren());
     // Pelo CSSOM (a CSP do app não aceita <style> injetado), e desfeito logo depois da foto.
     const fixos = (ligar) => p.evaluate((soltar) => {
-      for (const e of document.querySelectorAll('.topo, .empresa-ativa, .abas, .rodape-fixo')) {
+      for (const e of document.querySelectorAll('.menu-topo, .abas, .rodape-fixo, .revisao-acao')) {
         if (soltar) e.style.setProperty('position', 'static', 'important'); else e.style.removeProperty('position');
       }
       if (soltar) document.body.style.setProperty('padding-bottom', '0', 'important'); else document.body.style.removeProperty('padding-bottom');

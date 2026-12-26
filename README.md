@@ -240,4 +240,4 @@ O app se chamava **NotaVez** e passou a se chamar **Nota Sem Stress**. Alguns id
 
 O Nota Sem Stress não é um aplicativo oficial da Receita Federal nem do Comitê Gestor da NFS-e. A logomarca da NFS-e aparece apenas no DANFSe, como exige a NT 008.
 
-Licença [MIT](LICENSE).
+Licença [MIT](LICENSE). As letras do app (Bricolage Grotesque e Figtree) usam a SIL Open Font License 1.1: [web/fontes/LICENCAS.txt](web/fontes/LICENCAS.txt).

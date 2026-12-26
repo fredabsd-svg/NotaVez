@@ -97,10 +97,12 @@
 @media (min-width: 56.25em) and (max-width: 79.9375em) {
   .ini-colunas { grid-template-columns: minmax(0, 1fr); }
   .abertura-inicio + main .ini-colunas .coluna-apoio { margin-top: 0; }
-  /* Folha na largura toda: começa abaixo da cena, para não cobrir o carimbo. */
-  /* A cena encolhe e o texto termina acima do tampo: nada sobre a madeira. */
-  .abertura-inicio.ini { --alt-cena: 180px; --objeto: 196px; padding-bottom: 90px; }
-  .abertura-inicio.ini + main:has(> .ini-colunas) { margin-top: 0; padding-top: var(--e3); }
+  /* Folha na largura toda: em vez da cena, o fio do tampo e o carimbo em pé, como nas listas. */
+  .abertura-inicio.ini { --tampo-h: 28px; min-height: 0; padding-bottom: calc(var(--tampo-h) + var(--e3));
+    background: var(--mesa-img) left bottom / 100% var(--tampo-h) no-repeat, var(--muro) center / 100% 100% no-repeat var(--parede); }
+  .abertura-inicio.ini::after { content: ""; position: absolute; right: calc(var(--margem) + var(--e4)); bottom: 14px; width: 98px; height: min(150px, 100% - 40px); background: url(../img/pecas/carimbo-p.webp) right bottom / contain no-repeat; filter: drop-shadow(-3px 3px 3px var(--sombra-contato)); pointer-events: none; }
+  .abertura-inicio.ini .abertura-texto { max-width: calc(100% - 140px); }
+  .abertura-inicio.ini + main:has(> .ini-colunas) { margin-top: -12px; padding-top: 0; }
 }
 /* Computador largo: as duas colunas terminam juntas; o gráfico ocupa a sobra. */
 @media (min-width: 80em) {
