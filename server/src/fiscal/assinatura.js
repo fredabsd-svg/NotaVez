@@ -20,18 +20,24 @@ export function assinarPedidoEvento(xml, { chavePem, certPem }) {
   return assinarElemento(xml, 'infPedReg', { chavePem, certPem });
 }
 
-function assinarElemento(xml, elemento, { chavePem, certPem }) {
+// Evento da NF-e (manifestação do destinatário): o leiaute da NF-e ainda fixa RSA-SHA1 e SHA-1 (xmldsig-core-schema_v1.01);
+// com SHA-256 a SEFAZ recusa por falha de esquema.
+export function assinarEventoNfe(xml, { chavePem, certPem }) {
+  return assinarElemento(xml, 'infEvento', { chavePem, certPem }, { assinatura: 'http://www.w3.org/2000/09/xmldsig#rsa-sha1', digest: 'http://www.w3.org/2000/09/xmldsig#sha1', c14n: C14N });
+}
+
+function assinarElemento(xml, elemento, { chavePem, certPem }, alg = ALG) {
   const sig = new SignedXml({
     privateKey: chavePem,
     publicCert: certPem,
-    signatureAlgorithm: ALG.assinatura,
-    canonicalizationAlgorithm: ALG.c14n,
+    signatureAlgorithm: alg.assinatura,
+    canonicalizationAlgorithm: alg.c14n,
     getKeyInfoContent: () => `<X509Data><X509Certificate>${certBase64(certPem)}</X509Certificate></X509Data>`,
   });
   sig.addReference({
     xpath: `//*[local-name(.)='${elemento}']`,
-    transforms: ['http://www.w3.org/2000/09/xmldsig#enveloped-signature', ALG.c14n],
-    digestAlgorithm: ALG.digest,
+    transforms: ['http://www.w3.org/2000/09/xmldsig#enveloped-signature', alg.c14n],
+    digestAlgorithm: alg.digest,
   });
   sig.computeSignature(xml, { location: { reference: `//*[local-name(.)='${elemento}']`, action: 'after' } });
   return sig.getSignedXml();

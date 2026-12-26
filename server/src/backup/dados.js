@@ -68,7 +68,8 @@ export const TABELAS = [
     colunas: [col('prestador_id', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'producao'), col('ciencia_automatica', I, true, 0),
       col('intervalo_horas', I, true, 24), col('cadastro_cifrado', CJ), col('empresa_cadastrada_em'), col('certificado_enviado_id'), col('certificado_enviado_em'),
       col('configurada_em'), col('ultima_sincronizacao_em'), col('ultimo_nsu', I, true, 0), col('cursor'), col('ultimo_erro_cifrado', C), col('ultimo_erro_em'),
-      col('criado_em', T, true), col('atualizado_em', T, true), col('aceite_acbr_em'), col('aceite_acbr_versao')] },
+      col('criado_em', T, true), col('atualizado_em', T, true), col('aceite_acbr_em'), col('aceite_acbr_versao'),
+      col('fonte', T, true, 'acbr'), col('nsu_lacunas')] },
   // Espera entre downloads e conferência do destinatário são técnicas: a leitura seguinte refaz a partir do XML.
   { nome: 'nfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice', 'xml_tentativas', 'xml_proxima_em', 'terceiro'],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('acbr_id', T, true), col('nsu', I), col('esquema', T, true),
@@ -298,6 +299,8 @@ export function validarConteudo(conteudo, { sentinelaAtual = indiceCego(SENTINEL
   unicos('notas', (l) => (texto(l.chave_cifrada) ? `${l.prestador_id}:${texto(l.chave_cifrada)}` : null));
   unicos('notas', (l) => (texto(l.id_dps_cifrado) ? `${l.ambiente}:${texto(l.id_dps_cifrado)}` : null));
   unicos('notas_tomadas', (l) => `${l.prestador_id}:${l.ambiente}:${texto(l.chave_cifrada)}`);
+  // A fonte das NF-e decide quem é consultado: qualquer outra coisa no arquivo vale como a ACBr.
+  for (const l of tb.nfe_distribuicao) if (l.fonte !== 'sefaz') l.fonte = 'acbr';
   // Backup de antes da trava: duas manifestações conclusivas em andamento na mesma nota não cabem no banco. Fica a mais nova;
   // a outra volta como resultado incerto (o app confere com a ACBr).
   const conclusivas = new Set();

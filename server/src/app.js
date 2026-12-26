@@ -24,6 +24,7 @@ import { rotasBackup } from './routes/backup.js';
 import { rotasEmail } from './routes/email.js';
 import { rotasNfe } from './routes/nfe.js';
 import { criarAcbr } from './nfe/acbr.js';
+import { criarSefaz } from './nfe/sefaz.js';
 import { criarNfeRecebidas } from './nfe/recebidas.js';
 import { criarOneDrive } from './onedrive/servico.js';
 import { rotasOneDrive } from './routes/onedrive.js';
@@ -44,6 +45,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   entregarRecuperacao = criarEntregaRecuperacao(), contaPublica = config.contaPublica, proxiesConfiaveis = config.proxiesConfiaveis,
   assetlinksArquivo = config.assetlinksArquivo, consultarCnpj = criarConsultaCnpj(), consultarCep = criarConsultaCep(), govbr = config.govbr, pausaEntreEmpresasMs, intervaloSincronizacaoMs, chamarIa, listarModelosIa, vigiaIaMs, sondasBackup,
   enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr, fetchGraph,
+  // SEFAZ das NF-e recebidas (busca direta). Nos testes, em desenvolvimento e na demonstração, só com uma simulada: nada vai à SEFAZ de verdade.
+  sefazNfe = { ligada: !config.dev && !config.demo },
   // Os certificados fictícios dos testes e da demonstração não são da ICP-Brasil: lá a cadeia não é conferida.
   conferirCadeia = config.dev || config.demo ? () => 'comprovada' : conferirCadeiaIcp } = {}) {
   const db = await abrirBanco(banco);
@@ -69,9 +72,9 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   app.ctx.ia = criarServicoIa(app.ctx, { ...(chamarIa ? { chamar: chamarIa } : {}), ...(listarModelosIa ? { listar: listarModelosIa } : {}), ...(vigiaIaMs ? { vigiaMs: vigiaIaMs } : {}), log: app.log });
   // E-mail das notas: conta Google/Microsoft conectada (OAuth) ou SMTP com usuário e senha.
   app.ctx.emailOAuth = criarOAuthEmail({ db, credenciais: emailOAuth, ...(fetchEmailOAuth ? { fetch: fetchEmailOAuth } : {}) });
-  // NF-e recebidas (mercadorias) pela ACBr API: busca na SEFAZ, XML, DANFE e manifestação do destinatário.
+  // NF-e recebidas (mercadorias), direto na SEFAZ ou pela ACBr API: busca, XML, DANFE e manifestação do destinatário.
   app.ctx.acbr = criarAcbr({ db, ...(fetchAcbr ? { fetch: fetchAcbr } : {}) });
-  app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, consultarCnpj, conferirCadeia });
+  app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, sefaz: criarSefaz(sefazNfe), consultarCnpj, conferirCadeia });
   // Cópia das notas (XML e PDF) no OneDrive da conta, de hora em hora.
   app.ctx.onedrive = criarOneDrive({ db, repo, oauth: app.ctx.emailOAuth, nfeRecebidas: app.ctx.nfeRecebidas, ...(fetchGraph ? { fetch: fetchGraph } : {}) });
   app.ctx.email = criarServicoEmail(app.ctx, { ...(enviarEmail ? { enviar: enviarEmail } : {}), permitirRedeLocal: emailRedeLocal ?? (config.dev || config.demo), oauth: app.ctx.emailOAuth });
@@ -237,7 +240,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     const fim = Date.now() + Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
     // Notas sem resposta da Receita são conferidas de hora em hora, e não só uma vez por dia (/api/cron/pendentes).
     await emissao.verificarPendentes({ ateMs: Date.now() + 30_000 }).then(() => app.ctx.tarefaConcluida('pendentes'), (e) => console.error(`[pendentes] ${e.message}`));
-    // NFS-e (Receita) primeiro, com até 3/4 do tempo; depois as NF-e recebidas (leitura na ACBr, sem consumir créditos).
+    // NFS-e (Receita) primeiro, com até 3/4 do tempo; depois as NF-e recebidas (na SEFAZ ou na ACBr, sem consumir créditos).
     const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + (fim - Date.now()) * 0.75, recenteMs: 30 * 60_000 });
     const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: fim }).catch((e) => ({ erro: e.message }));
     await anotarRodadas({ notas: r, nfe });

@@ -52,3 +52,18 @@ export function gerarCertificadoTeste({ cnpj = '11222333000181', senha = 'teste'
     caChavePem: pki.privateKeyToPem(ca.privateKey),
   };
 }
+
+// Certificado do servidor simulado (localhost), assinado pela mesma autoridade fictícia.
+export function certServidor(caPem, caChavePem) {
+  const k = pki.rsa.generateKeyPair(2048);
+  const c = pki.createCertificate();
+  c.publicKey = k.publicKey;
+  c.serialNumber = '10';
+  c.validity.notBefore = new Date(Date.now() - 86400_000);
+  c.validity.notAfter = new Date(Date.now() + 86400_000);
+  c.setSubject([{ name: 'commonName', value: 'localhost' }]);
+  c.setIssuer(pki.certificateFromPem(caPem).subject.attributes);
+  c.setExtensions([{ name: 'subjectAltName', altNames: [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }] }]);
+  c.sign(pki.privateKeyFromPem(caChavePem), forge.md.sha256.create());
+  return { key: pki.privateKeyToPem(k.privateKey), cert: pki.certificateToPem(c) };
+}

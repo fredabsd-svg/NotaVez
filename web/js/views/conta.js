@@ -143,7 +143,7 @@ export async function tela(_, query = {}) {
     h('div', { class: 'folha-corpo excluir-conta' },
       h('div', { class: 'texto-leitura' },
         h('p', {}, 'Antes de excluir, baixe os documentos de que precisa. A conta, sessões, perfil, clientes, serviços, rascunhos, notas, registros associados e certificado A1 serão apagados do banco ativo do serviço.'),
-        h('p', {}, 'Se a busca de NF-e foi ativada em alguma empresa, o certificado A1 dela, a senha e o cadastro enviados à ACBr continuam lá: aqui só a busca é desligada. Para pedir a remoção, fale com o responsável indicado na página de privacidade.'),
+        h('p', {}, 'Se a busca de NF-e pela ACBr foi ativada em alguma empresa, o certificado A1 dela, a senha e o cadastro enviados à ACBr continuam lá: aqui só a busca é desligada. Para pedir a remoção, fale com o responsável indicado na página de privacidade.'),
         h('p', {}, 'Notas em envio ou com resultado incerto precisam ser verificadas primeiro. Excluir aqui não cancela documentos já emitidos nem apaga registros mantidos pelos sistemas fiscais oficiais.'),
         h('p', {}, 'Os dados locais desta conta serão removidos deste navegador quando possível. Outros aparelhos precisam se conectar para reconhecer a sessão revogada; limpe o armazenamento deles para apagar cópias locais.'),
         h('a', { class: 'link', href: '/privacidade.html' }, 'Consultar privacidade e retenção')),

@@ -4,7 +4,8 @@
 // - Só a automação é desligada. O cadastro da empresa e o certificado ficam na ACBr: outro app da mesma conta ACBr pode usá-los.
 // - A remoção no app nunca espera pela ACBr: o CNPJ entra numa fila na mesma transação da remoção, o app tenta desligar
 //   na hora e, se a ACBr não responder, a rodada automática tenta de novo, com espera cada vez maior (até uma vez por dia).
-// - CNPJ ainda ativo em outra empresa ou conta do app sai da fila sem nada ser desligado.
+// - CNPJ ainda ativo na ACBr em outra empresa ou conta do app sai da fila sem nada ser desligado.
+// - Empresa que passou para a busca direta na SEFAZ também entra aqui: as duas leituras ao mesmo tempo bloqueariam o CNPJ.
 import { agora } from '../db/banco.js';
 import { decifrar } from '../security/cripto.js';
 import { proximaTentativa } from '../util/espera.js';
@@ -18,7 +19,7 @@ export async function agendarDesligamentoAcbr(db, { prestadorId = null, usuarioI
     SELECT DISTINCT ON (p.documento_indice) p.documento_indice, p.documento_cifrado, d.ambiente, d.intervalo_horas, ?, ?
       FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
       JOIN nfe_titulares t ON t.documento_indice = p.documento_indice AND t.usuario_id = p.usuario_id -- só quem é dono do CNPJ na ACBr mexe nele
-      WHERE d.ativa = 1 AND ${onde}
+      WHERE d.ativa = 1 AND d.fonte = 'acbr' AND ${onde}
     ON CONFLICT (documento_indice) DO UPDATE SET ambiente = EXCLUDED.ambiente, intervalo_horas = EXCLUDED.intervalo_horas, tentativas = 0, proxima_em = EXCLUDED.proxima_em`,
   agora(), agora(), id);
   if (desativar) await db.run('UPDATE nfe_distribuicao SET ativa = 0, atualizado_em = ? WHERE prestador_id = ? AND ativa = 1', agora(), prestadorId);
@@ -27,7 +28,7 @@ export async function agendarDesligamentoAcbr(db, { prestadorId = null, usuarioI
 // `publicar(prestadorId, documento)`: deixa a ACBr igual à configuração da empresa no app.
 export function criarDesligamentos({ db, acbr, configuracaoAcbr, publicar }) {
   const empresaAtiva = (indice) => db.get(`SELECT d.prestador_id AS id FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
-    JOIN nfe_titulares t ON t.documento_indice = p.documento_indice AND t.usuario_id = p.usuario_id WHERE d.ativa = 1 AND p.documento_indice = ? LIMIT 1`, indice);
+    JOIN nfe_titulares t ON t.documento_indice = p.documento_indice AND t.usuario_id = p.usuario_id WHERE d.ativa = 1 AND d.fonte = 'acbr' AND p.documento_indice = ? LIMIT 1`, indice);
 
   // Desliga na ACBr o que está na fila, até o prazo. Devolve contagens.
   async function processar({ ateMs = Date.now() + 8_000 } = {}) {

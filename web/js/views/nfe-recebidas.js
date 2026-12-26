@@ -1,5 +1,5 @@
-// NF-e recebidas (mercadorias): notas que fornecedores emitiram contra o CNPJ da empresa ativa, trazidas da SEFAZ pela
-// ACBr API. Mostra o prazo de manifestação (90 dias da autorização; Ciência em 10) com contagem regressiva e cor,
+// NF-e recebidas (mercadorias): notas que fornecedores emitiram contra o CNPJ da empresa ativa, trazidas direto da SEFAZ
+// (sem custo) ou pela ACBr API, conforme a escolha da empresa. Mostra o prazo de manifestação (90 dias da autorização; Ciência em 10) com contagem regressiva e cor,
 // e permite manifestar uma a uma ou em lote. Fica na aba "Tomadas", ao lado das NFS-e tomadas.
 import { h, campo, moeda, dataHora, chaveFormatada, aviso, icone, ICONES, plural, vazio, copiarTexto, recarregarTela, folha, tabela, alerta } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
@@ -44,7 +44,7 @@ const seloPrazo = (n) => (n.diasRestantes === null || n.diasRestantes === undefi
   : h('span', { class: `prazo prazo-${n.faixaPrazo}`, title: n.limiteConclusiva ? `Prazo da manifestação conclusiva: até ${dia(n.limiteConclusiva)}` : undefined }, textoPrazo(n.diasRestantes)));
 
 async function baixar(url, nomePadrao, { abrir = false } = {}) {
-  // A aba é aberta já no toque: depois da espera pela ACBr, o bloqueador de pop-up a impediria sem avisar.
+  // A aba é aberta já no toque: depois da espera pelo arquivo, o bloqueador de pop-up a impediria sem avisar.
   const aba = abrir ? window.open('', '_blank') : null;
   if (aba) aba.opener = null;
   try {
@@ -69,49 +69,82 @@ export function trocaRecebidas(atual) {
 }
 
 // ----------------------------------------------------------------- ativação (empresa ainda sem a busca de NF-e)
+const CREDITO = ' Consome 1 crédito da ACBr.';
+const horario = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
 function telaAtivacao(estado, { reabrir }) {
   const pend = estado.pendencias || [];
+  // Direto na SEFAZ é o caminho normal. A escolha só aparece onde o servidor também tem a ACBr configurada.
+  const temEscolha = !!(estado.fontes?.sefaz && (estado.fontes.acbr || estado.fonte === 'acbr'));
+  const fonte = campo({ rotulo: 'De onde buscar', valor: estado.fonte, opcoes: [['sefaz', 'Direto na SEFAZ (sem custo)'], ['acbr', 'Pela ACBr API (consome créditos)']] });
   const email = campo({ rotulo: 'E-mail da empresa', ajuda: 'A ACBr exige um e-mail no cadastro da empresa.', tipo: 'email', valor: estado.email || '', atributos: { autocomplete: 'email' } });
   const ambiente = campo({ rotulo: 'Ambiente', valor: estado.ambiente || 'producao', opcoes: [['producao', 'Produção (notas reais dos fornecedores)'], ['homologacao', 'Homologação (testes)']] });
-  const intervalo = campo({ rotulo: 'Buscar na SEFAZ a cada', valor: String(estado.intervaloHoras || 24), opcoes: INTERVALOS.map((x) => [String(x), x === 1 ? '1 hora' : `${x} horas`]),
-    ajuda: 'A ACBr consulta a SEFAZ sozinha nesse intervalo (nunca menos de 1 hora, para evitar bloqueio por consumo indevido).' });
+  const intervalo = campo({ rotulo: 'Buscar na SEFAZ a cada', valor: String(estado.configurada ? estado.intervaloHoras : estado.fonte === 'acbr' ? 24 : 4), opcoes: INTERVALOS.map((x) => [String(x), x === 1 ? '1 hora' : `${x} horas`]),
+    ajuda: 'A busca é automática. A SEFAZ bloqueia por 1 hora quem consulta antes do tempo, e o app respeita essa espera.' });
   const ciencia = h('input', { type: 'checkbox', id: 'nfe-ciencia-auto', checked: !!estado.cienciaAutomatica });
+  const custoCiencia = h('span', {}, ' Cada Ciência consome 1 crédito da ACBr.');
   // Autorização própria: a chave privada da empresa passa a ficar guardada em um terceiro.
   const aceite = h('input', { type: 'checkbox', id: 'nfe-aceite-acbr', checked: !!estado.aceiteAcbrEm, 'aria-describedby': 'nfe-aceite-erro' });
+  const caixaAceite = h('label', { class: 'caixa', for: 'nfe-aceite-acbr' }, aceite, h('span', {}, 'Autorizo o envio do certificado digital A1 desta empresa e da senha dele à ACBr API, uma empresa de fora que consulta a SEFAZ com eles. Os dois ficam guardados lá, e remover o certificado aqui no app não apaga essa cópia.'));
   const erroAceite = h('p', { class: 'erro-campo', id: 'nfe-aceite-erro', role: 'alert', hidden: true }, 'Marque a autorização para continuar.');
   aceite.addEventListener('change', () => { erroAceite.hidden = true; });
-  const botao = h('button', { class: 'btn btn-primario', type: 'submit', disabled: pend.length > 0 }, estado.configurada ? 'Salvar e ativar' : 'Ativar a busca de NF-e');
+  const explicaFonte = h('p', { class: 'suave' });
+  const atual = () => (temEscolha ? fonte.entrada.value : estado.fonte);
+  // "Servidor sem a integração" é da fonte em uso: não impede de escolher a outra.
+  const impedido = () => pend.some((p) => p.id !== 'servidor' || atual() === estado.fonte);
+  const mostrarFonte = () => {
+    const acbr = atual() === 'acbr';
+    email.hidden = caixaAceite.hidden = custoCiencia.hidden = !acbr;
+    erroAceite.hidden = true;
+    botao.disabled = impedido();
+    explicaFonte.textContent = acbr
+      ? 'O certificado A1 da empresa e a senha dele são enviados à ACBr, junto com o cadastro. Eles continuam lá mesmo que você desative a busca ou exclua a empresa ou a conta.'
+      : estado.configurada && estado.fonte === 'acbr'
+        ? 'Ao salvar, a busca automática desta empresa na ACBr é desligada e o app passa a consultar a SEFAZ. As notas já lidas e os prazos continuam aqui. O certificado que já foi enviado à ACBr continua lá.'
+        : 'O app consulta a SEFAZ com o certificado A1 da própria empresa. Ele não sai daqui para nenhuma outra empresa, e a SEFAZ não cobra pela consulta.';
+  };
+  const botao = h('button', { class: 'btn btn-primario', type: 'submit' }, estado.configurada ? 'Salvar e ativar' : 'Ativar a busca de NF-e');
+  fonte.entrada.addEventListener('change', mostrarFonte);
+  mostrarFonte();
   const erro = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
   const form = h('form', { novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
     erro.hidden = true;
-    if (!aceite.checked) { erroAceite.hidden = false; aceite.focus(); return; }
+    const escolhida = atual();
+    if (escolhida === 'acbr' && !aceite.checked) { erroAceite.hidden = false; aceite.focus(); return; }
     botao.disabled = true;
     try {
-      await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, email: email.entrada.value.trim(), ambiente: ambiente.entrada.value,
-        intervaloHoras: Number(intervalo.entrada.value), cienciaAutomatica: ciencia.checked, aceiteAcbr: aceite.checked });
-      aviso('Busca de NF-e ativada. As notas aparecem aqui depois da primeira consulta da ACBr à SEFAZ.', 7000);
+      await api('PUT', '/api/nfe/recebidas/configuracao', { ativa: true, fonte: escolhida, ambiente: ambiente.entrada.value, intervaloHoras: Number(intervalo.entrada.value), cienciaAutomatica: ciencia.checked,
+        ...(escolhida === 'acbr' ? { email: email.entrada.value.trim(), aceiteAcbr: aceite.checked } : {}) });
+      aviso(escolhida === 'acbr' ? 'Busca de NF-e ativada. As notas aparecem aqui depois da primeira consulta da ACBr à SEFAZ.'
+        : 'Busca de NF-e ativada. Toque em "Buscar na SEFAZ" para a primeira consulta, ou espere a busca automática.', 7000);
       reabrir();
     } catch (err) {
       if (err instanceof ErroApi && err.dados?.campos?.email) email.erro(err.dados.campos.email);
       erro.textContent = err.message; erro.hidden = false;
-    } finally { botao.disabled = pend.length > 0; }
-  } }, email, ambiente, intervalo,
+    } finally { botao.disabled = impedido(); }
+  } }, temEscolha ? fonte : null, explicaFonte, email, ambiente, intervalo,
   h('label', { class: 'caixa', for: 'nfe-ciencia-auto' }, ciencia, h('span', {}, h('strong', {}, 'Ciência da Operação automática'),
-    h('span', { class: 'ajuda' }, 'Registra a Ciência sozinha em toda nota que chegar: libera o XML completo e o DANFE. Não é a manifestação definitiva (confirmação ou desconhecimento), que continua com você. Cada Ciência consome 1 crédito da ACBr.'))),
-  h('label', { class: 'caixa', for: 'nfe-aceite-acbr' }, aceite, h('span', {}, 'Autorizo o envio do certificado digital A1 desta empresa e da senha dele à ACBr API, uma empresa de fora que consulta a SEFAZ com eles. Os dois ficam guardados lá, e remover o certificado aqui no app não apaga essa cópia.')),
-  erroAceite, erro, botao);
+    h('span', { class: 'ajuda' }, 'Registra a Ciência sozinha em toda nota que chegar: libera o XML completo e o DANFE. Não é a manifestação definitiva (confirmação ou desconhecimento), que continua com você.', custoCiencia))),
+  caixaAceite, erroAceite, erro, botao);
   return [
     h('div', { class: 'folha-corpo folha-parte' },
       h('h2', {}, 'NF-e recebidas (mercadorias)'),
-      h('p', {}, 'O app traz da SEFAZ, pela ACBr, as NF-e emitidas contra o CNPJ desta empresa: mostra o prazo de manifestação de cada uma e permite manifestar uma a uma ou em lote.'),
-      h('p', {}, 'Ao ativar, o certificado A1 da empresa e a senha dele são enviados à ACBr, junto com o cadastro. Eles continuam lá mesmo que você desative a busca ou exclua a empresa ou a conta. ',
-        h('a', { href: '/privacidade.html' }, 'Saiba como pedir a remoção.')),
+      h('p', {}, 'O app traz da SEFAZ as NF-e emitidas contra o CNPJ desta empresa, mostra o prazo de manifestação de cada uma e permite manifestar uma a uma ou em lote.'),
+      h('p', {}, 'A SEFAZ guarda as notas por 90 dias e só começa a separar as de um CNPJ depois da primeira consulta dele. ',
+        h('a', { href: '/privacidade.html' }, 'O que é feito com os dados.')),
       h('p', { class: 'suave' }, `Prazos (${NORMA}): a manifestação conclusiva vai até 90 dias da autorização da NF-e e a Ciência, até 10 dias. Sem manifestação conclusiva no prazo, a operação passa a valer como confirmada, inclusive uma nota fria contra o CNPJ.`)),
     pend.length ? alerta('atencao', [h('strong', {}, 'Antes de ativar:'), h('ul', {}, pend.map((p) => h('li', {}, p.texto)))],
       { atributos: { role: 'status' }, acoes: pend.some((p) => p.id.startsWith('certificado')) ? h('a', { class: 'btn btn-pequeno', href: '#/perfil?secao=certificado' }, 'Abrir o certificado da empresa') : null }) : null,
     h('div', { class: 'folha-corpo folha-parte configurar-busca' }, h('h2', {}, 'Configurar a busca'), form),
   ];
+}
+
+// De quando é a lista e quando vem a próxima busca.
+function rodapeDaBusca(e) {
+  if (e.fonte !== 'sefaz') return e.ultimaSincronizacaoEm ? `Lido da ACBr em ${dataHora(e.ultimaSincronizacaoEm)}${e.ativa ? ` · a ACBr consulta a SEFAZ a cada ${plural(e.intervaloHoras, 'hora', 'horas')}.` : '.'}` : 'Ainda não lido da ACBr.';
+  const quando = e.ultimaSincronizacaoEm ? `Última consulta à SEFAZ em ${dataHora(e.ultimaSincronizacaoEm)}` : 'Ainda não consultado na SEFAZ';
+  return `${quando}${e.ativa ? ` · busca automática a cada ${plural(e.intervaloHoras, 'hora', 'horas')}` : ''}${e.ativa && e.proximaBuscaEm ? ` · próxima consulta permitida depois das ${horario(e.proximaBuscaEm)}` : ''}.`;
 }
 
 // ----------------------------------------------------------------- lista
@@ -133,7 +166,22 @@ export async function lista(_, query) {
       folha({ classe: 'folha-lista folha-ativacao', atributos: { 'aria-label': 'NF-e recebidas' } }, h('div', { class: 'ferramentas' }, trocaRecebidas('nfe')), telaAtivacao(estado, { reabrir }))) };
   }
 
-  // Leitura do que a ACBr já trouxe (não consome créditos) e busca imediata na SEFAZ (consome).
+  // Direto na SEFAZ há uma ação só: buscar (o app não consulta antes da hora permitida). Pela ACBr são duas: ler o que ela já
+  // trouxe (não consome créditos) e pedir uma consulta à SEFAZ agora (consome).
+  const direta = estado.fonte === 'sefaz';
+  const buscarDireto = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    buscarDireto.disabled = true; buscarDireto.textContent = 'Consultando a SEFAZ…';
+    try {
+      const { resultado: r } = await api('POST', '/api/nfe/recebidas/atualizar', {});
+      const quando = r.proximaEm ? ` A próxima consulta pode ser feita depois das ${horario(r.proximaEm)}.` : '';
+      aviso(r.situacao === 'em_andamento' ? 'Uma busca já está em andamento.'
+        : r.situacao === 'bloqueada' ? `A SEFAZ pediu para esperar 1 hora antes da próxima consulta deste CNPJ.${quando}`
+          : r.documentosNovos ? `${plural(r.documentosNovos, 'documento novo', 'documentos novos')} da SEFAZ.${r.situacao === 'parcial' ? ' Ainda há mais: toque de novo ou espere a busca automática.' : ''}`
+            : r.situacao === 'aguardando' ? `A SEFAZ só aceita uma consulta por hora para cada CNPJ.${quando}`
+              : r.primeira ? `Primeira consulta feita. A SEFAZ passa a separar as notas deste CNPJ a partir de agora.${quando}` : `A SEFAZ não tinha notas novas.${quando}`, 8000);
+      reabrir();
+    } catch (e) { aviso(e.message, 8000); buscarDireto.disabled = false; buscarDireto.textContent = 'Buscar na SEFAZ'; }
+  } }, icone(ICONES.atualizar), 'Buscar na SEFAZ');
   const atualizar = h('button', { class: 'btn', type: 'button', onclick: async () => {
     atualizar.disabled = true; atualizar.textContent = 'Atualizando…';
     try {
@@ -222,7 +270,7 @@ export async function lista(_, query) {
       justificativa = (prompt(`${t.nome}: escreva a justificativa (de 15 a 255 caracteres). Ela vai igual para as ${notas.length} notas.`) || '').trim();
       if (justificativa.length < 15) { aviso('A justificativa precisa ter ao menos 15 caracteres. Nada foi enviado.'); return; }
     }
-    if (!confirm(`Registrar "${t.nome}" em ${plural(notas.length, 'nota', 'notas')}? ${t.efeito} Cada manifestação consome 1 crédito da ACBr.`)) return;
+    if (!confirm(`Registrar "${t.nome}" em ${plural(notas.length, 'nota', 'notas')}? ${t.efeito}${direta ? '' : ' Cada manifestação consome 1 crédito da ACBr.'}`)) return;
     for (const b of barra.querySelectorAll('button')) b.disabled = true;
     // HTTP 200 não quer dizer registrada: a SEFAZ pode rejeitar ou ainda estar processando.
     const falhas = [];
@@ -241,7 +289,7 @@ export async function lista(_, query) {
         // A mesma justificativa vai para todas: se ela não serve, para na primeira.
         if (i === 0 && e.dados?.campos?.justificativa) { aviso(e.message, 8000); progresso.textContent = ''; atualizarBarra(); return; }
         // 401: a empresa ou a conta mudou enquanto a resposta chegava, e o envio pode já ter sido feito.
-        const semResposta = e.status === 0 || e.status === 401 || e.dados?.codigo === 'ACBR_INCERTO' || (e.status >= 500 && e.status !== 503);
+        const semResposta = e.status === 0 || e.status === 401 || ['ACBR_INCERTO', 'SEFAZ_INCERTO'].includes(e.dados?.codigo) || (e.status >= 500 && e.status !== 503);
         (semResposta ? incertas : falhas).push(`${nome}: ${e.message}`);
       }
     }
@@ -283,7 +331,10 @@ export async function lista(_, query) {
       corpo.replaceChildren(aplicado
         ? vazio({ icone: ICONES.busca, titulo: 'Nenhuma NF-e encontrada', texto: 'Confira o fornecedor, o CNPJ, o número ou a chave digitados.' })
         : vazio({ peca: 'nfe', titulo: situacao === 'pendentes' ? 'Nenhuma NF-e a manifestar' : 'Nenhuma NF-e neste filtro',
-          texto: dados.totais?.todas ? 'Escolha outro filtro para ver as demais notas.' : 'As notas aparecem depois da primeira consulta da ACBr à SEFAZ. Toque em "Atualizar" para ler o que já chegou.' }));
+          texto: dados.totais?.todas ? 'Escolha outro filtro para ver as demais notas.'
+            : !direta ? 'As notas aparecem depois da primeira consulta da ACBr à SEFAZ. Toque em "Atualizar" para ler o que já chegou.'
+              : estado.semFilaNaSefaz ? 'A SEFAZ começou a separar as notas deste CNPJ na primeira consulta. As próximas chegam sozinhas.'
+                : estado.ultimaSincronizacaoEm ? 'A SEFAZ não tem notas para este CNPJ nos últimos 90 dias.' : 'Toque em "Buscar na SEFAZ" para trazer as notas dos últimos 90 dias.' }));
       return;
     }
     // A ordem vem do servidor (prazo mais curto primeiro) e a lista chega aos poucos: ordenar pelo cabeçalho só quando
@@ -315,21 +366,22 @@ export async function lista(_, query) {
 
   return {
     titulo: 'Notas tomadas', aba: 'tomadas',
-    abertura: { tipo: 'lista', peca: 'nfe', acoes: [maisAcoes(atualizar, estado.ativa ? buscarSefaz : null)] },
+    abertura: { tipo: 'lista', peca: 'nfe', acoes: direta ? (estado.ativa ? [buscarDireto] : []) : [maisAcoes(atualizar, estado.ativa ? buscarSefaz : null)] },
     node: h('div', {}, daTela,
       estado.ativa ? null : alerta('atencao', 'A busca de NF-e desta empresa está desligada: notas novas não chegam. As já lidas e os prazos continuam aqui. Para ligar de novo, abra "Configuração da busca".', { atributos: { role: 'status' } }),
       avisoPendencias,
       estado.ativa ? null : configuracao,
       avisoErro,
       // Busca ligada antes de a autorização existir: a pessoa fica sabendo sem a busca parar.
-      estado.aceiteAcbrEm ? null : alerta('atencao', 'O certificado A1 e a senha desta empresa são enviados à ACBr API e ficam guardados lá. Para registrar sua autorização, abra "Configuração da busca", no fim da tela, marque a caixa e salve.'),
+      direta || estado.aceiteAcbrEm ? null : alerta('atencao', 'O certificado A1 e a senha desta empresa são enviados à ACBr API e ficam guardados lá. Para registrar sua autorização, abra "Configuração da busca", no fim da tela, marque a caixa e salve.'),
       estado.certificadoDesatualizado && !pendencias.length && !estado.ultimoErro ? alerta('atencao', 'O certificado da empresa mudou: ele é enviado à ACBr na próxima atualização.') : null,
+      estado.notasPorBuscar ? alerta('neutro', `Outro programa buscou as NF-e deste CNPJ antes do app. Faltam até ${plural(estado.notasPorBuscar, 'documento', 'documentos')}: o app traz alguns por hora, dentro do limite da SEFAZ, dos mais novos para os mais antigos.`) : null,
       urgentes ? alerta('atencao', h('p', {}, `${plural(urgentes, 'nota vence', 'notas vencem')} em até 5 dias. Sem manifestação conclusiva, a operação passa a valer como confirmada.`), { atributos: { role: 'alert' } }) : null,
       folha({ classe: 'folha-lista', atributos: { 'aria-label': 'NF-e recebidas' } },
         h('div', { class: 'ferramentas' }, trocaRecebidas('nfe'), filtros, buscaRecolhivel(busca), filtroPrazo),
         corpo,
         h('footer', { class: 'folha-rodape rodape-lista' }, contador, mais,
-          h('span', {}, estado.ultimaSincronizacaoEm ? `Lido da ACBr em ${dataHora(estado.ultimaSincronizacaoEm)}${estado.ativa ? ` · a ACBr consulta a SEFAZ a cada ${plural(estado.intervaloHoras, 'hora', 'horas')}.` : '.'}` : 'Ainda não lido da ACBr.'))),
+          h('span', {}, rodapeDaBusca(estado)))),
       h('p', { class: 'suave nota-da-lista' }, `Prazo: dias que faltam para a manifestação conclusiva, que vai até 90 dias da autorização da NF-e (${NORMA}, desde 01/06/2026). A Ciência vai até 10 dias e não encerra a pendência. Sem manifestação conclusiva no prazo, a operação passa a valer como confirmada.`),
       estado.ativa ? configuracao : null,
       barra),
@@ -350,6 +402,7 @@ export async function detalhe({ id }) {
       : `${textoPrazo(n.diasRestantes)}${n.limiteConclusiva ? ` (até ${dia(n.limiteConclusiva)})` : ''} para a manifestação conclusiva: confirmação, desconhecimento ou operação não realizada. Sem ela, a operação passa a valer como confirmada (${NORMA}).`),
     { atributos: { role: n.diasRestantes < 0 || n.faixaPrazo !== 'normal' ? 'alert' : 'note' } });
 
+  const direta = d.fonte === 'sefaz'; // pela ACBr, cada pedido consome créditos
   // Ações de manifestação possíveis.
   const erro = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
   const justificativa = campo({ rotulo: 'Justificativa', area: true, ajuda: 'De 15 a 255 caracteres. Obrigatória em "Operação não Realizada"; opcional no "Desconhecimento".', atributos: { maxlength: 255, rows: 3 } });
@@ -359,7 +412,7 @@ export async function detalhe({ id }) {
     const b = h('button', { class: `btn${c === '210200' ? ' btn-primario' : c === '210220' ? ' btn-perigo' : ''}`, type: 'button', onclick: async () => {
       const j = justificativa.entrada.value.trim();
       if (t.justificativa === 'obrigatoria' && j.length < 15) { justificativa.erro('Escreva a justificativa (de 15 a 255 caracteres).'); justificativa.entrada.focus(); return; }
-      if (!confirm(`Registrar "${t.nome}"? ${t.efeito} Consome 1 crédito da ACBr.`)) return;
+      if (!confirm(`Registrar "${t.nome}"? ${t.efeito}${direta ? '' : CREDITO}`)) return;
       erro.hidden = true;
       for (const x of acoesEl.querySelectorAll('button')) x.disabled = true;
       try {
@@ -384,13 +437,13 @@ export async function detalhe({ id }) {
     210210: 'Ciência da Operação', 210220: 'Desconhecimento da Operação', 210240: 'Operação não Realizada' };
 
   const buscarCompleta = !completa && !n.cancelada && d.buscaAtiva ? h('button', { class: 'btn btn-texto', type: 'button', onclick: async () => {
-    if (!confirm('Pedir à SEFAZ a NF-e completa desta chave? Consome créditos da ACBr. Normalmente ela chega sozinha na próxima leitura depois da Ciência.')) return;
+    if (!confirm(`Pedir à SEFAZ a NF-e completa desta chave?${direta ? '' : ' Consome créditos da ACBr.'} Normalmente ela chega sozinha na próxima busca depois da Ciência.`)) return;
     try { const { resultado: r } = await api('POST', '/api/nfe/recebidas/buscar-sefaz', { documentoId: n.id }); aviso(r.motivo || 'Consulta feita.', 6000); reabrir(); } catch (e) { aviso(e.message, 7000); }
   } }, 'Buscar a NF-e completa na SEFAZ') : null;
 
   const manifestar = n.possiveis.length ? folha({ titulo: 'Manifestação do destinatário' }, h('div', { class: 'folha-corpo' },
     h('p', { class: 'suave' }, 'A Ciência (até 10 dias da autorização) libera o XML completo, mas não encerra a pendência: registre a manifestação conclusiva em até 90 dias da autorização.'),
-    cienciaForaDoPrazo ? alerta('atencao', `O prazo da Ciência (10 dias da autorização) terminou${d.limiteCiencia ? ` em ${dia(d.limiteCiencia)}` : ''}: a SEFAZ pode recusá-la, e o envio consome crédito. A manifestação conclusiva continua possível${n.diasRestantes >= 0 ? ` até ${dia(n.limiteConclusiva)}` : ''}.`) : null,
+    cienciaForaDoPrazo ? alerta('atencao', `O prazo da Ciência (10 dias da autorização) terminou${d.limiteCiencia ? ` em ${dia(d.limiteCiencia)}` : ''}: a SEFAZ pode recusá-la${direta ? '' : ', e o envio consome crédito'}. A manifestação conclusiva continua possível${n.diasRestantes >= 0 ? ` até ${dia(n.limiteConclusiva)}` : ''}.`) : null,
     precisaJust ? justificativa : null, acoesEl, erro)) : null;
   const arquivos = folha({ titulo: 'Arquivos' }, h('div', { class: 'folha-corpo acoes-registro' },
     completa ? h('button', { class: 'btn', type: 'button', onclick: () => baixar(`/api/nfe/documentos/${completa.id}/pdf`, 'DANFE.pdf', { abrir: true }).catch((e) => aviso(e.message)) }, icone(ICONES.documento), 'Ver DANFE') : null,

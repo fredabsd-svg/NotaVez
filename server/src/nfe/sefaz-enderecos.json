@@ -1,0 +1,12 @@
+{
+  "_fonte": "Portal Nacional da NF-e > Serviços > Relação de Serviços Web (Ambiente Nacional) e NT 2014.002 v1.40",
+  "_nota": "Conferidos em 26/12/2026: os dois serviços respondem nestes endereços. Se a SEFAZ mudar algum, ajuste aqui, sem alterar código.",
+  "producao": {
+    "distribuicao": "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx",
+    "evento": "https://www1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx"
+  },
+  "homologacao": {
+    "distribuicao": "https://hom1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx",
+    "evento": "https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx"
+  }
+}

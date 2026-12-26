@@ -567,3 +567,19 @@ ALTER TABLE distribuicao_dfe ADD COLUMN IF NOT EXISTS certificado_cifrado TEXT;
 -- Autorização para enviar o certificado A1 e a senha à ACBr API (busca de NF-e): quando e qual versão do texto.
 ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_em TEXT;
 ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_versao TEXT;
+
+-- De onde vêm as NF-e recebidas desta empresa: 'acbr' (pela ACBr API) ou 'sefaz' (direto no Ambiente Nacional, sem custo).
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS fonte TEXT NOT NULL DEFAULT 'acbr';
+-- Direto na SEFAZ: faixas de NSU que outro programa leu antes do app ([{de, ate, vazias}], buscadas aos poucos, uma a uma).
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS nsu_lacunas TEXT;
+-- Regras de uso da SEFAZ por CNPJ (não por conta): sem nota nova, só outra consulta depois de 1 hora; no máximo 20 consultas
+-- pontuais por hora. Fica fora do backup e sobrevive à remoção da empresa: a contagem é da SEFAZ. Só o índice cego do CNPJ.
+CREATE TABLE IF NOT EXISTS nfe_sefaz_controle (
+  documento_indice TEXT NOT NULL,
+  ambiente TEXT NOT NULL,
+  proxima_em TEXT,                   -- consulta por NSU (distNSU): só a partir daqui
+  bloqueado_ate TEXT,                -- "consumo indevido" (656): nenhuma consulta até aqui
+  pontuais TEXT,                     -- horários das consultas por chave ou NSU na última hora (JSON)
+  atualizado_em TEXT NOT NULL,
+  PRIMARY KEY (documento_indice, ambiente)
+);

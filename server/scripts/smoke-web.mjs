@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { mkdir, readFile } from 'node:fs/promises';
 import { gerarCertificadoTeste } from '../test/apoio/certificado-teste.js';
 import { iniciarSefinSimulada } from '../test/apoio/sefin-simulada.js';
+import { iniciarSefazSimulada } from '../test/apoio/sefaz-simulada.js';
 const { criarApp } = await import('../src/app.js');
 const { ErroParada } = await import('../src/ia/adaptadores.js');
 const { criarClienteSefin } = await import('../src/fiscal/sefin/cliente.js');
@@ -30,6 +31,7 @@ ambientesSefin.producao_restrita.parametros = sefin.baseParametros;
 ambientesSefin.producao_restrita.consultaPublica = null;
 ambientesSefin.producao_restrita.adn = sefin.baseAdn;
 sefin.adicionarTomada({ tomador: '11222333000181', nome: 'FORNECEDOR FICTICIO LTDA', valor: '450.00', competencia: '2026-09-10' });
+const sefaz = await iniciarSefazSimulada({ caPem: cert.caPem, caChavePem: cert.caChavePem });
 // Sem espera entre buscas na Receita simulada: o roteiro consulta a mesma empresa várias vezes.
 // "Modelo" de mentira: raciocina, consulta o app de verdade e pergunta com respostas prontas.
 const iaSimulada = async ({ historico, aoEvento, sinal }) => {
@@ -39,7 +41,7 @@ const iaSimulada = async ({ historico, aoEvento, sinal }) => {
   if (historico.at(-1).papel === 'usuario' && !/Ver todos/.test(texto)) { aoEvento({ tipo: 'pensamento', texto: 'Preciso ver os clientes.' }); await pausa(700); return { texto: 'Vou consultar os clientes.', chamadas: [{ id: `c${Date.now()}`, nome: 'buscar_clientes', args: {} }], fim: 'ferramentas', nativo: { dialeto: 'openai', raciocinio: 'Preciso ver os clientes.' }, modeloUsado: 'simulado' }; }
   return { texto: 'Pronto, **consultei**.\n\n| Cliente | Valor |\n|---|---|\n| Teste | R$ 10,00 |\n\n[[opções: Ver todos | Agora não]]', chamadas: [], fim: 'fim', nativo: null, modeloUsado: 'simulado' };
 };
-const app = await criarApp({ banco: ':memory:', logger: false, chamarIa: iaSimulada, listarModelosIa: async () => [{ id: 'claude-opus-5-6', nome: 'Claude Opus 5.6' }], vigiaIaMs: 100, servirWeb: true, pausaEntreEmpresasMs: 0, intervaloSincronizacaoMs: 0,
+const app = await criarApp({ banco: ':memory:', logger: false, chamarIa: iaSimulada, listarModelosIa: async () => [{ id: 'claude-opus-5-6', nome: 'Claude Opus 5.6' }], vigiaIaMs: 100, servirWeb: true, sefazNfe: sefaz.opcoes, pausaEntreEmpresasMs: 0, intervaloSincronizacaoMs: 0,
   contaPublica: { responsavel: 'Responsável fictício de teste', contatoPrivacidade: 'teste@example.invalid', retencao: 'Ambiente efêmero de teste.' },
   fabricaCliente: (o) => criarClienteSefin({ ...o, ca: sefin.ca }), consultarCnpj: criarConsultaCnpj({ buscar: basePublica }) });
 let browser; let page;
@@ -434,6 +436,26 @@ try {
   await page.evaluate(() => localStorage.removeItem('nss-demo'));
   await page.reload();
   await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  // NF-e recebidas direto na SEFAZ: ativar, buscar, dar a Ciência e abrir o DANFE gerado pelo app.
+  for (let i = 1; i <= 2; i++) sefaz.novaNota('11222333000181', { numero: 700 + i, nome: `ATACADO FICTICIO ${i} LTDA`, autorizadaEm: Date.now() - i * 86400_000 });
+  await page.goto(`${base}/#/nfe-recebidas`);
+  await page.getByRole('button', { name: 'Ativar a busca de NF-e' }).click();
+  await page.getByRole('button', { name: 'Buscar na SEFAZ' }).click();
+  await page.getByText('2 documentos novos da SEFAZ.').waitFor();
+  await page.getByRole('button', { name: 'Buscar na SEFAZ' }).click();
+  await page.getByText(/A SEFAZ só aceita uma consulta por hora/).waitFor();
+  assert.equal(sefaz.estado.pedidos.length, 1, 'dentro da hora, nada é perguntado à SEFAZ');
+  await page.getByRole('link', { name: 'ATACADO FICTICIO 1 LTDA' }).click();
+  page.once('dialog', (d) => { assert.doesNotMatch(d.message(), /ACBr|crédito/, 'direto na SEFAZ não há custo'); d.accept(); });
+  await page.getByRole('button', { name: 'Ciência da Operação', exact: true }).click();
+  await page.getByText('Ciência da Operação registrada na SEFAZ.').waitFor();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Buscar a NF-e completa na SEFAZ' }).click();
+  const [danfe] = await Promise.all([page.waitForResponse((r) => /\/documentos\/[^/]+\/pdf/.test(r.url())), page.getByRole('button', { name: 'Ver DANFE' }).click()]);
+  assert.equal(danfe.status(), 200);
+  assert.equal((await ctx.pages()).length >= 2, true, 'o DANFE abre em outra aba');
+  await (await ctx.pages()).at(-1).close();
+  await page.bringToFront();
   // Volta para onde o roteiro estava.
   await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id, '/'); }, ids['CONSULTORIA FICTICIA LTDA']);
   await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
@@ -589,4 +611,5 @@ try {
   await browser?.close();
   await app.close();
   await sefin.fechar();
+  await sefaz.fechar();
 }
