@@ -72,6 +72,7 @@ test('ativação direta: sem ACBr, sem e-mail e sem mandar o certificado para fo
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.estado.ativa, true);
   assert.equal(r.body.estado.fonte, 'sefaz');
+  assert.equal((await e.configurar({ intervaloHoras: undefined })).body.estado.intervaloHoras, 1, 'sem escolher, de hora em hora');
   assert.equal(acbr.estado.chamadas.length, 0, 'nada foi pedido à ACBr');
 });
 

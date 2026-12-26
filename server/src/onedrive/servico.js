@@ -1,10 +1,11 @@
 // Cópia das notas no OneDrive da conta (Microsoft Graph). De hora em hora (e no "Enviar agora"), para todas as empresas
 // da conta, os XML e PDF que ainda não foram copiados vão para:
 //
-//   <Nota Sem Stress>/<Empresa - CNPJ>/<NF-e Entrada | NF-e Saída | NFS-e Prestadas | NFS-e Tomadas>/<AAAA-MM>/<arquivos>
+//   <Nota Sem Stress>/<Empresa - CNPJ>/<NF-e Entrada | NF-e Saída | NFS-e Prestadas | NFS-e Tomadas | NFC-e Emitidas |
+//   CT-e Emitidos | NFCom Emitidas>/<AAAA-MM>/<arquivos>
 //
 // - Só notas do ambiente de PRODUÇÃO (notas de teste não têm validade e não vão para a pasta do escritório).
-// - Mês: competência (NFS-e) ou data de emissão escrita no XML (NF-e).
+// - Mês: competência (NFS-e) ou data de emissão escrita no XML (as demais).
 // - NF-e em que a empresa não é a destinatária (transportadora, autXML) não é entrada dela: fica fora.
 // - Cada arquivo é gravado com "substituir": reenviar nunca duplica. Uma nota cancelada depois do envio é enviada de
 //   novo (o PDF passa a ter a marca CANCELADA). Na NF-e cancelada pelo emitente, vai junto um arquivo com CANCELADA no
@@ -21,7 +22,10 @@ import { ErroApp } from '../util/erros.js';
 import { proximaTentativa } from '../util/espera.js';
 import { config } from '../config.js';
 
-export const PASTAS_TIPO = { nfe_entrada: 'NF-e Entrada', nfe_saida: 'NF-e Saída', nfse_prestada: 'NFS-e Prestadas', nfse_tomada: 'NFS-e Tomadas' };
+export const PASTAS_TIPO = { nfe_entrada: 'NF-e Entrada', nfe_saida: 'NF-e Saída', nfse_prestada: 'NFS-e Prestadas', nfse_tomada: 'NFS-e Tomadas',
+  nfce: 'NFC-e Emitidas', cte: 'CT-e Emitidos', nfcom: 'NFCom Emitidas' };
+// Notas emitidas pelo app direto na SEFAZ: modelo, chave em PASTAS_TIPO e nome no arquivo.
+const EMITIDAS_NA_SEFAZ = [['65', 'nfce', 'NFC-e'], ['57', 'cte', 'CT-e'], ['62', 'nfcom', 'NFCom']];
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const LOTE_POR_EMPRESA = 200; // itens lidos por vez de cada tipo (o resto fica para a rodada seguinte)
 
@@ -43,7 +47,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 // Erro do banco (código SQLSTATE) não vai cru para a tela.
 const mensagemDaFalha = (e) => (/^[0-9A-Z]{5}$/.test(e?.code || '') ? 'A cópia parou por um problema no servidor. Ela continua na próxima rodada.' : e?.message || 'Falha ao copiar para o OneDrive.');
 
-export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (...a) => globalThis.fetch(...a) }) {
+export function criarOneDrive({ db, repo, oauth, nfeRecebidas, dfe, fetch: buscar = (...a) => globalThis.fetch(...a) }) {
   const disponivel = () => oauth.disponivel('onedrive');
   const linha = (usuarioId) => db.get('SELECT * FROM onedrive_config WHERE usuario_id = ?', usuarioId);
 
@@ -69,6 +73,18 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
       aguardando: Number(aguardando),
       pastas: PASTAS_TIPO,
     };
+  }
+
+  // Para o aviso do Início: a cópia não está ligada, ou parou. Pausada pela pessoa não é problema.
+  const PARADA_MS = 24 * 3600_000;
+  async function situacao(usuarioId) {
+    if (!disponivel()) return null;
+    const l = await linha(usuarioId);
+    if (!l) return { estado: 'desconectado' };
+    if (!l.ativo) return null;
+    if (l.ultimo_erro_cifrado && /[Cc]onecte de novo/.test(decifrar(l.ultimo_erro_cifrado))) return { estado: 'reconectar' };
+    const ultima = Date.parse(l.ultima_exportacao_em || l.conectado_em);
+    return Date.now() - ultima > PARADA_MS ? { estado: 'parada', desde: l.ultima_exportacao_em || l.conectado_em } : null;
   }
 
   async function conectar(usuarioId, { conta, nome, refreshToken }, ip = null) {
@@ -242,6 +258,20 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
         // Cancelada pelo emitente: o aviso vai no NOME de um arquivo ao lado (o XML e o DANFE continuam dizendo "autorizada").
         aviso: d.versao.endsWith('-cancelada') ? () => avisoCancelamento(p.id, d.chave_indice) : null });
     }
+    // NFC-e, CT-e e NFCom emitidas pelo app. Cancelada depois da cópia: volta com a marca no PDF e com o evento ao lado.
+    for (const [modelo, origem, nome] of EMITIDAS_NA_SEFAZ) {
+      for (const d of await lote(`SELECT * FROM (SELECT x.id, x.situacao, x.serie, x.numero, x.chave_cifrada, x.emitido_em, ${falta('xml', 'x.situacao')} AS falta_xml, ${falta('pdf', 'x.situacao')} AS falta_pdf, ${JA_FALHOU}
+          FROM dfe_documentos x ${juntarEnvios(origem, 'x.id')}
+          WHERE x.prestador_id = ? AND x.modelo = '${modelo}' AND x.ambiente = 'producao' AND x.situacao IN ('emitida', 'cancelada') AND x.xml_autorizado_cifrado IS NOT NULL) y
+        WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, emitido_em`, LOTE_POR_EMPRESA, hora, hora, p.id)) {
+        itens.push({ origem, refId: d.id, versao: d.situacao, faltaXml: d.falta_xml, faltaPdf: d.falta_pdf, jaFalhou: d.ja_falhou,
+          mes: (xml) => mesDaEmissao(xml) || mesBrasilia(d.emitido_em) || 'sem-data',
+          base: nomeSeguro(`${nome} ${d.serie}-${d.numero} - ${decifrar(d.chave_cifrada)}`),
+          xml: async () => (await dfe.xml(p, d.id)).xml,
+          pdf: async () => (await dfe.pdf(p, d.id)).pdf,
+          aviso: d.situacao === 'cancelada' ? async () => ({ nome: 'CANCELADA (evento).xml', corpo: (await dfe.xml(p, d.id, { evento: true })).xml, tipo: 'application/xml' }) : null });
+      }
+    }
     return { itens, sobrou };
   }
 
@@ -385,5 +415,5 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, fetch: buscar = (
     return res;
   }
 
-  return { disponivel, estado, conectar, configurar, desconectar, exportarConta, exportarTodas };
+  return { disponivel, estado, situacao, conectar, configurar, desconectar, exportarConta, exportarTodas };
 }

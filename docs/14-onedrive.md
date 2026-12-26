@@ -10,25 +10,30 @@ Nota Sem Stress/                              (pasta principal; o nome pode ser 
     NF-e Saída/2026-12/                       quando a emissão de NF-e estiver no app
     NFS-e Prestadas/2026-12/                  NFS-e emitidas: XML e DANFSe
     NFS-e Tomadas/2026-12/                    NFS-e recebidas: XML e DANFSe
+    NFC-e Emitidas/2026-12/                   vendas ao consumidor: XML e DANFE
+    CT-e Emitidos/2026-12/                    fretes: XML e DACTE
+    NFCom Emitidas/2026-12/                   internet e telefonia: XML e DANFE-COM
 ```
 
 ## Regras
 
 - **Só produção:** notas do ambiente de testes não têm validade e não vão para a pasta.
-- **Mês:** competência (NFS-e) ou data de emissão (NF-e), no formato `AAAA-MM` (as pastas ficam em ordem). Na NF-e vale a
+- **Mês:** competência (NFS-e) ou data de emissão (todas as outras), no formato `AAAA-MM` (as pastas ficam em ordem). Na NF-e vale a
   data local escrita no XML: a nota das 22h30 do dia 30 é desse mês.
 - **Só as entradas da empresa:** NF-e em que ela é a transportadora ou está autorizada a baixar o XML (autXML) não vai para
   "NF-e Entrada".
 - **Sem duplicar:** cada arquivo é gravado com "substituir". O app guarda o que já copiou; rodar de novo não reenvia.
 - **Mudou, vai de novo:** NFS-e cancelada depois da cópia volta com a marca CANCELADA no PDF; NF-e de entrada que só
   tinha o resumo é copiada de novo quando chega a completa (com o DANFE); NFS-e importada que depois foi conferida com a
-  Receita também. NF-e de entrada cancelada pelo emitente é copiada de novo, junto com um arquivo com
+  Receita também. NFC-e, CT-e e NFCom canceladas voltam com a marca no PDF e o XML do evento ao lado. NF-e de entrada cancelada pelo emitente é copiada de novo, junto com um arquivo com
   `CANCELADA` no nome (o XML do evento; sem ele, um aviso em texto). O arquivo antigo fica, porque o app não apaga.
 - **Um arquivo não trava os outros:** o XML vai primeiro. O que falhar (ex.: DANFE com a ACBr fora do ar, nas empresas que buscam por ela) é tentado de novo
   com espera cada vez maior, até uma vez por dia, sempre depois das notas que nunca falharam, e a tela mostra quantos
   arquivos esperam. Cada rodada começa pela empresa depois da última atendida.
 - **Ritmo:** a rodada usa até 4 minutos por hora (horário próprio, aos 37 minutos de cada hora; até 45% desse tempo vai para
   uma leitura das NF-e recebidas, antes da cópia) e o botão **Enviar agora** copia por até 1 minuto. Na primeira vez, com muitas notas, a cópia termina em algumas rodadas.
+- **Aviso no Início:** aparece quando a conta ainda não conectou o OneDrive (dá para dispensar ali mesmo, na tela do OneDrive), quando a
+  conexão expirou ou quando nada roda há mais de um dia. Cópia pausada pela pessoa não gera aviso.
 - **Só grava:** o app não lê, não lista e não apaga nada do OneDrive.
 
 ## Conexão

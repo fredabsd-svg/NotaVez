@@ -79,7 +79,7 @@ function telaAtivacao(estado, { reabrir }) {
   const fonte = campo({ rotulo: 'De onde buscar', valor: estado.fonte, opcoes: [['sefaz', 'Direto na SEFAZ (sem custo)'], ['acbr', 'Pela ACBr API (consome créditos)']] });
   const email = campo({ rotulo: 'E-mail da empresa', ajuda: 'A ACBr exige um e-mail no cadastro da empresa.', tipo: 'email', valor: estado.email || '', atributos: { autocomplete: 'email' } });
   const ambiente = campo({ rotulo: 'Ambiente', valor: estado.ambiente || 'producao', opcoes: [['producao', 'Produção (notas reais dos fornecedores)'], ['homologacao', 'Homologação (testes)']] });
-  const intervalo = campo({ rotulo: 'Buscar na SEFAZ a cada', valor: String(estado.configurada ? estado.intervaloHoras : estado.fonte === 'acbr' ? 24 : 4), opcoes: INTERVALOS.map((x) => [String(x), x === 1 ? '1 hora' : `${x} horas`]),
+  const intervalo = campo({ rotulo: 'Buscar na SEFAZ a cada', valor: String(estado.configurada ? estado.intervaloHoras : estado.fonte === 'acbr' ? 24 : 1), opcoes: INTERVALOS.map((x) => [String(x), x === 1 ? '1 hora' : `${x} horas`]),
     ajuda: 'A busca é automática. A SEFAZ bloqueia por 1 hora quem consulta antes do tempo, e o app respeita essa espera.' });
   const ciencia = h('input', { type: 'checkbox', id: 'nfe-ciencia-auto', checked: !!estado.cienciaAutomatica });
   const custoCiencia = h('span', {}, ' Cada Ciência consome 1 crédito da ACBr.');
@@ -104,7 +104,13 @@ function telaAtivacao(estado, { reabrir }) {
         : 'O app consulta a SEFAZ com o certificado A1 da própria empresa. Ele não sai daqui para nenhuma outra empresa, e a SEFAZ não cobra pela consulta.';
   };
   const botao = h('button', { class: 'btn btn-primario', type: 'submit' }, estado.configurada ? 'Salvar e ativar' : 'Ativar a busca de NF-e');
-  fonte.entrada.addEventListener('change', mostrarFonte);
+  // Na SEFAZ não há custo: de hora em hora. Na ACBr cada consulta consome crédito.
+  let mexeuNoIntervalo = false;
+  intervalo.entrada.addEventListener('change', () => { mexeuNoIntervalo = true; });
+  fonte.entrada.addEventListener('change', () => {
+    if (!mexeuNoIntervalo) intervalo.entrada.value = estado.configurada && atual() === estado.fonte ? String(estado.intervaloHoras) : atual() === 'acbr' ? '24' : '1';
+    mostrarFonte();
+  });
   mostrarFonte();
   const erro = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
   const form = h('form', { novalidate: true, onsubmit: async (e) => {

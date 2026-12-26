@@ -233,9 +233,9 @@ export async function rotasPerfil(app) {
     const cert = await repo.certificadoEmissao(p);
     // Consultas independentes saem juntas: o Início espera a mais lenta, não a soma delas.
     // Contagens e totais por consulta agregada: nada de carregar (e decifrar) centenas de notas para contar.
-    const [ultima, ultimaEmitida, porSituacao, elegibilidade, receita, painel, recentes] = await Promise.all([
+    const [ultima, ultimaEmitida, porSituacao, elegibilidade, receita, painel, recentes, oneDrive] = await Promise.all([
       repo.ultimaEnviada(p.id), repo.ultimaEmitida(p.id), repo.contarNotasPorSituacao(p.id), elegibilidadeDe(emissao, p, cert),
-      situacaoReceita(repo, p), painelDe(repo, p), repo.listarNotas(p.id, { limite: 5 }),
+      situacaoReceita(repo, p), painelDe(repo, p), repo.listarNotas(p.id, { limite: 5 }), app.ctx.onedrive.situacao(req.usuario.id),
     ]);
     return {
       perfil: perfilPublico(p),
@@ -257,6 +257,8 @@ export async function rotasPerfil(app) {
       rejeitadas: porSituacao.rejeitada || 0,
       emitidas: porSituacao.emitida || 0,
       painel,
+      // Cópia das notas no OneDrive desligada ou parada (null: em dia, pausada pela pessoa ou servidor sem a integração).
+      oneDrive,
       // Competências além das regras atuais dependem de atualização do app: avisa antes.
       avisoRegras: avisoFimDasRegras(hojeBrasilia()),
       // As mais recentes de qualquer situação, para a lista curta do Início.

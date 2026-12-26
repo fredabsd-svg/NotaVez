@@ -36,6 +36,7 @@ O app emite três documentos **direto na SEFAZ**, sem intermediário e sem custo
 - Uma nota recusada mantém número e código: a chave não muda, e nunca saem duas notas do mesmo rascunho.
 - Se um envio que parecia perdido foi autorizado, o app guarda o XML que a SEFAZ autorizou, e não o da nova tentativa.
 - Número já usado em outro sistema (rejeição 539): a nota recebe o número seguinte na próxima tentativa.
+- Com o OneDrive conectado, o XML e o PDF das notas de produção são copiados de hora em hora ([docs/14](14-onedrive.md)).
 - Backup e restauração não desfazem nota emitida nem repetem número.
 - O assistente de IA não emite nem cancela estas notas.
 - `NOTAVEZ_PRODUCAO_LIBERADA=0` impede a emissão em produção também aqui.
@@ -53,7 +54,7 @@ Depois do prazo, o app ainda deixa pedir, e a SEFAZ decide.
 ## O que esta versão não faz
 
 - **Todas:** contingência (emitir sem internet ou com a SEFAZ parada), inutilização de números, carta de correção e notas em lote.
-  Também não vão para o OneDrive nem por e-mail pelo app: baixe o PDF e o XML na tela da nota.
+  Também não vão por e-mail pelo app: baixe o PDF e o XML na tela da nota.
 - **NFC-e:** CSOSN 900 e CST 90, ICMS-ST retido, venda por aplicativo de terceiros (intermediador), cancelamento por substituição.
 - **CT-e:** só rodoviário e normal. Sem subcontratação, redespacho, complementar, substituição e **MDF-e** (exigido antes de o
   veículo sair, em muitos casos: emita em outro sistema).

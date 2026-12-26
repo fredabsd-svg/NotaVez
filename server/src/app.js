@@ -82,7 +82,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   // Emissão direta na SEFAZ: NFC-e, CT-e e NFCom.
   app.ctx.dfe = criarServicoDfe({ db, repo, consultarCnpj, ...sefazDfe });
   // Cópia das notas (XML e PDF) no OneDrive da conta, de hora em hora.
-  app.ctx.onedrive = criarOneDrive({ db, repo, oauth: app.ctx.emailOAuth, nfeRecebidas: app.ctx.nfeRecebidas, ...(fetchGraph ? { fetch: fetchGraph } : {}) });
+  app.ctx.onedrive = criarOneDrive({ db, repo, oauth: app.ctx.emailOAuth, nfeRecebidas: app.ctx.nfeRecebidas, dfe: app.ctx.dfe, ...(fetchGraph ? { fetch: fetchGraph } : {}) });
   app.ctx.email = criarServicoEmail(app.ctx, { ...(enviarEmail ? { enviar: enviarEmail } : {}), permitirRedeLocal: emailRedeLocal ?? (config.dev || config.demo), oauth: app.ctx.emailOAuth });
 
   // Decide pela rota que o roteador escolheu, não pelo texto da URL: o roteador
