@@ -3,6 +3,7 @@ import { agora, novoId } from '../db/banco.js';
 import { conferirSenha, hashSenha, hashToken, tokenAleatorio, cifrar, decifrar, indiceCego } from './cripto.js';
 import { ErroApp } from '../util/erros.js';
 import { lerDocumento, formatarDocumento } from '../util/documentos.js';
+import { criarDuasEtapas } from './duas-etapas.js';
 
 export const COOKIE = 'nv_sessao';
 // Em https o cookie leva o prefixo __Host-: o navegador só o aceita do próprio endereço, e um subdomínio irmão não
@@ -76,25 +77,27 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
   async function reservarTentativas(limites) {
     await db.run('DELETE FROM limites_conta WHERE ate_ms <= ?', Date.now());
     const feitas = [];
-    for (const [acao, identidade, ip, max] of limites) {
+    for (const [acao, identidade, ip, max, { janelaMs = JANELA_MS, mensagem = 'Muitas tentativas. Aguarde 15 minutos e tente de novo.' } = {}] of limites) {
       for (const chave of chavesLimite(acao, identidade, ip)) {
         const { quantidade } = await db.get(`INSERT INTO limites_conta (chave_hash, quantidade, ate_ms) VALUES (?,1,?)
-          ON CONFLICT(chave_hash) DO UPDATE SET quantidade = limites_conta.quantidade + 1 RETURNING quantidade`, chave, Date.now() + JANELA_MS);
+          ON CONFLICT(chave_hash) DO UPDATE SET quantidade = limites_conta.quantidade + 1 RETURNING quantidade`, chave, Date.now() + janelaMs);
         feitas.push(chave);
         if (quantidade > max) {
           await devolverTentativas(feitas);
-          throw new ErroApp(429, 'Muitas tentativas. Aguarde 15 minutos e tente de novo.');
+          throw new ErroApp(429, mensagem);
         }
       }
     }
     return feitas;
   }
+  const duasEtapas = criarDuasEtapas(db, { reservarTentativas, devolverTentativas });
   // Nova senha (por link ou código): derruba sessões e aparelhos conhecidos e desfaz vínculos de terceiros.
   async function trocarSenha(usuarioId, senhaHash) {
     await db.run('UPDATE usuarios SET senha_hash = ? WHERE id = ?', senhaHash, usuarioId);
     await db.run('DELETE FROM recuperacoes_senha WHERE usuario_id = ?', usuarioId);
     await db.run('DELETE FROM sessoes WHERE usuario_id = ?', usuarioId);
     await db.run('DELETE FROM aparelhos_confiaveis WHERE usuario_id = ?', usuarioId);
+    await duasEtapas.aoTrocarSenha(usuarioId);
     // Quem redefine a senha retoma a conta: um gov.br vinculado por outra pessoa não pode continuar entrando.
     // O CPF "confirmado" que veio desse gov.br também sai (era a identidade de quem vinculou).
     // Só o CPF que entrou pelo vínculo do gov.br; o que o titular digitou no cadastro continua.
@@ -129,6 +132,12 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
   // Aparelho onde o dono já entrou (cookie próprio de cada conta, guardado só como hash):
   // num computador compartilhado, a entrada de outra conta não apaga a marca desta.
   const nomeCookieAparelho = (usuarioId) => `nv_ap_${hashToken(`nome-aparelho:${usuarioId}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}`;
+  // Token do aparelho, se for um onde o dono já entrou por completo (com o código, quando a conta pede).
+  async function aparelhoConhecido(usuarioId, cookieAparelho) {
+    const t = cookieAparelho(nomeCookieAparelho(usuarioId));
+    return typeof t === 'string' && t.length === 43
+      && await db.get('SELECT 1 FROM aparelhos_confiaveis WHERE token_hash = ? AND usuario_id = ? AND criado_em >= ?', hashToken(`aparelho:${t}`), usuarioId, new Date(Date.now() - 400 * 86400_000).toISOString()) ? t : null;
+  }
   async function marcarAparelho(usuarioId) {
     const t = tokenAleatorio();
     await db.transacao(async () => {
@@ -176,6 +185,8 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
     // titular entre com a senha e vincule, para nunca juntar contas sozinho.
     async entrarGovbr({ cpf, nome, email, emailVerificado }) {
       const vinculado = await db.get('SELECT id FROM usuarios WHERE govbr_indice = ?', indiceGovbr(cpf));
+      // O gov.br substitui a senha, não o código: com duas etapas ligadas, a sessão só nasce depois dele.
+      if (vinculado && await duasEtapas.ativa(vinculado.id)) return { usuarioId: vinculado.id, segundaEtapa: await duasEtapas.abrirEtapa(vinculado.id, true), novo: false };
       if (vinculado) return { usuarioId: vinculado.id, token: await criarSessao(vinculado.id), novo: false };
       const emailOk = emailVerificado && email ? normalizarEmail(email) : null;
       if (await db.get('SELECT 1 FROM usuarios WHERE documento_indice = ?', indiceDocumento(cpf)) || (emailOk && await db.get('SELECT 1 FROM usuarios WHERE email = ?', emailOk))) {
@@ -241,11 +252,9 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
       // Limite por CONTA quando ela existe: e-mail e CPF da mesma conta somam tentativas.
       const u = await usuarioPorIdentificador(identificador);
       const quem = u ? `conta:${u.id}` : `id:${chaveIdentificador(identificador)}`;
-      const aparelho = u ? cookieAparelho(nomeCookieAparelho(u.id)) : null;
-      const confiavel = !!(u && typeof aparelho === 'string' && aparelho.length === 43
-        && await db.get('SELECT 1 FROM aparelhos_confiaveis WHERE token_hash = ? AND usuario_id = ? AND criado_em >= ?', hashToken(`aparelho:${aparelho}`), u.id, new Date(Date.now() - 400 * 86400_000).toISOString()));
+      const aparelho = u ? await aparelhoConhecido(u.id, cookieAparelho) : null;
       // Aparelho conhecido tem um contador só dele (quem não tem o cookie não consegue gastá-lo).
-      const limites = confiavel ? [['entrada', `${quem}:aparelho:${hashToken(aparelho)}`, false, 15]]
+      const limites = aparelho ? [['entrada', `${quem}:aparelho:${hashToken(aparelho)}`, false, 15]]
         : [['entrada', `${quem}:ip:${ip}`, false, 15], ['entrada-ip', null, ip, 50], ['entrada-conta', quem, false, 100]];
       const reservas = await reservarTentativas(limites);
       // Conta inexistente também passa pelo scrypt (contra um hash qualquer): o tempo da resposta não a denuncia.
@@ -254,7 +263,22 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
       await devolverTentativas(reservas);
       await registrarQueTemSenha(u.id);
       await db.run('DELETE FROM sessoes WHERE expira_em <= ?', agora()); // vencidas, de qualquer conta: não servem para mais nada
-      return { usuarioId: u.id, token: await criarSessao(u.id, lembrar), lembrar, aparelho: confiavel ? null : await marcarAparelho(u.id), nomeAparelho: nomeCookieAparelho(u.id) };
+      // Duas etapas: a senha certa ainda não abre a sessão nem marca o aparelho como conhecido.
+      if (await duasEtapas.ativa(u.id)) return { usuarioId: u.id, segundaEtapa: await duasEtapas.abrirEtapa(u.id, lembrar) };
+      return { usuarioId: u.id, token: await criarSessao(u.id, lembrar), lembrar, aparelho: aparelho ? null : await marcarAparelho(u.id), nomeAparelho: nomeCookieAparelho(u.id) };
+    },
+    duasEtapas,
+    // Segunda etapa: o código do autenticador (ou de reserva) abre a sessão que a senha deixou pela metade.
+    async confirmarEntrada(tokenEtapa, codigo, { cookieAparelho = () => null, aoErrar = async () => {} } = {}) {
+      const { usuarioId, lembrar } = await duasEtapas.lerEtapa(tokenEtapa);
+      const aparelho = await aparelhoConhecido(usuarioId, cookieAparelho);
+      let meio;
+      try { meio = await duasEtapas.conferir(usuarioId, codigo, aparelho ? { identidade: `conta:${usuarioId}:aparelho:${hashToken(aparelho)}` } : {}); } catch (e) {
+        if (e.extra?.codigo === 'CODIGO_ERRADO') await aoErrar(usuarioId);
+        throw e;
+      }
+      const token = await db.transacao(async () => { await duasEtapas.fecharEtapa(tokenEtapa); return await criarSessao(usuarioId, lembrar); });
+      return { usuarioId, token, lembrar, meio, aparelho: aparelho ? null : await marcarAparelho(usuarioId), nomeAparelho: nomeCookieAparelho(usuarioId) };
     },
     nomeCookieAparelho: (usuarioId) => nomeCookieAparelho(usuarioId),
     marcarAparelho: async (usuarioId) => await marcarAparelho(usuarioId),
@@ -273,6 +297,7 @@ export function criarAutenticacao(db, { entregarRecuperacao, recuperacaoTtlMs = 
         await db.run('UPDATE usuarios SET senha_hash = ? WHERE id = ?', senhaHash, usuarioId);
         await db.run('DELETE FROM sessoes WHERE usuario_id = ? AND token_hash <> ?', usuarioId, hashToken(tokenAtual));
         for (const tabela of ['recuperacoes_senha', 'aparelhos_confiaveis', 'govbr_fluxos', 'email_oauth_fluxos']) await db.run(`DELETE FROM ${tabela} WHERE usuario_id = ?`, usuarioId);
+        await duasEtapas.aoTrocarSenha(usuarioId);
         return await gravarCodigo(usuarioId);
       });
     },

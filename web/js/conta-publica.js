@@ -11,7 +11,7 @@ async function requisitar(metodo, url, corpo, identidade) {
   }
   return dados;
 }
-const DEPOIS_DE_REDEFINIR = 'Por segurança, a emissão automática pelo assistente fica desligada e um provedor de IA com endereço próprio, se houvesse, é apagado. Em Conta, confira o e-mail de envio e o OneDrive conectados.';
+const DEPOIS_DE_REDEFINIR = 'Por segurança, a emissão automática pelo assistente fica desligada e um provedor de IA com endereço próprio, se houvesse, é apagado. Em Conta, confira o e-mail de envio e o OneDrive conectados. Se a verificação em duas etapas estava ligada, ela continua: tenha o código do autenticador à mão.';
 function configurarForm(id, acao) {
   const form = document.getElementById(id);
   if (!form) return;
@@ -33,7 +33,20 @@ function configurarForm(id, acao) {
 configurarForm('excluir-conta', async (form, resultado) => {
   // Não usa sessão anterior: a identidade é sempre a do e-mail informado.
   // Sessão curta, só para excluir: se a exclusão não sair, ela é encerrada e não fica aberta neste navegador.
-  const entrada = await requisitar('POST', '/api/conta/entrar', { email: form.elements.email.value, senha: form.elements.senha.value, lembrar: false });
+  let entrada = await requisitar('POST', '/api/conta/entrar', { email: form.elements.email.value, senha: form.elements.senha.value, lembrar: false });
+  // Conta com verificação em duas etapas: o campo do código aparece, e o próximo envio já vai com ele.
+  if (entrada.segundaEtapa) {
+    const codigo = form.elements.codigo;
+    const campo = document.getElementById('campo-codigo');
+    if (campo.hidden || !codigo.value.trim()) {
+      campo.hidden = false;
+      codigo.required = true;
+      codigo.focus();
+      resultado.textContent = 'Esta conta tem verificação em duas etapas. Digite o código e confirme de novo.';
+      return;
+    }
+    entrada = await requisitar('POST', '/api/conta/entrar/confirmar', { codigo: codigo.value });
+  }
   let conta;
   let excluida = false;
   try {

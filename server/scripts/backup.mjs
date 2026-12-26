@@ -10,7 +10,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 
-const ignorar = new Set(['limites_requisicoes', 'limites_conta', 'backup_operacoes', 'tarefas_agendadas']); // dados temporários
+const ignorar = new Set(['limites_requisicoes', 'limites_conta', 'backup_operacoes', 'tarefas_agendadas', 'entradas_pendentes']); // dados temporários
 const NOME = /^[a-z_][a-z0-9_]*$/; // tabela ou coluna do esquema (com número: sha256, xml_sha256)
 const PAGINA = { backup_partes: 10 }; // cada linha tem alguns MB
 const PAGINA_PADRAO = 500;

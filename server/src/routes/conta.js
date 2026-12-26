@@ -1,5 +1,6 @@
 import { formatarDocumento } from '../util/documentos.js';
 import { COOKIE, nomeCookie, opcoesCookie } from '../security/autenticacao.js';
+import { ETAPA_MS } from '../security/duas-etapas.js';
 import { auditar } from '../security/auditoria.js';
 import { excluirConta } from '../conta/exclusao.js';
 import { config } from '../config.js';
@@ -24,6 +25,10 @@ export async function rotasConta(app) {
     return r;
   }
   const gravarAparelho = (reply, nome, t) => reply.setCookie(nome, t, { path: '/api/conta/entrar', httpOnly: true, sameSite: 'strict', secure: config.cookieSeguro, maxAge: 400 * 86400 });
+  // Senha certa, falta o código do autenticador. O cookie só volta às rotas de entrada.
+  const COOKIE_ETAPA = 'nv_etapa';
+  const CAMINHO_ETAPA = '/api/conta/entrar';
+  const gravarEtapa = (reply, t) => reply.setCookie(COOKIE_ETAPA, t, { path: CAMINHO_ETAPA, httpOnly: true, sameSite: 'strict', secure: config.cookieSeguro, maxAge: ETAPA_MS / 1000 });
   // "Manter conectado neste aparelho" vem marcado; só false explícito pede sessão curta.
   const lembrar = (req) => req.body?.lembrar !== false;
   app.post('/cadastrar', async (req, reply) => {
@@ -36,12 +41,55 @@ export async function rotasConta(app) {
   });
   app.post('/entrar', async (req, reply) => {
     // `usuario`: CPF, CNPJ ou e-mail (o campo `email` continua aceito).
-    const { usuarioId, token, aparelho, nomeAparelho } = await auth.entrar(req.body?.usuario ?? req.body?.email, req.body?.senha, req.ip, { lembrar: lembrar(req), cookieAparelho: (nome) => req.cookies?.[nome] });
+    const { usuarioId, token, aparelho, nomeAparelho, segundaEtapa } = await auth.entrar(req.body?.usuario ?? req.body?.email, req.body?.senha, req.ip, { lembrar: lembrar(req), cookieAparelho: (nome) => req.cookies?.[nome] });
+    if (segundaEtapa) { gravarEtapa(reply, segundaEtapa); return { ok: true, segundaEtapa: true }; }
     // Marca o aparelho onde o dono já entrou: ele fica fora do teto global de tentativas da conta.
     if (aparelho) gravarAparelho(reply, nomeAparelho, aparelho);
     await auditar(db, { usuarioId, acao: 'conta.entrada', ip: req.ip });
     gravarCookie(reply, token, lembrar(req));
     return { ok: true, usuarioId };
+  });
+  app.post('/entrar/confirmar', async (req, reply) => {
+    const r = await auth.confirmarEntrada(req.cookies?.[COOKIE_ETAPA], req.body?.codigo, { cookieAparelho: (nome) => req.cookies?.[nome],
+      aoErrar: (usuarioId) => auditar(db, { usuarioId, acao: 'conta.codigo_errado', ip: req.ip }) });
+    reply.clearCookie(COOKIE_ETAPA, { path: CAMINHO_ETAPA });
+    if (r.aparelho) gravarAparelho(reply, r.nomeAparelho, r.aparelho);
+    await auditar(db, { usuarioId: r.usuarioId, acao: 'conta.entrada', detalhes: { segundaEtapa: r.meio }, ip: req.ip });
+    gravarCookie(reply, r.token, r.lembrar);
+    return { ok: true, usuarioId: r.usuarioId, ...(r.meio === 'reserva' ? { codigosRestantes: (await auth.duasEtapas.estado(r.usuarioId)).codigosRestantes } : {}) };
+  });
+
+  // ---------- verificação em duas etapas (aplicativo autenticador) ----------
+  // Ligar pede a senha; desligar e trocar os códigos de reserva pedem a senha e um código.
+  const senhaDaEtapa = (req) => auth.reautenticar(req.usuario.id, req.body?.senha, req.ip, 'Senha incorreta. Nada foi alterado.', 'duas-etapas');
+  app.post('/duas-etapas/iniciar', async (req) => {
+    const t = await auth.titular(req.usuario.id);
+    if (t.semSenha) throw new ErroApp(409, 'Esta conta entra só pelo gov.br. Ligue a verificação em duas etapas no aplicativo gov.br ou crie antes uma senha aqui.');
+    await senhaDaEtapa(req);
+    return await auth.duasEtapas.iniciar(req.usuario.id, t.email || t.documentoFormatado);
+  });
+  app.post('/duas-etapas/ativar', async (req, reply) => {
+    const codigosReserva = await auth.duasEtapas.ativar(req.usuario.id, req.body?.codigo, req.tokenSessao);
+    gravarAparelho(reply, auth.nomeCookieAparelho(req.usuario.id), await auth.marcarAparelho(req.usuario.id));
+    await auditar(db, { usuarioId: req.usuario.id, acao: 'conta.duas_etapas_ligada', ip: req.ip });
+    return { ok: true, codigosReserva };
+  });
+  const senhaECodigo = async (req) => {
+    if (!await auth.duasEtapas.ativa(req.usuario.id)) throw new ErroApp(409, 'A verificação em duas etapas já está desligada. Atualize a tela.');
+    await senhaDaEtapa(req);
+    await auth.duasEtapas.conferir(req.usuario.id, req.body?.codigo);
+  };
+  app.post('/duas-etapas/desligar', async (req) => {
+    await senhaECodigo(req);
+    await auth.duasEtapas.desligar(req.usuario.id);
+    await auditar(db, { usuarioId: req.usuario.id, acao: 'conta.duas_etapas_desligada', ip: req.ip });
+    return { ok: true };
+  });
+  app.post('/duas-etapas/codigos', async (req) => {
+    await senhaECodigo(req);
+    const codigosReserva = await auth.duasEtapas.novosCodigos(req.usuario.id);
+    await auditar(db, { usuarioId: req.usuario.id, acao: 'conta.codigos_reserva_gerados', ip: req.ip });
+    return { ok: true, codigosReserva };
   });
   app.post('/sair', async (req, reply) => {
     await auth.sair(req.tokenSessao);
@@ -57,7 +105,7 @@ export async function rotasConta(app) {
       empresaDocumentoFormatado: prestador?.documento ? formatarDocumento(prestador.tipoDocumento, prestador.documento) : null, empresaAmbiente: prestador?.ambiente ?? null, empresaMunicipioIbge: prestador?.municipioIbge ?? null,
       // Empresa atendida por procuração (assina e consulta com o certificado do escritório): a barra da empresa diz isso.
       empresaPorProcuracao: !!prestador?.usaProcuracao,
-      nome: t.nome, documentoFormatado: t.documentoFormatado, documentoVerificado: t.documentoVerificado, govbr: t.govbr, semSenha: t.semSenha, temCodigoRecuperacao: t.temCodigoRecuperacao, govbrDisponivel: app.ctx.govbr.configurado };
+      nome: t.nome, documentoFormatado: t.documentoFormatado, documentoVerificado: t.documentoVerificado, govbr: t.govbr, semSenha: t.semSenha, temCodigoRecuperacao: t.temCodigoRecuperacao, duasEtapas: await auth.duasEtapas.estado(req.usuario.id), govbrDisponivel: app.ctx.govbr.configurado };
   });
   app.delete('/', async (req, reply) => {
     await auth.reautenticar(req.usuario.id, req.body?.senha, req.ip);
@@ -173,7 +221,8 @@ export async function rotasConta(app) {
         await auditar(db, { usuarioId: r.usuarioId, acao: 'conta.govbr_vinculado', ip: req.ip });
         return voltar(reply, '/#/conta?govbr=vinculado');
       }
-      const { usuarioId, token, novo } = await auth.entrarGovbr(r);
+      const { usuarioId, token, novo, segundaEtapa } = await auth.entrarGovbr(r);
+      if (segundaEtapa) { gravarEtapa(reply, segundaEtapa); return voltar(reply, '/#/entrar?etapa=codigo'); }
       await auditar(db, { usuarioId, acao: novo ? 'conta.cadastro_govbr' : 'conta.entrada_govbr', ip: req.ip });
       gravarCookie(reply, token);
       return voltar(reply, '/#/?govbr=entrou');

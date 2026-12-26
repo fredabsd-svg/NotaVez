@@ -289,6 +289,29 @@ CREATE TABLE IF NOT EXISTS aparelhos_confiaveis (
 );
 CREATE INDEX IF NOT EXISTS ix_aparelhos_usuario ON aparelhos_confiaveis(usuario_id);
 
+-- Verificação em duas etapas (aplicativo autenticador). Sem linha, ou sem ativado_em, a conta entra só com a senha.
+CREATE TABLE IF NOT EXISTS segundo_fator (
+  usuario_id TEXT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+  segredo_cifrado TEXT NOT NULL,
+  criado_em TEXT NOT NULL,
+  ativado_em TEXT,                    -- NULL: QR mostrado, falta o primeiro código
+  ultimo_passo BIGINT NOT NULL DEFAULT 0, -- último intervalo de 30 s usado: o mesmo código não vale duas vezes
+  ultima_falha_em TEXT
+);
+CREATE TABLE IF NOT EXISTS codigos_reserva (
+  codigo_hash TEXT PRIMARY KEY,
+  usuario_id TEXT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS ix_codigos_reserva_usuario ON codigos_reserva(usuario_id);
+-- Senha (ou gov.br) conferida, falta o código: ainda não é uma sessão.
+CREATE TABLE IF NOT EXISTS entradas_pendentes (
+  token_hash TEXT PRIMARY KEY,
+  usuario_id TEXT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  lembrar INTEGER NOT NULL DEFAULT 1,
+  expira_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_entradas_pendentes_usuario ON entradas_pendentes(usuario_id);
+
 -- Entrar com gov.br: fluxos OAuth em andamento.
 CREATE TABLE IF NOT EXISTS govbr_fluxos (
   token_hash TEXT PRIMARY KEY, state TEXT NOT NULL, nonce TEXT NOT NULL, verificador TEXT NOT NULL,

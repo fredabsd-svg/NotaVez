@@ -25,7 +25,9 @@ function botaoGovbr(texto) {
 }
 
 export async function tela(_, query) {
-  let modo = query.modo === 'cadastro' ? 'cadastro' : 'entrar';
+  // 'codigo': a senha (ou o gov.br) já foi conferida e falta o código do autenticador.
+  let modo = query.etapa === 'codigo' ? 'codigo' : query.modo === 'cadastro' ? 'cadastro' : 'entrar';
+  let recado = null;
   let govbr = false;
   try { govbr = navigator.onLine && (await api('GET', '/api/conta/govbr')).disponivel; } catch { /* sem gov.br */ }
   const node = h('div');
@@ -70,6 +72,7 @@ export async function tela(_, query) {
           try {
             await definirConta(null);
             const entrada = await api('POST', '/api/conta/entrar', { usuario: usuario.entrada.value, senha: senha.entrada.value, lembrar: manter.marcado() });
+            if (entrada.segundaEtapa) { modo = 'codigo'; montar(); node.querySelector('input')?.focus(); return; }
             await concluirEntrada(entrada, '/');
           } catch (err) {
             erro.textContent = err instanceof ErroApi ? err.message : 'Não foi possível entrar.';
@@ -84,6 +87,43 @@ export async function tela(_, query) {
       h('div', { class: 'acesso-links' },
         h('button', { class: 'link', type: 'button', onclick: () => { modo = 'cadastro'; montar(); anunciarModo(); } }, 'Fazer primeiro acesso'),
         h('a', { href: '/recuperar-conta.html' }, 'Esqueci a minha senha')));
+  }
+
+  // Segunda etapa: o servidor guarda que a senha foi conferida (10 minutos); aqui só vai o código.
+  function formCodigo() {
+    const codigo = campo({
+      rotulo: 'Código do autenticador', ajuda: 'Os 6 números que aparecem agora no aplicativo. Sem o celular? Digite um código de reserva, de 10 números.',
+      atributos: { inputmode: 'numeric', autocomplete: 'one-time-code', required: true, maxlength: 16, class: 'entrada-codigo' },
+      oninput: () => codigo.erro(''),
+    });
+    const botao = h('button', { class: 'btn btn-primario', type: 'submit' }, 'Confirmar');
+    const voltar = (texto) => { modo = 'entrar'; recado = texto; montar(); anunciarModo(); };
+    return h('section', { class: 'folha-parte folha-corpo acesso', 'aria-labelledby': 'acesso-codigo' },
+      h('h2', { id: 'acesso-codigo' }, 'Confirme que é você'),
+      h('form', {
+        novalidate: true,
+        onsubmit: async (e) => {
+          e.preventDefault();
+          codigo.erro('');
+          botao.disabled = true;
+          try {
+            await definirConta(null);
+            const entrada = await api('POST', '/api/conta/entrar/confirmar', { codigo: codigo.entrada.value });
+            await concluirEntrada(entrada, '/');
+            if (entrada.codigosRestantes !== undefined) aviso(`Código de reserva usado. ${entrada.codigosRestantes === 1 ? 'Resta 1' : `Restam ${entrada.codigosRestantes}`}. Gere outros em Conta.`, 8000);
+          } catch (err) {
+            if (err.dados?.codigo === 'ETAPA_EXPIRADA') { voltar(err.message); return; }
+            codigo.erro(err instanceof ErroApi ? err.message : 'Não foi possível entrar.');
+            codigo.entrada.focus();
+            codigo.entrada.select();
+          } finally {
+            botao.disabled = false;
+            if (document.activeElement === document.body && botao.isConnected) codigo.entrada.focus();
+          }
+        },
+      }, codigo, botao),
+      h('div', { class: 'acesso-links' }, h('button', { class: 'link', type: 'button', onclick: () => voltar(null) }, 'Voltar')),
+      h('p', { class: 'suave' }, 'Criar uma senha nova não dispensa este código. Perdeu o celular e os códigos de reserva? Fale com o responsável indicado em ', h('a', { href: '/privacidade.html' }, 'Privacidade'), '.'));
   }
 
   function formCadastro() {
@@ -152,12 +192,15 @@ export async function tela(_, query) {
   function montar() {
     const msg = MENSAGENS_GOVBR[query.govbr];
     node.replaceChildren();
+    const texto = recado;
+    recado = null;
     anexar(node,
+      texto ? alerta('atencao', texto, { atributos: { role: 'alert' } }) : null,
       msg ? alerta(query.govbr === 'excluida' ? 'info' : query.govbr === 'cancelado' ? 'atencao' : 'erro', msg, { atributos: { role: 'alert' } }) : null,
       // Uma folha só: o acesso, o gov.br (quando há) e o rodapé com o que o serviço é.
       h('div', { class: 'folha folha-acesso' },
-        modo === 'cadastro' ? formCadastro() : formEntrar(),
-        govbr ? h('section', { class: 'folha-parte folha-corpo acesso', 'aria-labelledby': 'acesso-govbr' },
+        modo === 'codigo' ? formCodigo() : modo === 'cadastro' ? formCadastro() : formEntrar(),
+        govbr && modo !== 'codigo' ? h('section', { class: 'folha-parte folha-corpo acesso', 'aria-labelledby': 'acesso-govbr' },
           h('h2', { id: 'acesso-govbr' }, 'Acesso via gov.br'),
           h('p', {}, modo === 'cadastro'
             ? 'Prefere não criar senha? Use sua conta gov.br: o CPF vem confirmado e você entra sem senha nova.'

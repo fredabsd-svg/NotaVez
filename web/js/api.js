@@ -42,7 +42,7 @@ export async function api(metodo, url, corpo) {
   if (!navigator.onLine) throw new ErroApi(0);
   const identidadePedido = identidade;
   const epocaPedido = epoca;
-  const descoberta = (metodo === 'GET' && /^\/api\/conta(\?|$)/.test(url)) || /^\/api\/conta\/(entrar|cadastrar|recuperar|redefinir|sair)$/.test(url);
+  const descoberta = (metodo === 'GET' && /^\/api\/conta(\?|$)/.test(url)) || /^\/api\/conta\/(entrar|entrar\/confirmar|cadastrar|recuperar|redefinir|sair)$/.test(url);
   let r;
   try {
     r = await fetch(url, {
@@ -65,7 +65,8 @@ export async function api(metodo, url, corpo) {
   }
   recusar(r, dados, url, metodo);
   // Entrou de novo: o cookie é outro, e a saída que faltava não pode derrubar esta sessão.
-  if (metodo === 'POST' && /^\/api\/conta\/(entrar|cadastrar)$/.test(url)) marcarSaida(false);
+  // Senha certa mas falta o código do autenticador: ainda é o cookie antigo.
+  if (metodo === 'POST' && /^\/api\/conta\/(entrar|entrar\/confirmar|cadastrar)$/.test(url) && !dados?.segundaEtapa) marcarSaida(false);
   return dados;
 }
 

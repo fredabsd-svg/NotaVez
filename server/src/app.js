@@ -123,7 +123,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     const rota = req.routeOptions.url;
     // "sair" é livre: encerra a sessão mesmo se a conta ou a empresa mudaram em outra aba.
     // gov.br: só as rotas GET (descoberta, início e retorno) dispensam sessão.
-    const livre = /^\/api\/(conta\/(entrar|cadastrar|recuperar|recuperacao|redefinir|redefinir-codigo|transparencia|sair)$|saude$|tabelas\/)/.test(rota)
+    const livre = /^\/api\/(conta\/(entrar|entrar\/confirmar|cadastrar|recuperar|recuperacao|redefinir|redefinir-codigo|transparencia|sair)$|saude$|tabelas\/)/.test(rota)
       || (req.method === 'GET' && /^\/api\/conta\/govbr(\/(entrar|retorno))?$/.test(rota))
       // Retorno do Google/Microsoft ao conectar o e-mail das notas: vale pelo cookie e o state do fluxo.
       || (req.method === 'GET' && rota === '/api/email/oauth/:provedor/retorno')

@@ -12,6 +12,8 @@ Alterações exigem `X-NotaVez: 1`, mesma origem e cookie HttpOnly. A API tem no
 | POST `/api/conta/redefinir` | público | `{token, senha}`; revoga sessões/tokens; `422` inválido, expirado ou usado |
 | POST `/api/conta/senha` | sessão | `{senhaAtual, senhaNova}`; encerra as outras sessões e devolve um código de recuperação novo |
 | GET/DELETE `/api/conta/sessoes`, DELETE `/api/conta/sessoes/:id` | sessão | lista (sem IP) e encerra sessões abertas |
+| POST `/api/conta/entrar/confirmar` | público, com o cookie da etapa | `{codigo}`; abre a sessão que a senha (ou o gov.br) deixou pela metade; `422` código errado, `409 ETAPA_EXPIRADA` |
+| POST `/api/conta/duas-etapas/iniciar`, `/ativar`, `/desligar`, `/codigos` | sessão | `{senha}`, `{codigo}`, `{senha, codigo}`, `{senha, codigo}`; ver "Verificação em duas etapas" |
 | GET `/api/conta/transparencia` | público | `{responsavel, contatoPrivacidade, retencao, configurada}` |
 
 As tabelas `recuperacoes_senha` e `limites_conta` fazem parte do esquema (`server/src/db/schema.sql`). Tokens contêm 32 bytes aleatórios e apenas HMAC é persistido, TTL padrão 30 minutos (opção `recuperacaoTtlMs`, até 24 horas). Nova solicitação invalida token anterior. Limites por identidade/IP persistem no banco (PostgreSQL) e expiram em 15 minutos. A chave mestra precisa ser estável entre processos/reinícios.
@@ -28,6 +30,25 @@ Como no Portal da NFS-e, a tela de entrada tem:
   - Se o CPF ou o e-mail verificado já estiverem em uma conta com senha, o app **não junta as contas sozinho**: pede para entrar com a senha e vincular em **Conta › Vincular minha conta gov.br**.
   - O gov.br só **identifica** o titular. Emitir continua exigindo o certificado A1 de cada empresa; a senha gov.br nunca passa pelo app.
   - Depende de credenciais do Login Único (`NOTAVEZ_GOVBR_CLIENT_ID`, `_SECRET`, `_REDIRECT_URI`, `_AMBIENTE`, ver `ops/notavez.env.example`), solicitadas ao governo para a URL `…/api/conta/govbr/retorno`. Sem elas, o botão não aparece. A elegibilidade de aplicativos privados precisa ser confirmada na solicitação da credencial.
+
+## Verificação em duas etapas (aplicativo autenticador)
+
+Opcional, ligada pela pessoa em **Conta › Verificação em duas etapas**. Depois da senha, o app pede o código de 6 números do Google Authenticator, Microsoft Authenticator, Senhas da Apple ou outro (TOTP, RFC 6238: SHA-1, 30 s, um intervalo de folga para cada lado). Código em `server/src/security/duas-etapas.js`; não depende de nenhum serviço de fora.
+
+- **Ligar:** senha atual, QR (ou o botão "Abrir no autenticador" no próprio celular, ou a chave digitada) e o primeiro código. Só liga com um código certo. As outras sessões caem. Vários celulares podem ler o mesmo QR, que não aparece de novo.
+- **Entrar:** a senha certa não abre a sessão. Ela cria uma entrada pela metade (cookie `nv_etapa`, 10 minutos, uso único), e só o código vira sessão. Vale também para o **gov.br** e para a página pública de exclusão. "Manter conectado" continua valendo: o código só é pedido ao entrar.
+- **Códigos de reserva:** 10, de 10 números, mostrados uma vez, cada um vale uma vez. Trocar por novos pede senha e código.
+- **Recuperar a senha não desliga a verificação**, nem pelo link nem pelo código de recuperação.
+- **Tentativas:** 10 erros em 15 minutos e 20 por dia, por conta; um aparelho onde a pessoa já entrou tem contador próprio, e os códigos de reserva têm outro. Cada código do aplicativo vale uma vez.
+- **Conta mostra o último código errado:** só chega ao código quem acertou a senha.
+- **Guardado:** a chave, cifrada; códigos de reserva e entradas pela metade, só como hash. Fora do backup da conta. A trilha registra ligar, desligar, código errado e se a entrada foi por autenticador ou reserva.
+- **Conta que só entra pelo gov.br** não tem senha aqui: usa a verificação em duas etapas do próprio gov.br.
+
+**Perdeu o celular e os códigos de reserva:** só quem administra o banco pode desligar, depois de confirmar por outro meio que é a pessoa dona da conta. No editor SQL do banco (no Neon, *SQL Editor*):
+
+```sql
+DELETE FROM segundo_fator WHERE usuario_id = (SELECT id FROM usuarios WHERE email = 'email-da-conta');
+```
 
 ## Entrega e publicação exigem configuração real
 

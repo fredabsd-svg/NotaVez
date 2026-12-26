@@ -124,6 +124,14 @@ main form.formulario, main form.formulario-partes { display: block; }
 .escolha .item:focus-visible { outline-offset: -3px; }
 
 /* Conta */
+/* Verificação em duas etapas. O QR é preto no branco nos dois temas: é assim que as câmeras leem. */
+.qr-etapa { display: block; width: 100%; max-width: 232px; height: auto; margin: 0 0 var(--e3); background: #fff; border: 1px solid var(--fio-forte); border-radius: var(--r-botao); }
+.qr-etapa path { fill: #000; }
+.chave-etapa { font: 700 var(--t16)/1.5 var(--f-mono); overflow-wrap: anywhere; margin-bottom: var(--e1); }
+.duas-etapas h3:not(:first-child) { margin-top: var(--e5); }
+.duas-etapas .btn-pequeno + .alerta { margin-top: var(--e3); }
+.entrada-codigo { font: 700 var(--t22)/1.2 var(--f-mono); letter-spacing: .08em; }
+.codigos-reserva { list-style: none; margin: 0 0 var(--e3); padding: var(--e3); display: grid; grid-template-columns: 1fr 1fr; gap: var(--e1) var(--e3); font: 700 var(--t16)/1.6 var(--f-mono); text-align: center; background: var(--papel); color: var(--tinta); border: 1.5px dashed var(--fio-forte); border-radius: var(--r-botao); }
 .sessoes { list-style: none; margin: 0 0 var(--e2); padding: 0; }
 .sessoes li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--e3); border-top: 1px solid var(--fio); padding: var(--e2) 0; }
 .sessoes li p { margin: 0; }
