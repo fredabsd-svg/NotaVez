@@ -135,7 +135,7 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; // a p
 const ABERTURAS = {
   '/': { tipo: 'inicio' }, '/entrar': { tipo: 'entrada' },
   '/notas': { tipo: 'lista', peca: 'carimbo', nome: 'Notas' }, '/tomadas': { tipo: 'lista', peca: 'escaninho', nome: 'Notas tomadas' },
-  '/nfe-recebidas': { tipo: 'lista', peca: 'nfe', nome: 'Tomadas' }, '/empresas': { tipo: 'lista', peca: 'fichario', nome: 'Empresas' },
+  '/nfe-recebidas': { tipo: 'lista', peca: 'nfe', nome: 'Notas tomadas', titulo: 'Notas tomadas' }, '/empresas': { tipo: 'lista', peca: 'fichario', nome: 'Empresas' },
   '/clientes': { tipo: 'lista', peca: 'clientes', nome: 'Clientes' }, '/servicos': { tipo: 'lista', peca: 'servicos', nome: 'Serviços salvos' },
 };
 const aberturaDaRota = (caminho) => ABERTURAS[caminho] || { tipo: 'trabalho' };
@@ -305,8 +305,10 @@ async function renderizar() {
   // No Início o título da parede é o nome completo da empresa aberta (no celular ele já está no alto).
   const nomeNoInicio = !tela.erro && abertura.tipo === 'inicio' && !abertura.titulo ? estado.conta?.empresaNome : null;
   mostrarAbertura(nomeNoInicio ? { ...abertura, classe: `${abertura.classe || ''} titulo-da-empresa` } : abertura);
-  document.getElementById('titulo').textContent = abertura.titulo || nomeNoInicio || tela.titulo || 'Nota Sem Stress';
-  document.title = `${tela.titulo ? `${tela.titulo} · ` : ''}Nota Sem Stress`;
+  // As duas abas de Tomadas (NFS-e e NF-e) têm o mesmo título, para a troca não parecer outra área.
+  const nome = (!tela.erro && ABERTURAS[caminho]?.titulo) || tela.titulo;
+  document.getElementById('titulo').textContent = abertura.titulo || nomeNoInicio || nome || 'Nota Sem Stress';
+  document.title = `${nome ? `${nome} · ` : ''}Nota Sem Stress`;
   document.getElementById('voltar').hidden = !tela.voltar;
   // Telas de conta/escritório não são de uma empresa; telas de tarefa (nova nota, revisão…) escondem as abas no celular.
   // `daEmpresa`: a tela também abre sem empresa, mas agora mostra dados da que está aberta (conversas do assistente).
@@ -358,6 +360,7 @@ function mostrarEmpresa() {
 
 // Produção é o normal e não leva selo; o que foge do normal (ambiente de testes, notas sem validade) aparece.
 function mostrarAmbiente(amb, ambiente) {
+  document.documentElement.dataset.ambiente = ambiente || ''; // ui.js: faixa de teste na folha da nota
   amb.hidden = ambiente !== 'producao_restrita';
   amb.textContent = 'Testes';
   amb.className = 'selo ctx-ambiente selo-teste';

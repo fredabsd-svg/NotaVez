@@ -1,4 +1,4 @@
-import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento, folha, tabela } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, vazio, semAcento, folha, tabela } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
@@ -31,7 +31,7 @@ export async function lista(_, query) {
   const linhaCliente = (c) => ({
     onclick: () => (para ? escolherParaNota(para, c) : ir(`/clientes/${c.id}`)),
     celulas: {
-      cliente: h('span', { class: 'quem' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, iniciais(c.nome)), h('span', {}, c.nome)),
+      cliente: c.nome,
       doc: `${c.tipo} ${c.documentoExibicao}`,
       acao: para ? h('span', { class: 'marcador' }, 'Escolher') : null,
     },

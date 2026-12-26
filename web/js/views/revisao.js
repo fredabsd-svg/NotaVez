@@ -85,11 +85,32 @@ const NOME_DO_CAMPO = { emitente: 'emitente', assinatura: 'assinatura', cliente:
   competencia: 'competência', local: 'local', obra: 'obra', imovel: 'imóvel', tributacao: 'tributação', cTribMun: 'código municipal', cNbs: 'código NBS', valor: 'valor' };
 const juntar = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l.at(-1)}` : l[0]);
 
+// Junta o pedaço do campo que está na janela ao que já passou por ela. Só conta como visto quando os pedaços cobrem o
+// campo de cima a baixo: num campo mais alto que a janela, um salto do começo ao fim deixa o meio sem ver.
+function registrarTrecho(lidos, campo, alto, baixo) {
+  const r = campo.getBoundingClientRect();
+  const forma = `${Math.round(r.width)}x${Math.round(r.height)}`;
+  let lido = lidos.get(campo);
+  if (lido?.forma !== forma) lidos.set(campo, lido = { forma, trechos: [] }); // a folha mudou de forma: o que se viu já não vale
+  const de = Math.max(0, alto - r.top);
+  const ate = Math.min(r.height, baixo - r.top);
+  if (ate > de) {
+    const juntos = [];
+    for (const t of [...lido.trechos, [de, ate]].sort((a, b) => a[0] - b[0])) {
+      const u = juntos.at(-1);
+      if (u && t[0] <= u[1] + 2) u[1] = Math.max(u[1], t[1]); else juntos.push([...t]);
+    }
+    lido.trechos = juntos;
+  }
+  const [primeiro] = lido.trechos;
+  return !!primeiro && primeiro[0] <= 2 && primeiro[1] >= r.height - 2;
+}
+
 // `botao` fica com aria-disabled (nunca disabled: dá para chegar nele pelo teclado e pelo leitor de tela), dizendo o que
 // falta; tocar nele leva ao primeiro trecho não visto. O que já cabe na tela conta na hora.
 function exigirLeitura({ folha, botao, rotulo, acao }) {
   const visto = new Set();
-  const comecou = new Set(); // o alto do campo já passou pela tela
+  const lidos = new Map(); // campo → pedaços já vistos (registrarTrecho)
   const campos = () => [...folha.querySelectorAll('.nota-campo')].filter((c) => NOME_DO_CAMPO[c.dataset.campo]);
   const faltam = () => campos().filter((c) => !visto.has(c));
   const anuncio = () => document.getElementById('anuncio');
@@ -124,11 +145,7 @@ function exigirLeitura({ folha, botao, rotulo, acao }) {
   const olhar = () => {
     if (!ativo || !folha.isConnected) return;
     const [alto, baixo] = janela();
-    for (const c of campos()) {
-      const r = c.getBoundingClientRect();
-      if (r.top >= alto - 1 && r.top < baixo) comecou.add(c);
-      if (comecou.has(c) && r.bottom > alto && r.bottom <= baixo + 1) visto.add(c);
-    }
+    for (const c of campos()) if (registrarTrecho(lidos, c, alto, baixo)) visto.add(c);
     pintar();
     olhou = true;
   };
@@ -154,8 +171,10 @@ function exigirLeitura({ folha, botao, rotulo, acao }) {
       if (!c) return;
       const [alto, baixo] = janela();
       const r = c.getBoundingClientRect();
-      // Trecho maior que a janela (letra em 200%, descrição longa): primeiro o começo, no toque seguinte o fim.
-      const passo = r.height < baixo - alto - 16 ? (r.top + r.bottom) / 2 - (alto + baixo) / 2 : !comecou.has(c) ? r.top - alto - 4 : r.bottom - baixo + 4;
+      // Trecho maior que a janela (letra em 200%, descrição longa): cada toque mostra o pedaço seguinte ao que já se viu.
+      const [primeiro] = lidos.get(c)?.trechos || [];
+      const jaVisto = primeiro && primeiro[0] <= 2 ? primeiro[1] : 0;
+      const passo = r.height < baixo - alto - 16 ? (r.top + r.bottom) / 2 - (alto + baixo) / 2 : r.top + jaVisto - alto - 4;
       // Salto, sem rolagem animada: a animação passaria pela folha inteira e contaria o que ninguém chegou a ver.
       scrollBy({ top: passo, behavior: 'instant' });
       if (anuncio()) anuncio().textContent = `Mostrando: ${NOME_DO_CAMPO[c.dataset.campo]}.`;
@@ -233,7 +252,13 @@ export async function tela({ id }) {
   const eleg = perfil.elegibilidade;
   const pode = validacao.ok && eleg.podeEmitir;
 
-  const erros = validacao.erros.length
+  // Nota clonada ainda não conferida não é erro da nota: uma caixa âmbar curta, com um só caminho.
+  const soConferir = validacao.erros.length > 0 && validacao.erros.every((e) => e.regra === 'Clonagem');
+  const faltaConferir = () => h('p', { class: 'cartao cartao-alerta', role: 'alert' },
+    h('strong', {}, 'Confira antes de emitir: '),
+    `${juntar(validacao.erros.map((e) => (CAMPO_TELA[e.campo] || e.campo).toLowerCase()))} (nota clonada). `,
+    h('a', { class: 'erro-corrigir', href: `#/nota/${id}?campo=${encodeURIComponent(validacao.erros[0].campo)}` }, 'Conferir na nota ›'));
+  const erros = soConferir ? faltaConferir() : validacao.erros.length
     ? h('div', { class: 'cartao cartao-erro', role: 'alert' },
       h('h2', {}, 'Corrija antes de emitir'),
       h('ul', {}, validacao.erros.map((e) => {
@@ -267,6 +292,8 @@ export async function tela({ id }) {
     cNbs: r.cNBS,
     valor: nota.valor,
     confira: nota.origemId && !r.substituicao ? ['competencia', 'valor', 'descricao', 'tributacao'] : [],
+    simulacao: estado.demo === true,
+    teste,
   }, 'rascunho', { quieto: 'Ainda não é nota fiscal.' });
 
   // Sem certificado no app, o caminho principal é o Emissor Nacional (usuário e senha ou gov.br).
@@ -276,10 +303,17 @@ export async function tela({ id }) {
   const rotulo = ['Emitir nota', h('span', { class: 'no-celular', 'aria-hidden': 'true' }, ` · ${moeda(nota.valor)}`)];
   const botao = h('button', { class: 'btn btn-primario btn-grande revisao-emitir', type: 'button', disabled: !pode, 'aria-describedby': 'revisao-como' }, rotulo);
   const peca = h('img', { class: 'revisao-peca', src: '/img/pecas/carimbo.webp', alt: '', width: '584', height: '900' });
+  // Botão desligado diz o porquê junto dele.
+  const quantos = validacao.erros.length;
+  const motivo = soConferir ? `Falta conferir ${quantos} ${quantos === 1 ? 'campo' : 'campos'}.`
+    : !eleg.podeEmitir ? 'Para emitir, resolva o que está indicado no alto desta tela.'
+      : `Para emitir, corrija ${quantos === 1 ? 'o item indicado' : `os ${quantos} itens indicados`} no alto desta tela.`;
   const acao = h('div', { class: 'revisao-acao' }, semCertificado ? assistida : botao,
+    !pode && !semCertificado ? h('p', { class: 'revisao-motivo', id: 'revisao-como' }, motivo) : null,
     semCertificado || !pode ? null : h('p', { class: 'visualmente-oculto', id: 'revisao-como' }, 'No celular, o botão liga depois que a nota inteira passar pela tela. Tocar nele antes disso leva ao trecho que falta ver.'));
   const resumo = h('div', { class: 'revisao-resumo' }, peca,
-    pode ? [h('p', { class: 'revisao-vai' }, 'Você vai emitir'),
+    // Mesmo com o botão desligado, a pessoa vê de quanto e de qual empresa é a nota que está conferindo.
+    Number(nota.valor) > 0 ? [h('p', { class: 'revisao-vai' }, 'Você vai emitir'),
       h('p', { class: 'revisao-valor num' }, moeda(nota.valor)),
       h('p', { class: 'revisao-como' }, 'como ', h('strong', {}, emp.nome || emp.documentoFormatado)),
       h('p', { class: 'revisao-comp' }, `Competência ${data(r.competencia)}`)] : null,

@@ -35,7 +35,17 @@ let seqLista = 0;
 export function maisAcoes(...itens) {
   const id = `mais-acoes-${++seqLista}`;
   const caixa = h('div', { class: 'mais-acoes-itens', id, popover: 'auto' }, itens);
-  caixa.addEventListener('click', (e) => { if (e.target.closest('button, a') && caixa.matches('[popover]:popover-open')) caixa.hidePopover(); });
+  caixa.addEventListener('click', (e) => {
+    const alvo = e.target.closest('button, a');
+    if (!alvo || !caixa.matches('[popover]:popover-open')) return;
+    if (!alvo.disabled) { caixa.hidePopover(); return; }
+    // Ação demorada (o botão se desliga ao começar): a folha fica, com o andamento à vista, até ela terminar.
+    new MutationObserver((_, o) => {
+      if (alvo.disabled) return;
+      o.disconnect();
+      if (caixa.matches(':popover-open')) caixa.hidePopover();
+    }).observe(alvo, { attributes: true, attributeFilter: ['disabled'] });
+  });
   // Na parede a ação é um botão de papel; dentro da folha que sobe continua sendo o mesmo botão.
   return h('div', { class: 'mais-acoes' }, h('button', { class: 'btn mais-acoes-botao', type: 'button', popovertarget: id }, 'Mais ações'), caixa);
 }
@@ -55,19 +65,39 @@ export function buscaRecolhivel(busca) {
 }
 
 // Situações (ou recortes) da lista, com a contagem só quando se sabe qual é. O número fica fora do nome do botão.
+// No celular, quando os botões não cabem numa linha, viram uma caixa de escolha: nada fica escondido fora da tela.
+const apertadas = new Set(); // a tela redesenhada já nasce como estava, e o foco volta para a caixa
 export function filtrosDaLista({ rotulo, itens, atual, aoEscolher }) {
-  const caixa = h('div', { class: 'filtros', role: 'group', 'aria-label': rotulo }, itens.map(([v, t, n]) => {
+  const botoes = h('div', { class: 'filtros', role: 'group', 'aria-label': rotulo }, itens.map(([v, t, n]) => {
     const id = `conta-${++seqLista}`;
     return h('button', { type: 'button', dataset: { foco: `situacao:${v}`, valor: v }, 'aria-pressed': String(v === atual), 'aria-describedby': n === undefined ? null : id, onclick: () => aoEscolher(v) },
       t, n === undefined ? null : h('small', { id, class: 'contagem', 'aria-hidden': 'true' }, String(n)));
   }));
-  // No celular rolam de lado: a escolhida fica à vista, e a borda esfumada diz que há mais.
-  const mais = () => caixa.classList.toggle('tem-mais', caixa.scrollWidth - caixa.clientWidth - caixa.scrollLeft > 4);
-  caixa.addEventListener('scroll', mais, { passive: true });
+  const escolha = campo({ rotulo, rotuloOculto: true, valor: atual, opcoes: itens.map(([v, t, n]) => [v, n === undefined ? t : `${t} (${n})`]),
+    atributos: { dataset: { foco: 'situacao-caixa' } }, onchange: (e) => aoEscolher(e.target.value) });
+  const caixa = h('div', { class: `filtros-caixa${apertadas.has(rotulo) ? ' sem-espaco' : ''}` }, botoes, escolha);
+  // Antes de trocar pela caixa, os botões tentam caber apertados.
+  const medir = () => {
+    if (!caixa.isConnected) return;
+    const sobra = () => botoes.scrollWidth > botoes.clientWidth + 1;
+    caixa.classList.remove('sem-espaco', 'justas');
+    if (sobra()) caixa.classList.add('justas');
+    const nao = sobra();
+    caixa.classList.toggle('sem-espaco', nao);
+    if (nao) apertadas.add(rotulo); else apertadas.delete(rotulo);
+  };
   requestAnimationFrame(() => {
-    const ativa = caixa.querySelector('[aria-pressed="true"]');
-    if (ativa && caixa.scrollWidth > caixa.clientWidth) caixa.scrollLeft = ativa.offsetLeft - caixa.offsetLeft - (caixa.clientWidth - ativa.offsetWidth) / 2;
-    mais();
+    if (!caixa.parentElement) return;
+    medir();
+    document.fonts?.ready.then(medir);
+    // Só a largura interessa (virar o aparelho, aumentar a letra).
+    let largura = caixa.parentElement.clientWidth;
+    new ResizeObserver(() => {
+      const nova = caixa.parentElement?.clientWidth;
+      if (!nova || nova === largura) return;
+      largura = nova;
+      requestAnimationFrame(medir);
+    }).observe(caixa.parentElement);
   });
   return caixa;
 }
@@ -271,14 +301,21 @@ export async function tela(_, query) {
     itens: [...FILTROS, ...(canceladas || filtro === 'cancelada' ? [['cancelada', 'Canceladas']] : [])]
       .map(([v, t]) => [v, t, conta ? conta[v] || 0 : v === filtro && !limitado ? notas.length + soAparelho.length : undefined]) });
 
-  // O que está parado, no alto: contado na mesma lista que a tela mostra.
+  // O que está parado, no alto: contado na mesma lista que a tela mostra. Lista cortada (mais de 200 notas) não dá a
+  // contagem: pendentes e rejeitadas são pedidas à parte, para o aviso não sumir justo na empresa com mais notas.
+  const cortadas = todas?.limitado ? await Promise.all(['pendente', 'rejeitada'].map((s) => buscarNotas(s).catch(() => null))) : [];
+  const quantas = (situacao, i) => conta?.[situacao] || cortadas[i]?.notas.length || 0;
   const parado = (situacao, longo, curto) => etiquetaParado(situacao,
     h('span', {}, h('span', { class: 'so-largo' }, longo), h('span', { class: 'so-estreito' }, curto)), `#${rota(situacao, periodo)}`);
-  const pendentes = conta?.pendente || 0;
-  const rejeitadas = conta?.rejeitada || 0;
+  const pendentes = quantas('pendente', 0);
+  const rejeitadas = quantas('rejeitada', 1);
+  // Se até a lista só de uma situação veio cortada, fica sem o número.
+  const nomeado = (n, i, um, varios) => (cortadas[i]?.limitado ? `Há ${varios}` : plural(n, um, varios));
+  const textoPendentes = nomeado(pendentes, 0, 'pendente', 'pendentes');
+  const textoRejeitadas = nomeado(rejeitadas, 1, 'rejeitada', 'rejeitadas');
   const parados = pendentes || rejeitadas ? h('div', { class: 'parados' },
-    pendentes ? parado('pendente', `${plural(pendentes, 'pendente', 'pendentes')}: não emita de novo`, plural(pendentes, 'pendente', 'pendentes')) : null,
-    rejeitadas ? parado('rejeitada', plural(rejeitadas, 'rejeitada', 'rejeitadas'), plural(rejeitadas, 'rejeitada', 'rejeitadas')) : null) : null;
+    pendentes ? parado('pendente', `${textoPendentes}: não emita de novo`, textoPendentes) : null,
+    rejeitadas ? parado('rejeitada', textoRejeitadas, textoRejeitadas) : null) : null;
 
   // Recusa da Receita (por procuração: procuração não vigente) fica à vista até uma consulta dar certo.
   const recusa = temCertificado && sincronizacao?.recusadaEm

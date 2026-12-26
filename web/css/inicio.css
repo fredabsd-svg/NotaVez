@@ -23,11 +23,14 @@
 }
 .ini-recentes ul { list-style: none; margin: 0; padding: 0; }
 .ini-recentes li { border-top: 1px solid var(--fio); }
+.ini-recentes .ln-cliente, .ini-fila .fila-quem, .ini-fila .fila-motivo { overflow-wrap: anywhere; }
+/* O nome do cliente fica com o que sobra; número, data, situação e valor só com o que precisam. */
 @media (min-width: 56.25em) {
-  .ini-recentes .linha-nota.compacta { grid-template-columns: minmax(30%, 1fr) minmax(0, 6rem) minmax(0, 9rem) minmax(0, 8rem); }
+  .ini-recentes .linha-nota.compacta { grid-template-columns: minmax(0, 1fr) minmax(0, 6rem) minmax(0, 8rem) minmax(0, 7rem); column-gap: var(--e3); }
+  .ini-recentes .ln-sit .selo { white-space: normal; }
 }
 @media (min-width: 87.5em) {
-  .ini-recentes .linha-nota.compacta { grid-template-columns: minmax(30%, 1fr) minmax(0, 7rem) minmax(0, 7rem) minmax(0, 9rem) minmax(0, 8rem); }
+  .ini-recentes .linha-nota.compacta { grid-template-columns: minmax(0, 1fr) minmax(0, 5.5rem) minmax(0, 5.5rem) minmax(0, 8rem) minmax(0, 7rem); }
   .ini-recentes .linha-nota.compacta .ln-meta > .ln-num { display: block; }
 }
 @media (min-width: 106.25em) {
@@ -95,7 +98,8 @@
   .ini-colunas { grid-template-columns: minmax(0, 1fr); }
   .abertura-inicio + main .ini-colunas .coluna-apoio { margin-top: 0; }
   /* Folha na largura toda: começa abaixo da cena, para não cobrir o carimbo. */
-  .abertura-inicio.ini { padding-bottom: var(--e4); }
+  /* A cena encolhe e o texto termina acima do tampo: nada sobre a madeira. */
+  .abertura-inicio.ini { --alt-cena: 180px; --objeto: 196px; padding-bottom: 90px; }
   .abertura-inicio.ini + main:has(> .ini-colunas) { margin-top: 0; padding-top: var(--e3); }
 }
 /* Computador largo: as duas colunas terminam juntas; o gráfico ocupa a sobra. */
@@ -123,10 +127,16 @@
 @media (max-width: 56.1875em) {
   .ini-clonar > span:last-child { flex-direction: column; }
   .ini-colunas .fila-grupo > ul { column-gap: var(--e5); }
-  /* Escritório: clonar fica embaixo, à esquerda; a cena, à direita (o botão nunca cobre os objetos). */
-  .abertura-inicio.ini-escritorio { padding-bottom: var(--e3); background: var(--cena) right bottom / auto 120px no-repeat, linear-gradient(var(--parede) calc(100% - 58px), var(--tampo) 0); }
-  .abertura-inicio.ini-escritorio .abertura-acoes { min-height: 92px; align-items: flex-end; max-width: calc(100% - 136px); }
-  .abertura-inicio.ini-escritorio:not(:has(.abertura-acoes:not([hidden]))) { padding-bottom: 104px; }
+  /* Escritório: etiquetas curtas lado a lado e o carimbo no canto, sobre um fio de tampo; clonar fica logo abaixo,
+     no papel. */
+  .abertura-inicio.ini-escritorio { min-height: 96px; padding-bottom: 18px; background: linear-gradient(var(--parede) calc(100% - 10px), var(--tampo) 0); }
+  .abertura-inicio.ini-escritorio::after { content: ""; position: absolute; pointer-events: none; width: 52px; height: 80px; right: var(--e2); bottom: 5px; background: url(../img/pecas/carimbo-p.webp) right bottom / contain no-repeat; filter: drop-shadow(-3px 3px 2px var(--sombra-contato)); }
+  .ini-escritorio .abertura-texto { padding-right: 68px; }
+  .abertura-inicio.ini-escritorio .parados { flex-direction: row; align-items: center; }
+  .ini-escritorio .so-largo { display: none; }
+  .ini-escritorio .so-estreito { display: inline !important; }
+  .ini-escritorio .abertura-acoes { display: none; }
+  .abertura.ini + main .ini-clonar-mesa { display: flex; justify-content: flex-start; margin: 0; text-align: left; }
   /* Uma empresa só: o total do mês abre a tela, com o carimbo em pé ao lado; o que está parado vem logo abaixo. */
   .abertura-inicio.ini-uma:has(.ini-resumo) { min-height: 146px; padding-bottom: var(--e4); background: linear-gradient(var(--parede) calc(100% - 22px), var(--tampo) 0); }
   .abertura-inicio.ini-uma:has(.ini-resumo)::after { content: ""; position: absolute; pointer-events: none; width: 88px; height: 134px; right: var(--e2); bottom: 6px; background: url(../img/pecas/carimbo-p.webp) right bottom / contain no-repeat; filter: drop-shadow(-3px 3px 3px var(--sombra-contato)); }
@@ -138,7 +148,6 @@
   .ini-resumo p + p + p { margin-top: var(--e2); font-size: var(--t13); }
   .ini-resumo .medidor { height: 8px; margin: var(--e1) 0 0; background: var(--borda-parede); }
   .ini-resumo .medidor-fill { background: var(--latao); }
-  .abertura.ini-uma + main .ini-clonar-mesa { display: flex; justify-content: flex-start; margin: 0; text-align: left; }
   /* O total do mês já está no alto: na folha ficam o mês anterior, as barras e o ano. */
   .ini-uma:has(.ini-resumo) + main .ini-emitido .ini-do-mes { display: none; }
   .ini-uma:has(.ini-resumo) + main .ini-emitido .ini-por-mes { display: inline; }
@@ -154,7 +163,7 @@
 .emp-ferramentas { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); padding: var(--e2) var(--e4); }
 .emp-ferramentas .filtros { margin-right: auto; max-width: 100%; }
 .emp-ferramentas .filtros button { padding: 0 var(--e2); }
-.emp-ferramentas .campo { flex: 1 1 15rem; max-width: 26rem; margin: 0; }
+.emp-ferramentas > .campo { flex: 1 1 15rem; max-width: 26rem; margin: 0; }
 .emp-ferramentas .btn { width: auto; min-width: 0; margin: 0; }
 .emp-recentes { display: flex; align-items: center; gap: var(--e2); padding: 0 var(--e4) var(--e2); overflow-x: auto; scrollbar-width: thin; font-size: var(--t13); }
 .emp-recentes > * { flex: none; white-space: nowrap; }
@@ -191,35 +200,31 @@
 }
 .emp-contagem { font-weight: 700; color: var(--tinta); }
 .emp-andamento { flex: 1 1 18rem; }
-.emp-mais summary { min-height: 44px; }
-.emp-mais-corpo { display: flex; flex-direction: column; gap: var(--e2); padding-top: var(--e2); }
-.emp-mais-corpo .emp-recentes { flex-wrap: wrap; padding: 0; overflow: visible; }
-.emp-mais-corpo .emp-recentes > * { white-space: normal; }
-.emp-mais-corpo .chip { min-height: 44px; }
+.mais-acoes-itens .emp-recentes { flex-wrap: wrap; padding: 0; overflow: visible; }
+.mais-acoes-itens .emp-recentes > * { white-space: normal; }
+.mais-acoes-itens .emp-recentes .chip { min-height: 44px; }
+/* Nome sem espaço quebra em vez de alargar a tabela. */
+.emp-tabela .abre { min-width: 9rem; overflow-wrap: anywhere; }
+.emp-tabela .emp-nome { min-width: 0; max-width: 100%; }
 @media (min-width: 56.25em) and (max-width: 79.9375em) { .emp-tabela .col-regime { display: none; } }
 @media (max-width: 56.1875em) {
   .abertura-lista .emp-certificado { font-size: var(--t13); }
   .emp-ferramentas { padding: var(--e1) var(--e3) var(--e2); }
-  .emp-ferramentas .filtros { width: 100%; }
-  .emp-ferramentas .campo { flex: 1 1 10rem; max-width: none; }
-  .emp-acao:empty { display: none; }
-  .emp-acao:has(.emp-mais[open]) { flex: 1 1 100%; }
-  .emp-mais { margin: 0; }
-  .emp-mais > summary.btn::before { display: none; }
-  .emp-mais[open] > summary { width: fit-content; margin-left: auto; }
-  .emp-mais-corpo .btn { width: 100%; justify-content: center; }
+  .emp-ferramentas > .campo { flex: 1 1 100%; max-width: none; }
+  .emp-acao { display: none; }
   .emp-recentes { padding-inline: var(--e3); }
   .emp-tabela, .emp-tabela tbody { display: block; }
   .emp-tabela thead { display: none; }
   .emp-tabela tr.grupo { display: block; }
   .emp-tabela tr.grupo th { display: block; padding: var(--e1) var(--e3); }
-  .emp-tabela tr[data-linha] { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--e2); padding: var(--e1) var(--e3) var(--e2); border-top: 1px solid var(--fio); }
+  .emp-tabela tr[data-linha] { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--e2); padding: var(--e3); row-gap: 2px; border-top: 1px solid var(--fio); }
   .emp-tabela tr[data-linha] td { display: block; width: auto; height: auto; padding: 0; border: 0; box-shadow: none; white-space: normal; }
   .emp-tabela tr[data-linha] .col-cliente, .emp-tabela tr[data-linha] .col-marcas { flex: 0 0 100%; }
   .emp-tabela .col-doc .sob, .emp-tabela .col-regime .sob { display: none; }
   .emp-tabela .col-doc { color: var(--quieto); }
   .emp-tabela .col-mes { display: none !important; }
-  .emp-tabela .abre { min-height: 44px; margin-bottom: -8px; }
+  /* A linha inteira clica; o preenchimento e a margem se anulam: 44 px de alvo sem desequilibrar a linha. */
+  .emp-tabela .abre { min-height: 0; padding-block: 13px; margin-block: -13px; }
   .emp-ferramentas .filtros button { min-width: 44px; }
   .emp-tabela .col-marcas .marcadores:empty { display: none; }
   .tabela.emp-tabela .linha-aberta { box-shadow: inset 4px 0 0 var(--azul); }
@@ -294,3 +299,7 @@
   .lote-formatos > div { flex-direction: column; gap: 0; }
   .lote-acoes .btn { flex: 1 1 100%; }
 }
+
+
+/* Cores forçadas: as barras dos meses são só cor de fundo e sumiriam. */
+@media (forced-colors: active) { .barra-fill, .barra-mes.atual .barra-fill { background: CanvasText; } }

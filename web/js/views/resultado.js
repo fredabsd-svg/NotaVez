@@ -293,7 +293,7 @@ function frasesEAcoes(frase, acoes) {
   return { topo, abertura: CELULAR.matches ? {} : { frase, acoes: [acoes] } };
 }
 
-function montar(n, { detalhe = false, perfil = null } = {}) {
+function montar(n, { detalhe = false, perfil = null, chegando = null } = {}) {
   const demo = emDemonstracao();
   const naoConferida = n.situacao === 'emitida' && n.canal === 'emissor_nacional' && n.importadaConferida === false;
   const titulos = {
@@ -322,6 +322,11 @@ function montar(n, { detalhe = false, perfil = null } = {}) {
     n.situacao === 'emitida' && n.homologacao ? h('p', { class: 'nota-aviso-teste' }, 'Ambiente de testes: esta nota não tem validade jurídica, e o DANFSe traz esse aviso.') : null,
     h('p', {}, orientacao[n.situacao]));
   const el = folhaDoResultado(n, perfil, naoConferida);
+  // O perfil demorou: a nota já aparece, e o emitente entra quando ele chegar.
+  if (!perfil) chegando?.then((p) => {
+    const campo = p && folhaDoResultado(n, p, naoConferida).querySelector('[data-campo="emitente"]');
+    if (campo) el.querySelector('.nota-campos').prepend(campo);
+  });
 
   const antes = []; // o que vem antes da folha
   const depois = []; // e depois dela
@@ -378,6 +383,8 @@ function montar(n, { detalhe = false, perfil = null } = {}) {
 }
 
 const perfilDaEmpresa = () => comCache('perfil', () => api('GET', '/api/perfil?leve=1')).then((x) => x.perfil).catch(() => estado.inicio?.perfil || null);
+// O perfil só completa o emitente na folha: a confirmação da emissão (e o "Não emita de novo") não espera por ele.
+const semEsperar = (chegando) => Promise.race([chegando, new Promise((ok) => { setTimeout(ok, 800, null); })]);
 
 export async function tela({ id }) {
   let n = estado.ultimoResultado?.id === id ? estado.ultimoResultado : null;
@@ -390,11 +397,14 @@ export async function tela({ id }) {
     }
   }
   estado.ultimoResultado = null;
-  return { titulo: 'Resultado', aba: 'notas', ...montar(n, { perfil: await perfilDaEmpresa() }) };
+  const chegando = perfilDaEmpresa();
+  return { titulo: 'Resultado', aba: 'notas', ...montar(n, { perfil: await semEsperar(chegando), chegando }) };
 }
 
 export async function detalhe({ id }) {
-  const [{ nota }, perfil] = await Promise.all([api('GET', `/api/notas/${id}`), perfilDaEmpresa()]);
+  const chegando = perfilDaEmpresa();
+  const { nota } = await api('GET', `/api/notas/${id}`);
+  const perfil = await semEsperar(chegando);
   if (['rascunho'].includes(nota.situacao) && !nota.erros?.length) { ir(`/nota/${id}`, { substituir: true }); return null; }
-  return { titulo: nota.nNfse ? `NFS-e nº ${nota.nNfse}` : nota.situacao === 'rejeitada' ? 'Nota rejeitada' : nota.situacao === 'pendente' ? 'Nota pendente' : 'Nota', aba: 'notas', voltar: true, ...montar(nota, { detalhe: true, perfil }) };
+  return { titulo: nota.nNfse ? `NFS-e nº ${nota.nNfse}` : nota.situacao === 'rejeitada' ? 'Nota rejeitada' : nota.situacao === 'pendente' ? 'Nota pendente' : 'Nota', aba: 'notas', voltar: true, ...montar(nota, { detalhe: true, perfil, chegando }) };
 }

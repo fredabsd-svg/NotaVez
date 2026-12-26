@@ -60,7 +60,8 @@
   --alt-cena: 360px; --sobe: 156px; --objeto: 384px; --apoio: 22.5rem;
   --alt-lista: 96px; --alt-trabalho: 88px;
 }
-@media (prefers-color-scheme: dark) {
+/* Só na tela: no papel valem as cores claras, mesmo com o aparelho no tema escuro. */
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --parede: #071810; --tampo: #140f02;
     --chao: #0e130f; --papel: #1a211c; --papel-2: #222a23; --fio: #333e34; --fio-forte: #8a9787; --canto: #050704;
@@ -325,6 +326,8 @@ th[aria-sort="descending"] .ordenar::after { content: "↓"; content: "↓" / ""
 th[aria-sort] { color: var(--tinta); }
 .abre { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 100%; min-height: 32px; padding: 0; border: 0; background: none; color: var(--tinta); font: inherit; font-weight: 700; line-height: 1.3; text-align: left; text-decoration: none; cursor: pointer; }
 .abre::after { content: ""; position: absolute; inset: 0; }
+/* O filtro de "apertado" faria o botão conter o próprio ::after: a área da linha encolheria no meio do clique. */
+.abre:active:not(:disabled) { filter: none; }
 .abre:focus-visible { outline: none; }
 .abre:focus-visible::after { outline: 3px solid var(--foco); outline-offset: -3px; }
 tr:hover .abre { text-decoration: underline; }
@@ -383,6 +386,8 @@ body.sem-menu .marca-abertura { display: flex; width: 100%; }
 .etiqueta .ctx-doc { display: flex; flex-wrap: wrap; column-gap: var(--e2); font-variant-numeric: tabular-nums; }
 .etiqueta kbd { align-self: flex-start; min-width: 0; margin: var(--e1) 0 0; padding: 0; border: 0; color: var(--latao); font-weight: 700; }
 .ctx-setas { flex: none; align-self: flex-end; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* No computador as setas ficam no canto, na linha do "Ctrl K": o nome usa a largura toda da etiqueta. */
+@media (min-width: 56.25em) { .menu .etiqueta { padding-inline: var(--e2); } .menu .ctx-setas { position: absolute; right: var(--e2); bottom: var(--e2); } }
 .etiqueta.trocou { animation: trocou 1.6s ease-out; }
 @keyframes trocou { 0%, 45% { background-color: rgba(232, 192, 121, .35); } }
 
@@ -405,7 +410,7 @@ body:is(.nova-rebaixada, :has(main .r-pendente, main .nota-pendente)) .abas .aba
 .abertura-texto { display: flex; flex-direction: column; align-items: flex-start; gap: var(--e2); min-width: 0; }
 .abertura h1 { margin: 0; font-weight: 750; letter-spacing: -.01em; overflow-wrap: break-word; max-width: 100%; }
 .abertura .sobre { margin: 0; font-size: var(--t13); font-weight: 700; color: var(--latao); }
-.abertura .frase { margin: 0; font-size: var(--t18); line-height: 1.4; color: var(--na-parede-2); max-width: 62ch; }
+.abertura .frase { margin: 0; font-size: var(--t18); line-height: 1.4; color: var(--na-parede-2); max-width: 62ch; text-wrap: pretty; }
 .abertura .frase a:not(.parado, .btn) { color: var(--na-parede); font-weight: 700; }
 .abertura .suave, .abertura .quieto, .abertura .salvo { color: var(--na-parede-2); }
 .abertura-acoes { display: flex; flex-wrap: wrap; gap: var(--e3); align-items: center; }
@@ -480,12 +485,14 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
 .faixa-versao button { min-height: 32px; padding: 2px 12px; border: 1.5px solid var(--link); border-radius: 999px; background: var(--papel); color: var(--link); font: inherit; font-weight: 700; cursor: pointer; }
 
 /* ---------- 16. Retorno: aviso, carregamento, vazio e erro ---------- */
-.aviso { position: fixed; left: calc(var(--menu) + var(--e4)); right: var(--e4); top: calc(var(--e3) + env(safe-area-inset-top)); z-index: 60; max-width: 560px; margin: 0 auto; pointer-events: none; }
-.aviso > div { margin-top: var(--e2); padding: var(--e3) var(--e5); border: 1px solid var(--latao-fio); border-radius: var(--r-botao); background: var(--parede); color: var(--na-parede); font-weight: 700; line-height: 1.4; box-shadow: var(--sombra-painel); pointer-events: auto; animation: entra .18s ease-out; }
-.aviso > .aviso-fixo { display: flex; align-items: center; gap: var(--e3); background: var(--verm-cheio); color: var(--sobre-verm); border-color: var(--borda-parede); }
+/* No pé da tela: no alto, o "Agora em" cobria justamente o nome da empresa recém-aberta. O aviso passageiro não
+   segura o toque; só o de erro, que tem "Fechar", recebe o ponteiro. */
+.aviso { position: fixed; left: calc(var(--menu) + var(--e4)); right: var(--e4); bottom: calc(var(--e4) + env(safe-area-inset-bottom)); z-index: 60; max-width: 560px; margin: 0 auto; pointer-events: none; }
+.aviso > div { margin-top: var(--e2); padding: var(--e3) var(--e5); border: 1px solid var(--latao-fio); border-radius: var(--r-botao); background: var(--parede); color: var(--na-parede); font-weight: 700; line-height: 1.4; box-shadow: var(--sombra-painel); animation: entra .18s ease-out; }
+.aviso > .aviso-fixo { pointer-events: auto; display: flex; align-items: center; gap: var(--e3); background: var(--verm-cheio); color: var(--sobre-verm); border-color: var(--borda-parede); }
 .aviso-fixo span { flex: 1; min-width: 0; }
 .aviso-fechar { flex: none; min-height: 44px; padding: 0 var(--e3); background: transparent; color: inherit; border: 1.5px solid currentColor; border-radius: var(--r-botao); font: inherit; font-weight: 700; cursor: pointer; }
-@keyframes entra { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes entra { from { opacity: 0; transform: translateY(6px); } }
 .carregando { text-align: center; margin: var(--e3) 0; padding: var(--e10) var(--e4); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); color: var(--quieto); }
 .girando { width: 32px; height: 32px; border: 3px solid var(--azul-claro); border-top-color: var(--link); border-radius: 50%; margin: 0 auto var(--e3); animation: gira .9s linear infinite; }
 @keyframes gira { to { transform: rotate(360deg); } }
@@ -580,12 +587,16 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   .abas .aba-emitir > svg { width: 44px; height: 32px; padding: 5px 11px; border-radius: var(--r-botao); background: var(--azul); color: var(--sobre-azul); border: 1px solid rgba(255, 248, 234, .6); stroke-width: 2.4; }
   body:is(.nova-rebaixada, :has(main .r-pendente, main .nota-pendente)) .abas .aba-emitir > svg { background: none; color: inherit; border: 1.5px solid currentColor; }
 
-  .aviso { left: var(--e3); right: var(--e3); top: calc(var(--topo-cel) + var(--e2) + env(safe-area-inset-top)); }
+  /* Acima da barra de baixo e, quando houver, do rodapé preso da tela (a barra de lote é mais alta). */
+  .aviso { left: var(--e3); right: var(--e3); bottom: calc(var(--barra) + var(--e2) + env(safe-area-inset-bottom)); }
+  body:has(main .rodape-fixo:not([hidden])) .aviso { bottom: calc(var(--barra) + 80px + env(safe-area-inset-bottom)); }
+  body:has(main .barra-lote:not([hidden])) .aviso { bottom: calc(var(--barra) + 190px + env(safe-area-inset-bottom)); }
+  body.sem-menu .aviso { bottom: calc(var(--e2) + env(safe-area-inset-bottom)); }
   .rodape-fixo { bottom: calc(var(--barra) + env(safe-area-inset-bottom)); }
   body.sem-menu .rodape-fixo { bottom: env(safe-area-inset-bottom); }
   .btn, .btn-pequeno { min-height: 44px; }
   .btn-grande { min-height: 48px; }
-  .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button { min-height: 44px; }
+  .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button, .marca-abertura { min-height: 44px; }
   input, select, textarea { min-height: 44px; font-size: var(--t16); }
   input[type="checkbox"], input[type="radio"] { min-height: 0; }
   .caixa { min-height: 44px; }
@@ -684,11 +695,13 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   .filtros button:not([aria-pressed="true"]):hover { color: var(--tinta); }
 }
 @media (pointer: coarse) {
-  .btn, .btn-pequeno, .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button, .fila-item > .btn, .fila-grupo :is(a, button), .abas a, .parado { min-height: 44px; }
+  .btn, .btn-pequeno, .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button, .fila-item > .btn, .fila-grupo :is(a, button), .abas a, .parado, .marca-abertura { min-height: 44px; }
   input:not([type="checkbox"], [type="radio"]), select, textarea { min-height: 44px; }
   .faixa-versao button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+/* Cores forçadas apagam o preenchimento: o botão desligado precisa do cinza do sistema para não parecer ativo. */
+@media (forced-colors: active) { .btn:is([disabled], [aria-disabled="true"]) { color: GrayText; border-color: GrayText; } }
 /* No papel: sem menu, ações nem madeira, mas sempre com o nome e o documento da empresa. */
 @media print {
   body { padding: 0; background: #fff; }
@@ -703,4 +716,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   /* O nome já está na etiqueta, no alto da folha. */
   .titulo-da-empresa h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .folha, .cartao, .lista, .nota { box-shadow: none; border: 1px solid #999; }
+  /* A impressão costuma sair sem fundos: selo cheio (texto branco) sumiria no papel. */
+  :root { color-scheme: light; }
+  .selo-rejeitada, .situacao.s-rejeitada { background: none; color: var(--verm); border-color: var(--verm); }
 }

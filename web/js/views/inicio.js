@@ -307,10 +307,14 @@ export async function tela() {
   const paradas = { pendente: pendentes, rejeitada: rejeitadas };
 
   // A linha do que fazer primeiro: só a empresa aberta, do mais urgente ao menos; no máximo duas.
+  // No celular do escritório as etiquetas são curtas, lado a lado: a fila logo abaixo repete cada uma por extenso.
+  const curta = (longo, curto, aviso = '') => (escritorio
+    ? h('span', {}, h('span', { class: 'so-largo' }, longo), h('span', { class: 'so-estreito' }, curto, aviso ? h('span', { class: 'visualmente-oculto' }, aviso) : null))
+    : longo);
   const etiquetas = [
-    dados.pendentes ? etiquetaParado('pendente', `${plural(dados.pendentes, 'nota espera', 'notas esperam')} a Receita: não emita de novo`, '#/notas?situacao=pendente') : null,
-    dados.rejeitadas ? etiquetaParado('rejeitada', plural(dados.rejeitadas, 'nota voltou rejeitada', 'notas voltaram rejeitadas'), '#/notas?situacao=rejeitada') : null,
-    rascunhos ? etiquetaParado('rascunho', `${plural(rascunhos, 'rascunho', 'rascunhos')} para terminar`, '#/notas?situacao=rascunho') : null,
+    dados.pendentes ? etiquetaParado('pendente', curta(`${plural(dados.pendentes, 'nota espera', 'notas esperam')} a Receita: não emita de novo`, plural(dados.pendentes, 'pendente', 'pendentes'), ': não emita de novo'), '#/notas?situacao=pendente') : null,
+    dados.rejeitadas ? etiquetaParado('rejeitada', curta(plural(dados.rejeitadas, 'nota voltou rejeitada', 'notas voltaram rejeitadas'), plural(dados.rejeitadas, 'rejeitada', 'rejeitadas')), '#/notas?situacao=rejeitada') : null,
+    rascunhos ? etiquetaParado('rascunho', curta(`${plural(rascunhos, 'rascunho', 'rascunhos')} para terminar`, plural(rascunhos, 'rascunho', 'rascunhos')), '#/notas?situacao=rascunho') : null,
   ].filter(Boolean).slice(0, 2);
   const parados = etiquetas.length ? h('div', { class: 'parados', role: dados.pendentes ? 'alert' : null }, etiquetas)
     : h('p', { class: 'ini-nada' }, 'Nenhuma nota pendente ou rejeitada nesta empresa.');
@@ -333,9 +337,10 @@ export async function tela() {
   const avisoEmissao = avisoDaEmissao(dados, { recusaNaFila });
   const avisos = [avisoDasRegras(dados.avisoRegras), avisoEmissao].filter(Boolean);
 
-  // A fila: no escritório, a carteira inteira; com uma empresa só, o que falta resolver nela.
+  // A fila: no escritório, a carteira inteira; com uma empresa só (ou se a carteira não carregou), o que falta
+  // resolver na empresa aberta, com o nome dela no escritório.
   const itens = empresas ? itensDaCarteira(empresas, dados, paradas, locais) : [
-    ...itensDaAberta(dados, paradas, null),
+    ...itensDaAberta(dados, paradas, escritorio ? estado.conta?.empresaNome : null),
     ...(rascunhos ? [{ situacao: 'rascunho', rotulo: 'Rascunho',
       motivo: [dados.rascunhos ? `${plural(dados.rascunhos, 'rascunho salvo', 'rascunhos salvos')} na conta` : null, locais ? `${locais} só neste aparelho` : null].filter(Boolean).join(' · '),
       detalhe: rascunhos === 1 ? 'Ainda não é nota fiscal.' : 'Ainda não são notas fiscais.',
@@ -343,7 +348,8 @@ export async function tela() {
   ];
   const fila = escritorio
     ? folha({ titulo: 'Na carteira hoje', acoes: [h('a', { href: '#/empresas' }, empresas ? `Ver as ${empresas.length} empresas` : 'Ver as empresas')], classe: 'ini-fila' },
-      !empresas ? h('p', { class: 'folha-corpo quieto' }, 'A lista das empresas não carregou agora.')
+      !empresas ? [itens.length ? filaPendencias(itens) : null,
+        h('p', { class: 'folha-corpo quieto' }, `A lista das empresas não carregou agora${itens.length ? `: acima está só o que há em ${estado.conta?.empresaNome || 'a empresa aberta'}` : ''}.`)]
         : itens.length ? filaPendencias(itens) : h('p', { class: 'folha-corpo quieto' }, 'Nenhuma nota parada, certificado ou procuração a resolver nas suas empresas.'))
     : itens.length ? folha({ titulo: 'Para resolver', classe: 'ini-fila' }, filaPendencias(itens, { curta: true })) : null;
 
@@ -361,7 +367,8 @@ export async function tela() {
     node: h('div', { class: 'colunas ini-colunas' },
       h('div', { class: 'coluna' },
         avisos.length ? h('div', { class: 'ini-avisos', role: dados.receita?.recusadaEm ? 'alert' : null }, avisos) : null,
-        fila, escritorio ? null : clonar('ini-clonar-mesa'), recentes),
+        // No celular, o clonar do escritório fica logo abaixo da abertura, antes da fila comprida; o de uma empresa, depois.
+        escritorio ? clonar('ini-clonar-mesa') : null, fila, escritorio ? null : clonar('ini-clonar-mesa'), recentes),
       h('div', { class: 'coluna coluna-apoio' },
         h('section', { class: 'folha ini-apoio', 'aria-label': 'Emitido e atalhos' },
           emitido(dados, { empresa: escritorio ? estado.conta?.empresaNome : null }),

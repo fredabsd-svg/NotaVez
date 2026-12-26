@@ -89,6 +89,7 @@ export async function lista(_, query) {
     b.addEventListener('click', async () => {
       b.disabled = true;
       limparAvisoErro();
+      b.replaceChildren('Consultando a Receita…');
       try {
         const r = await api('POST', '/api/tomadas/sincronizar', {});
         // A mesma busca traz as notas tomadas e as que a empresa emitiu fora do app.
@@ -96,7 +97,7 @@ export async function lista(_, query) {
         recarregarTela(corpo);
       } catch (e) {
         avisoErro(e instanceof ErroApi && e.status === 0 ? 'Sem internet: a busca de notas tomadas precisa de conexão.' : e.message);
-      } finally { b.disabled = false; }
+      } finally { b.disabled = false; b.replaceChildren(icone(ICONES.atualizar), 'Buscar notas na Receita'); }
     });
     return b;
   };
@@ -144,7 +145,7 @@ export async function lista(_, query) {
     filtros = filtrosDaLista({ rotulo: 'Filtrar por retenção', atual: '', itens: [['', 'Todas', n(dados.tomadas.length)], ['retido', 'ISS retido', n(retidas)]],
       aoEscolher: (v) => {
         recorte = v;
-        for (const b of filtros.children) b.setAttribute('aria-pressed', String(b.dataset.valor === v));
+        for (const b of filtros.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.valor === v));
         mostrar();
       } });
   }
@@ -175,8 +176,8 @@ export async function lista(_, query) {
   return {
     titulo: 'Notas tomadas', aba: 'tomadas',
     abertura: { tipo: 'lista', peca: 'escaninho',
-      acoes: comLista ? [maisAcoes(exportar, lote.botao, // Sem notas, o botão de buscar está no meio da lista vazia.
-        dados.temCertificado && temNotas ? botaoBuscar('btn') : null)] : [] },
+      // Sem notas não há o que exportar e o botão de buscar está no meio da lista vazia: nada de menu vazio.
+      acoes: comLista && temNotas ? [maisAcoes(exportar, lote.botao, dados.temCertificado ? botaoBuscar('btn') : null)] : [] },
     node: h('div', {},
       avisos,
       folha({ classe: 'folha-lista', atributos: { 'aria-label': 'Notas tomadas' } },

@@ -151,8 +151,9 @@
 .revisao-peca { display: block; width: auto; height: min(264px, 32vh); margin: 0 auto var(--e3); pointer-events: none; filter: drop-shadow(-4px 6px 5px var(--sombra-contato)); transition: transform .35s ease; }
 .revisao.enviando .revisao-peca { transform: translateY(-14px) rotate(-4deg); }
 .revisao-vai, .revisao-como { font-size: var(--t16); overflow-wrap: anywhere; }
-.revisao-valor { font: 800 var(--t40)/1.15 var(--f-titulo); font-size: min(var(--t40), 10vw); overflow-wrap: anywhere; }
+.revisao-valor { font: 800 var(--t40)/1.15 var(--f-titulo); font-size: min(var(--t40), 11vw); overflow-wrap: anywhere; }
 .revisao-comp { font-size: var(--t13); color: var(--quieto); }
+.revisao-motivo { margin: var(--e2) 0 0; text-align: center; font-weight: 700; }
 .revisao-acao .btn { width: 100%; margin: var(--e3) 0 0; }
 .revisao-espera { margin: var(--e3) 0 0; text-align: center; font-weight: 700; outline: none; }
 .revisao-outro { text-align: center; }
@@ -265,6 +266,8 @@
   .motivo > .btn { width: 100%; }
 }
 
+@media (forced-colors: active) { .btn.revisao-emitir:is(:disabled, [aria-disabled="true"]) { color: GrayText; border-color: GrayText; } }
+
 /* ---------- Dados em pares (número, chave, DPS, detalhes) ---------- */
 .dados { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; }
 .dados.cartao { padding-block: var(--e1); }
@@ -273,6 +276,8 @@
 .dados dt { font-size: var(--t12); font-weight: 700; color: var(--quieto); }
 .dados dd { margin: 0; font-weight: 700; overflow-wrap: break-word; }
 .valor-grande { font: 800 var(--t40)/1.1 var(--f-titulo); font-size: min(var(--t40), 11vw); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Tela estreita: o valor grande desce um degrau da escala (o vw só segura a letra ampliada). */
+@media (max-width: 24em) { .revisao-valor, .valor-grande, .nota .nota-valor dd { font-size: min(var(--t28), 11vw); } }
 .chave { font-family: var(--f-mono); font-size: var(--t13); letter-spacing: .02em; overflow-wrap: anywhere; }
 
 /* ---------- Emissão assistida pelo Emissor Nacional ---------- */

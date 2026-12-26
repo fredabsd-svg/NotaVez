@@ -110,6 +110,47 @@ try {
   const xml = await ctx.request.get(`${base}/api/notas/${nota.id}/xml`);
   assert.equal(xml.status(), 200);
   assert.match(await xml.text(), /<NFSe/);
+  // Perfil lento: a nota confirmada aparece sem esperar por ele, e o emitente entra quando ele chega.
+  await page.route(/\/api\/perfil\?leve=1/, async (r) => { await new Promise((ok) => { setTimeout(ok, 4000); }); await r.continue(); });
+  await page.goto(`${base}/#/notas/${nota.id}`);
+  await page.locator('.nota [data-campo="valor"]').waitFor({ timeout: 3000 });
+  assert.equal(await page.locator('.nota [data-campo="emitente"]').count(), 0);
+  await page.locator('.nota [data-campo="emitente"]').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
+  await page.unroute(/\/api\/perfil\?leve=1/);
+  // Confirmação do e-mail aberta e a pessoa volta: o diálogo fecha e nada é enviado.
+  const rotaEmail = `**/api/notas/${nota.id}/email`;
+  let emailsEnviados = 0;
+  await page.route(rotaEmail, async (r) => {
+    if (r.request().method() === 'POST') { emailsEnviados++; return r.abort(); }
+    const resposta = await r.fetch();
+    return r.fulfill({ response: resposta, json: { ...(await resposta.json()), config: { configurado: true, remetenteEmail: 'teste@example.invalid', copiaParaMim: false }, remetente: { nome: 'Teste', email: 'teste@example.invalid', responderPara: 'teste@example.invalid' } } });
+  });
+  await page.goto(`${base}/#/notas/${nota.id}/email`);
+  await page.locator('#conteudo input[type=email]').first().fill('cliente@example.invalid');
+  await page.getByRole('button', { name: 'Enviar e-mail', exact: true }).click();
+  await page.getByRole('button', { name: 'Enviar agora' }).waitFor();
+  await page.goBack();
+  await page.getByRole('button', { name: 'Enviar agora' }).waitFor({ state: 'detached' });
+  assert.equal(emailsEnviados, 0);
+  await page.unroute(rotaEmail);
+  // Nota clonada: o botão desligado diz o que falta, sem esconder valor e empresa; a folha leva a faixa de simulação.
+  const clone = (await post(`/api/notas/${nota.id}/clonar`, {})).nota;
+  await page.goto(`${base}/#/nota/${clone.id}/revisao`);
+  await page.getByText('competência, valor, descrição e tributação (nota clonada).').waitFor();
+  await page.getByText('Falta conferir 4 campos.').waitFor();
+  await page.getByText('Você vai emitir').waitFor();
+  assert.equal(await page.locator('.revisao-emitir').isDisabled(), true);
+  assert.match(await page.locator('.nota-faixa').textContent(), /SIMULAÇÃO/);
+  // Descrição mais alta que a tela: saltar do começo ao fim não conta como ter visto o meio.
+  const longa = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id, descricao: 'Serviço prestado no período. '.repeat(34) } })).nota;
+  await page.goto(`${base}/#/nota/${longa.id}/revisao`);
+  await page.getByRole('button', { name: /^Falta ver: / }).waitFor();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(500);
+  assert.match(await page.locator('.revisao-emitir').textContent(), /^Falta ver: .*descrição/);
+  for (let i = 0; i < 30 && await page.locator('.revisao-emitir').getAttribute('aria-disabled') === 'true'; i++) { await page.locator('.revisao-emitir').press('Enter'); await page.waitForTimeout(300); }
+  await page.getByRole('button', { name: 'Emitir nota', exact: true }).waitFor();
+  for (const rascunho of [clone, longa]) assert.equal((await ctx.request.delete(`${base}/api/notas/${rascunho.id}`, { headers: { 'X-NotaVez': '1' } })).status(), 200);
   // Início: o que está parado, clonar e as notas recentes; o que foi emitido (por competência) e o limite do MEI ficam à vista.
   await page.goto(`${base}/#/`);
   await page.getByRole('heading', { name: 'Notas recentes' }).waitFor();
@@ -265,7 +306,9 @@ try {
   assert.equal(draftsSegunda.length, 0, 'rascunhos ficam no ambiente da empresa');
   await page.goto(`${base}/#/empresas`);
   await page.getByText('2 de 2 empresas').waitFor();
-  await page.getByRole('button', { name: /EMPRESA FICTICIA SMOKE MEI/ }).click();
+  // A linha inteira abre a empresa, não só o nome: toque na coluna do CNPJ.
+  const colunaCnpj = await page.locator('#conteudo tr', { hasText: 'EMPRESA FICTICIA SMOKE MEI' }).locator('.col-doc').boundingBox();
+  await page.mouse.click(colunaCnpj.x + colunaCnpj.width / 2, colunaCnpj.y + colunaCnpj.height / 2);
   await page.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
   await page.getByRole('link', { name: 'Nova nota', exact: true }).first().waitFor();
   const draftsPrimeira = await page.evaluate(async () => (await import('/js/store.js')).rascunhosLocais());

@@ -738,6 +738,8 @@ export async function tela({ id }, query = {}) {
       cNbs: r.cNBS,
       valor: r.valor,
       confira: r.revisar,
+      simulacao: estado.demo === true,
+      teste: (perfil?.ambiente || estado.conta?.empresaAmbiente) === 'producao_restrita',
     }, 'rascunho', { quieto: 'Ainda não é nota fiscal.' });
   }
   const folha = montarFolha();

@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { comCache } from '../store.js';
 import { estado, entrarNaEmpresa, sair, carregarConta, AREAS_DA_EMPRESA, empresasRecentes } from '../app.js';
 import { formularioEmpresa } from './perfil.js';
-import { resumoDaBusca } from './historico.js';
+import { resumoDaBusca, maisAcoes, filtrosDaLista } from './historico.js';
 
 const FILTROS = [['', 'Todas'], ['atencao', 'Precisam de atenção'], ['mei', 'MEI'], ['simples', 'Simples'], ['lucro', 'Presumido/Real']];
 
@@ -101,7 +101,10 @@ export async function lista(_, query) {
   const comCertificado = empresas.filter((e) => e.certificadoValidoAte && !e.certificadoVencido).length;
   const andamento = h('p', { class: 'emp-andamento', role: 'status' });
   const falhas = h('div', { class: 'emp-falhas' });
-  const botaoLote = h('button', { class: 'btn btn-pequeno', type: 'button' }, icone(ICONES.atualizar), 'Buscar notas de todas na Receita');
+  const botaoLote = h('button', { class: 'btn btn-pequeno', type: 'button' });
+  // O andamento também no botão: no celular o rodapé da lista fica longe.
+  const rotuloLote = (texto) => botaoLote.replaceChildren(...(texto ? [texto] : [icone(ICONES.atualizar), 'Buscar notas de todas na Receita']));
+  rotuloLote();
   function mostrarResultado(s) {
     if (!s.terminadaEm) return;
     andamento.textContent = `Última busca em todas as empresas (${dataHora(s.terminadaEm)}): ${resumoDaBusca({ novas: s.tomadas, emitidas: s.emitidas, canceladas: s.canceladas, ilegiveis: s.ilegiveis, incompletas: s.incompletas })}${s.faltaram ? ` ${plural(s.faltaram, 'empresa ficou', 'empresas ficaram')} para a busca automática (de hora em hora), por causa do tempo.` : ''}`;
@@ -117,6 +120,7 @@ export async function lista(_, query) {
     try {
       while (s.emAndamento && document.body.contains(andamento)) {
         andamento.textContent = `Consultando a Receita: ${s.feitas} de ${plural(s.total, 'empresa', 'empresas')}…`;
+        rotuloLote(`Consultando: ${s.feitas} de ${s.total}…`);
         await new Promise((r) => { setTimeout(r, 1500); });
         s = await api('GET', '/api/empresas/sincronizacao');
       }
@@ -126,17 +130,18 @@ export async function lista(_, query) {
       if (!s.emAndamento && document.body.contains(andamento)) {
         if (termo.trim()) mostrarResultado(s); else window.dispatchEvent(new HashChangeEvent('hashchange'));
       }
-    } catch (e) { andamento.textContent = e.status === 0 ? 'Sem internet: não foi possível acompanhar a busca.' : e.message; } finally { acompanhando = false; botaoLote.disabled = false; }
+    } catch (e) { andamento.textContent = e.status === 0 ? 'Sem internet: não foi possível acompanhar a busca.' : e.message; } finally { acompanhando = false; rotuloLote(); botaoLote.disabled = false; }
   }
   botaoLote.addEventListener('click', async () => {
     botaoLote.disabled = true;
     // Na Vercel a resposta só chega no fim (pode levar minutos): a espera precisa de texto.
     andamento.textContent = 'Consultando a Receita…';
+    rotuloLote('Consultando a Receita…');
     try {
       const s = await api('POST', '/api/empresas/sincronizar', {});
-      if (!s.total) { andamento.textContent = ''; aviso('Nenhuma empresa com certificado válido para consultar a Receita.'); botaoLote.disabled = false; return; }
+      if (!s.total) { andamento.textContent = ''; aviso('Nenhuma empresa com certificado válido para consultar a Receita.'); rotuloLote(); botaoLote.disabled = false; return; }
       acompanhar(s);
-    } catch (e) { andamento.textContent = ''; aviso(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message, 7000); botaoLote.disabled = false; }
+    } catch (e) { andamento.textContent = ''; aviso(e.status === 0 ? 'Sem internet: a busca na Receita precisa de conexão.' : e.message, 7000); rotuloLote(); botaoLote.disabled = false; }
   });
   // O escritório trabalha por procuração: o certificado dele abre a tela, com quantas empresas o usam.
   const porProcuracao = empresas.filter((e) => e.porProcuracao).length;
@@ -207,29 +212,25 @@ export async function lista(_, query) {
     };
   }
 
-  const filtros = empresas.length > 1 ? h('div', { class: 'filtros', role: 'group', 'aria-label': 'Filtrar empresas' }, FILTROS.map(([v, t]) => h('button', {
-    type: 'button', dataset: { foco: `filtro:${v}` }, 'aria-pressed': String(v === filtro),
-    onclick: () => { location.replace(endereco(v)); },
-  }, v === 'atencao' ? `${t} (${atencao})` : t))) : null;
+  const filtros = empresas.length > 1 ? filtrosDaLista({ rotulo: 'Filtrar empresas', atual: filtro, aoEscolher: (v) => { location.replace(endereco(v)); },
+    itens: FILTROS.map(([v, t]) => [v, v === 'atencao' ? `${t} (${atencao})` : t]) }) : null;
   const chips = recentes.length ? h('div', { class: 'emp-recentes', role: 'group', 'aria-label': 'Empresas abertas há pouco' },
     h('span', { class: 'quieto' }, 'Abertas há pouco:'),
     recentes.map((e) => h('button', { class: 'chip', type: 'button', title: `${e.nome || ''} · ${e.documentoFormatado || ''}`, onclick: () => abrir(e) }, e.nome || 'Empresa'))) : null;
 
-  const acoesTopo = h('div', { class: 'acoes' });
   const lugarBuscar = h('div', { class: 'emp-acao' });
-  const maisCorpo = h('div', { class: 'emp-mais-corpo' });
-  const mais = h('details', { class: 'emp-mais' }, h('summary', { class: 'btn' }, 'Mais ações'), maisCorpo);
+  const menu = maisAcoes();
+  const noMenu = menu.querySelector('.mais-acoes-itens');
   const lugarChips = h('div', {});
   const buscar = comCertificado > 1 ? botaoLote : null;
   arrumar = () => {
-    // Na largura do celular o texto longo da busca não cabe ao lado de "Mais ações".
+    // Na largura do celular o texto longo da busca não cabe.
     if (busca) busca.entrada.placeholder = celular.matches ? 'Nome, CNPJ ou cidade' : 'Buscar por nome, CNPJ ou cidade';
     if (celular.matches) {
-      anexar(maisCorpo, adicionar, emLote, buscar, chips);
-      lugarBuscar.replaceChildren(mais);
-      acoesTopo.replaceChildren();
+      anexar(noMenu, adicionar, emLote, buscar, chips);
+      lugarBuscar.replaceChildren();
     } else {
-      anexar(acoesTopo, adicionar, emLote);
+      anexar(noMenu, adicionar, emLote);
       lugarBuscar.replaceChildren(...[buscar].filter(Boolean));
       anexar(lugarChips, chips);
     }
@@ -245,7 +246,7 @@ export async function lista(_, query) {
       resultado,
       h('footer', { class: 'folha-rodape' }, contador, andamento)),
     conta);
-  return { titulo: 'Empresas', aba: 'empresas', node, abertura: { tipo: 'lista', peca: 'fichario', frase: certificado, acoes: [acoesTopo] } };
+  return { titulo: 'Empresas', aba: 'empresas', node, abertura: { tipo: 'lista', peca: 'fichario', frase: certificado, acoes: [menu] } };
 }
 
 export async function nova() {

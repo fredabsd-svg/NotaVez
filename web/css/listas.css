@@ -10,6 +10,9 @@
 .ferramentas .contagem { font-weight: 600; font-size: var(--t12); margin-left: 2px; }
 .ferramentas .campo { margin: 0; min-width: 0; }
 .ferramentas select { width: auto; max-width: 100%; }
+/* Situações: botões; a caixa de escolha só aparece no celular, quando eles não cabem (filtrosDaLista). */
+.filtros-caixa { display: contents; }
+.filtros-caixa > .campo { display: none; }
 .ferramentas .campo-mes { flex: 0 0 11rem; }
 /* Tomadas: o texto da busca e o "Todas as competências" são mais compridos. */
 .ferramentas .troca-recebidas ~ .busca-caixa { flex-basis: 21.5rem; }
@@ -139,12 +142,29 @@ details.folha > summary { padding: 0 var(--e4); }
 .erro-campo.bloco { display: block; }
 .ficha form > .campo.largo { grid-column: 1 / -1; }
 
-/* Clientes e serviços: nome com as iniciais. */
-.tabela .quem { display: flex; align-items: center; gap: var(--e3); }
-.tabela-cadastro .avatar { width: 28px; height: 28px; }
+/* Clientes e serviços. */
 .tabela-cadastro .col-cliente { width: 55%; }
 .tabela-servicos .col-cliente { width: 22%; }
 .tabela-servicos .col-num { width: 1%; }
+
+/* Linha que abre por botão: o brilho do toque (filter) prenderia a área clicável no nome, e o clique cairia fora. */
+.tabela .abre:active:not(:disabled) { filter: none; }
+/* Nome sem espaço quebra em vez de alargar a tabela. */
+.tabela .col-cliente { overflow-wrap: anywhere; }
+
+/* Letra muito grande no computador (a folha passa a ter poucas letras de largura): saem as colunas de apoio e o resto
+   quebra, para o valor não sair da tela. */
+.folha-lista { container-type: inline-size; }
+@media (min-width: 56.25em) {
+  @container (max-width: 48em) {
+    .tabela-notas .col-desc, .tabela-notas .col-num, .tabela-tomadas .col-num, .tabela-tomadas .col-doc { display: none; }
+    .tabela.densa th, .tabela.densa td { padding-inline: var(--e2); white-space: normal; overflow-wrap: anywhere; }
+    .tabela.densa td.col-valor, .tabela.densa td.col-valor .sob { white-space: nowrap; }
+    .tabela.densa .col-cliente .abre { min-width: 0; }
+    .tabela.densa .marcas { flex-wrap: wrap; }
+    .tabela.densa .selo, .tabela.densa .situacao, .tabela.densa .marcador, .tabela.densa .prazo { white-space: normal; overflow-wrap: normal; }
+  }
+}
 
 /* ---------- Baixar em lote (ZIP) ---------- */
 .lote-topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); }
@@ -214,14 +234,25 @@ details.folha > summary { padding: 0 var(--e4); }
 
   /* Ferramentas: situações rolando de lado; o mês (ou prazo) e o botão que abre a busca. */
   .ferramentas { gap: var(--e2); padding-inline: var(--e2); }
-  .ferramentas .filtros { flex: 1 1 100%; margin: 0; }
-  .ferramentas .filtros.tem-mais { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
-  .ferramentas .filtros button { min-width: 44px; }
+  .filtros-caixa { display: flex; flex: 1 1 100%; min-width: 0; }
+  .filtros-caixa > .filtros { flex: 1 1 100%; margin: 0; }
+  .filtros-caixa > .filtros button { min-width: 44px; padding-inline: 3px; font-size: var(--t13); }
+  .filtros-caixa.justas > .filtros button { gap: 2px; padding-inline: 2px; font-size: var(--t12); }
+  .filtros-caixa.sem-espaco { flex: 1.1 1 8.5rem; }
+  .filtros-caixa.sem-espaco > .filtros { display: none; }
+  .filtros-caixa.sem-espaco > .campo { display: block; flex: 1 1 100%; margin: 0; }
+  .filtros-caixa.sem-espaco select { width: 100%; }
+  /* Duas caixas na mesma linha: menos margem interna para o texto caber inteiro. */
+  .filtros-caixa.sem-espaco select, .filtros-caixa.sem-espaco ~ .campo:not(.busca-icone) select { padding-left: var(--e2); }
+  /* Com a caixa de situação, a busca fica à vista, na linha de baixo. */
+  .filtros-caixa.sem-espaco ~ .busca-caixa .busca-abrir { display: none; }
+  .filtros-caixa.sem-espaco ~ .busca-caixa .campo { display: block; }
   .ferramentas .campo-mes, .ferramentas > .campo:not(.busca-icone) { flex: 1 1 9rem; }
   .ferramentas .campo-mes select, .ferramentas > .campo select { width: 100%; }
   .ferramentas > .busca-icone { flex: 1 1 100%; max-width: none; }
   .busca-caixa { display: contents; }
   .ferramentas > .campo:not(.busca-icone) { order: 1; }
+  .filtros-caixa.sem-espaco ~ .campo-mes, .filtros-caixa.sem-espaco ~ .campo:not(.busca-icone) { flex-basis: 8.5rem; }
   .busca-caixa .busca-abrir { display: inline-flex; order: 2; width: auto; min-width: 0; margin: 0; }
   .busca-caixa .campo { display: none; order: 3; flex: 1 1 100%; }
   .busca-caixa.aberta .campo { display: block; }
@@ -239,6 +270,8 @@ details.folha > summary { padding: 0 var(--e4); }
   /* Área de toque de 44 px sem aumentar a linha: o preenchimento e a margem se anulam, e o nome comprido não encavala. */
   .cartoes.densa .abre { min-height: 0; padding-block: 13px; margin-block: -13px; }
   .cartoes.densa tbody tr[data-linha] { padding-block: var(--e2); row-gap: 2px; min-height: 56px; }
+  /* Pendente com número: o selo comprido desce, para não cobrir a data. */
+  .cartoes.tabela-notas tbody tr.linha-pendente[data-linha]:has(.col-num:not(:empty)) { grid-template-areas: "cli cli val" "num data data" "sit sit sit"; }
   .cartoes.tabela-tomadas tbody tr[data-linha] { grid-template-areas: "cli cli val" "doc doc doc" "num data sit"; }
   .cartoes .col-doc { grid-area: doc; font-size: var(--t12); color: var(--quieto); }
   .cartoes .col-valor .sob { font-weight: 400; }
@@ -251,7 +284,6 @@ details.folha > summary { padding: 0 var(--e4); }
   .cartoes.tabela-nfe .col-sit .marcas { flex-direction: row; }
   .cartoes.tabela-nfe .marcar { width: 44px; height: 44px; }
   .cartoes.tabela-cadastro tbody tr[data-linha] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "cli val" "doc doc"; }
-  .cartoes.tabela-cadastro .col-doc { padding-left: 40px !important; }
   .cartoes.tabela-cadastro .col-cliente { grid-area: cli; width: auto; }
   .cartoes.tabela-cadastro .col-acao { grid-area: val; }
   .cartoes.tabela-servicos tbody tr[data-linha] { grid-template-areas: "cli val" "num num" "desc desc"; }

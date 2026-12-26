@@ -163,7 +163,10 @@ export async function enviar({ id }) {
       rodape: [h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Voltar e conferir'),
         h('button', { class: 'btn btn-primario', type: 'button', onclick: () => { sim = true; d.close(); } }, 'Enviar agora')],
     });
-    d.addEventListener('close', () => ok(sim));
+    // O diálogo mora no <body>: se a tela mudar (Voltar do navegador ou do Android), fecha sem enviar.
+    const fechar = () => d.close();
+    window.addEventListener('hashchange', fechar);
+    d.addEventListener('close', () => { window.removeEventListener('hashchange', fechar); ok(sim); });
   });
   async function enviarAgora(ev) {
     ev.preventDefault();

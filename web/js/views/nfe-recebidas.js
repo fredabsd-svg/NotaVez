@@ -129,7 +129,7 @@ export async function lista(_, query) {
 
   // Busca desligada (ou certificado removido) não esconde o que já foi lido nem os prazos.
   if (!estado.ativa && !estado.configurada && !estado.totais?.notas) {
-    return { titulo: 'Tomadas', aba: 'tomadas', node: h('div', {}, daTela,
+    return { titulo: 'Notas tomadas', aba: 'tomadas', node: h('div', {}, daTela,
       folha({ classe: 'folha-lista folha-ativacao', atributos: { 'aria-label': 'NF-e recebidas' } }, h('div', { class: 'ferramentas' }, trocaRecebidas('nfe')), telaAtivacao(estado, { reabrir }))) };
   }
 
@@ -145,12 +145,12 @@ export async function lista(_, query) {
   } }, icone(ICONES.atualizar), 'Atualizar');
   const buscarSefaz = h('button', { class: 'btn', type: 'button', onclick: async () => {
     if (!confirm('Pedir à SEFAZ agora as notas novas desta empresa? Consome créditos da ACBr. A SEFAZ só aceita uma consulta por hora para cada CNPJ.')) return;
-    buscarSefaz.disabled = true;
+    buscarSefaz.disabled = true; buscarSefaz.textContent = 'Consultando a SEFAZ…';
     try {
       const { resultado: r } = await api('POST', '/api/nfe/recebidas/buscar-sefaz', {});
       aviso(r.status === 'concluido' ? (r.documentos ? `${plural(r.documentos, 'documento recebido', 'documentos recebidos')} da SEFAZ.` : 'A SEFAZ não tinha notas novas.') : `SEFAZ: ${r.motivo || r.status}`, 7000);
       reabrir();
-    } catch (e) { aviso(e.message, 8000); buscarSefaz.disabled = false; }
+    } catch (e) { aviso(e.message, 8000); buscarSefaz.disabled = false; buscarSefaz.textContent = 'Buscar na SEFAZ agora'; }
   } }, 'Buscar na SEFAZ agora');
 
   const filtros = filtrosDaLista({ rotulo: 'Filtrar por situação', atual: situacao, aoEscolher: (v) => ir(rota({ situacao: v }), { substituir: true }),
@@ -199,11 +199,21 @@ export async function lista(_, query) {
     const comum = Object.keys(TIPOS).filter((c) => escolhidas.every((x) => x.possiveis.includes(c)));
     barra.replaceChildren(
       h('p', { class: 'barra-lote-titulo' }, h('strong', {}, plural(n, 'nota selecionada', 'notas selecionadas')),
-        h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: () => { selecionadas.clear(); mostrar(); atualizarBarra(); } }, 'Limpar')),
+        h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: () => {
+          selecionadas.clear(); mostrar(); atualizarBarra();
+          corpo.querySelector('.marcar input')?.focus(); // a barra (e o botão) sumiu: o foco não pode cair no nada
+        } }, 'Limpar')),
       h('div', { class: 'barra-lote-acoes' }, comum.length ? comum.map((c) => h('button', { class: `btn btn-pequeno${c === '210200' ? ' btn-primario' : ''}`, type: 'button', onclick: () => manifestarLote(c, escolhidas) }, TIPOS[c].botao))
         : h('span', { class: 'suave' }, 'As notas escolhidas não aceitam a mesma manifestação.')),
       progresso);
   }
+
+  // A barra fica presa embaixo: a linha que ganha o foco pelo teclado sobe até aparecer inteira acima dela.
+  corpo.addEventListener('focusin', (e) => requestAnimationFrame(() => {
+    if (barra.hidden || !e.target.matches(':focus-visible')) return;
+    const falta = (e.target.closest('tr') || e.target).getBoundingClientRect().bottom - barra.getBoundingClientRect().top;
+    if (falta > 0) window.scrollBy(0, Math.ceil(falta) + 4);
+  }));
 
   async function manifestarLote(codigo, notas) {
     const t = TIPOS[codigo];
@@ -304,7 +314,7 @@ export async function lista(_, query) {
     } }, 'Desligar a busca de NF-e')) : null);
 
   return {
-    titulo: 'Tomadas', aba: 'tomadas',
+    titulo: 'Notas tomadas', aba: 'tomadas',
     abertura: { tipo: 'lista', peca: 'nfe', acoes: [maisAcoes(atualizar, estado.ativa ? buscarSefaz : null)] },
     node: h('div', {}, daTela,
       estado.ativa ? null : alerta('atencao', 'A busca de NF-e desta empresa está desligada: notas novas não chegam. As já lidas e os prazos continuam aqui. Para ligar de novo, abra "Configuração da busca".', { atributos: { role: 'status' } }),
@@ -316,7 +326,7 @@ export async function lista(_, query) {
       estado.certificadoDesatualizado && !pendencias.length && !estado.ultimoErro ? alerta('atencao', 'O certificado da empresa mudou: ele é enviado à ACBr na próxima atualização.') : null,
       urgentes ? alerta('atencao', h('p', {}, `${plural(urgentes, 'nota vence', 'notas vencem')} em até 5 dias. Sem manifestação conclusiva, a operação passa a valer como confirmada.`), { atributos: { role: 'alert' } }) : null,
       folha({ classe: 'folha-lista', atributos: { 'aria-label': 'NF-e recebidas' } },
-        h('div', { class: 'ferramentas' }, trocaRecebidas('nfe'), buscaRecolhivel(busca), filtroPrazo, filtros),
+        h('div', { class: 'ferramentas' }, trocaRecebidas('nfe'), filtros, buscaRecolhivel(busca), filtroPrazo),
         corpo,
         h('footer', { class: 'folha-rodape rodape-lista' }, contador, mais,
           h('span', {}, estado.ultimaSincronizacaoEm ? `Lido da ACBr em ${dataHora(estado.ultimaSincronizacaoEm)}${estado.ativa ? ` · a ACBr consulta a SEFAZ a cada ${plural(estado.intervaloHoras, 'hora', 'horas')}.` : '.'}` : 'Ainda não lido da ACBr.'))),

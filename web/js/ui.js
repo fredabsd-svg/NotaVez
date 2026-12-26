@@ -298,7 +298,8 @@ export function folhaDaNota(dados = {}, situacao = 'rascunho', { titulo = 'Nota 
   const depois = DEPOIS_DO_ENVIO.has(situacao);
   const demo = emDemonstracao();
   const simulacao = !!dados.simulacao || situacao === 'simulacao' || (situacao === 'emitida' && demo);
-  const teste = !!dados.teste;
+  // Antes do envio vale o ambiente da empresa aberta (app.js escreve data-ambiente); depois, o que a própria nota diz.
+  const teste = !!dados.teste || (!depois && typeof document !== 'undefined' && document.documentElement?.dataset?.ambiente === 'producao_restrita');
   const confira = new Set(dados.confira || []);
   const campoNota = (nome, rot, conteudo, classe = '') => h('div', { class: `nota-campo ${classe}`.trim(), dataset: { campo: nome } },
     h('dt', {}, rot, confira.has(nome) ? h('span', { class: 'etiqueta-confira' }, 'confira: nota clonada') : null),
@@ -327,7 +328,7 @@ export function folhaDaNota(dados = {}, situacao = 'rascunho', { titulo = 'Nota 
   const valor = campoNota('valor', 'Valor do serviço', temValor(dados.valor) ? moeda(dados.valor) : null, 'nota-valor');
   const carimbo = h('div', { class: 'nota-campo nota-carimbo', dataset: { campo: 'carimbo' } }, h('dt', { class: 'visualmente-oculto' }, 'Carimbo'),
     h('dd', {}, lugarDoCarimbo(situacao, { simulacao, teste })));
-  const faixa = simulacao ? h('p', { class: 'nota-faixa' }, 'SIMULAÇÃO: esta nota não vale como nota fiscal')
+  const faixa = simulacao || (!depois && demo) ? h('p', { class: 'nota-faixa' }, 'SIMULAÇÃO: esta nota não vale como nota fiscal')
     : teste ? h('p', { class: 'nota-faixa' }, 'AMBIENTE DE TESTES: nota sem validade jurídica') : null;
   const id = `nota${++seq}`;
   const selo = situacao === 'emitida' && (simulacao || teste) ? seloSituacao(simulacao ? 'simulacao' : 'teste', rotulo)
@@ -408,7 +409,11 @@ export function dialogo({ titulo, conteudo, rodape, baixo = false, classe = '' }
     h('div', { class: 'dialogo-corpo' }, conteudo),
     rodape ? h('footer', {}, rodape) : null);
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
-  d.addEventListener('close', () => d.remove());
+  // "Voltar" do navegador ou do aparelho leva a outra tela: o diálogo não pode ficar sobre ela (um "Enviar agora"
+  // ainda enviaria). O redesenho da mesma tela (hashchange criado pelo app) não mexe nele.
+  const aoNavegar = (e) => { if (e.isTrusted) d.close(); };
+  window.addEventListener('hashchange', aoNavegar);
+  d.addEventListener('close', () => { window.removeEventListener('hashchange', aoNavegar); d.remove(); });
   document.body.append(d);
   d.showModal();
   return d;

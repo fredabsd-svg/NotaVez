@@ -86,6 +86,12 @@ main form.formulario, main form.formulario-partes { display: block; }
 .assuntos > .folha-perigo { margin-top: var(--e3); }
 /* O que apaga ou remove fica à parte, sem sombra de folha de trabalho. */
 .folha-perigo { border: 1px solid var(--fio-forte); box-shadow: none; }
+/* Dados da empresa: "Remover" fica na coluna do formulário, com a largura e o desenho das outras folhas. */
+.colunas-empresa > .folha-perigo { border: 0; box-shadow: var(--sombra); }
+@media (min-width: 68.75em) {
+  .colunas-empresa > .folha-perigo { grid-column: 1; }
+  .colunas-empresa.certificado-primeiro > .folha-perigo { grid-column: 2; }
+}
 .excluir-conta p { margin-top: 0; }
 @media (min-width: 68.75em) { .excluir-conta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); gap: var(--e8); align-items: start; } }
 
@@ -280,7 +286,9 @@ body[data-tela="assistente"] main { display: flex; flex-direction: column; }
 .ia-confirmar { scroll-margin-top: calc(var(--topo-cel) + var(--e3)); border-color: var(--link); border-width: 2px; margin-bottom: var(--e4); box-shadow: var(--sombra-painel); }
 .ia-confirmar .ia-confirmar-topo { margin: 0 0 var(--e2); padding-bottom: var(--e2); border-bottom: 3px double var(--fio-forte); font-size: var(--t16); }
 .ia-confirmar-frase { display: flex; flex-direction: column; margin: 0 0 var(--e3); font-size: var(--t16); line-height: 1.35; overflow-wrap: anywhere; }
-.ia-confirmar-valor { font: 800 var(--t28)/1.2 var(--f-titulo); font-variant-numeric: tabular-nums; }
+.ia-confirmar-valor { font: 800 var(--t28)/1.2 var(--f-titulo); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Letra grande em tela estreita: o número diminui um degrau em vez de quebrar no meio. */
+@media (max-width: 22em) { .ia-confirmar-valor { font-size: var(--t18); } }
 .ia-resumo { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--e1) var(--e3); margin: 0 0 var(--e2); font-size: var(--t14); }
 .ia-resumo dt { color: var(--quieto); }
 .ia-resumo dd { margin: 0; overflow-wrap: anywhere; }

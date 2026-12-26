@@ -404,21 +404,22 @@ export async function tela(_params, query = {}) {
         checklist(dados.elegibilidade))
       : folha({ titulo: 'O que falta para emitir', classe: 'folha-falta' }, h('div', { class: 'folha-corpo' }, checklist(dados.elegibilidade))),
     // Sem certificado (nem procuração), ele é o primeiro passo: vem antes dos dados fiscais.
-    h('div', { class: `colunas colunas-empresa${certPendente ? ' certificado-primeiro' : ''}` }, certPendente ? [certificado, dadosFiscais] : [dadosFiscais, certificado]),
-    folha({ titulo: 'Empresa', classe: 'folha-perigo' }, h('div', { class: 'folha-corpo' },
-    h('button', {
-      class: 'btn btn-texto btn-perigo', type: 'button',
-      onclick: async () => {
-        if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado, cancelado ou mandado por e-mail nenhuma nota pelo app. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados. Se a busca de NF-e foi ativada, o certificado enviado à ACBr continua lá: para pedir a remoção, veja a página de privacidade.`)) return;
-        try {
-          if (estado.conta?.prestadorId !== idEmpresa) return;
-          await api('DELETE', `/api/empresas/${idEmpresa}`);
-          aviso('Empresa removida.');
-          await carregarConta({ permitirOffline: false, empresa: null });
-          ir('/empresas', { substituir: true });
-        } catch (err) { aviso(err.message, 8000); }
-      },
-    }, 'Remover empresa da conta')))
+    // "Remover" vai por último na grade: no celular fica no fim; no computador, sob o formulário (telas.css).
+    h('div', { class: `colunas colunas-empresa${certPendente ? ' certificado-primeiro' : ''}` }, certPendente ? [certificado, dadosFiscais] : [dadosFiscais, certificado],
+      folha({ titulo: 'Empresa', classe: 'folha-perigo' }, h('div', { class: 'folha-corpo' },
+        h('button', {
+          class: 'btn btn-texto btn-perigo', type: 'button',
+          onclick: async () => {
+            if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado, cancelado ou mandado por e-mail nenhuma nota pelo app. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados. Se a busca de NF-e foi ativada, o certificado enviado à ACBr continua lá: para pedir a remoção, veja a página de privacidade.`)) return;
+            try {
+              if (estado.conta?.prestadorId !== idEmpresa) return;
+              await api('DELETE', `/api/empresas/${idEmpresa}`);
+              aviso('Empresa removida.');
+              await carregarConta({ permitirOffline: false, empresa: null });
+              ir('/empresas', { substituir: true });
+            } catch (err) { aviso(err.message, 8000); }
+          },
+        }, 'Remover empresa da conta'))))
   );
   // Vindo de um erro de certificado: a tela abre na seção do certificado.
   if (query.secao === 'certificado') levarAoCampo(node.querySelector('#certificado'));
