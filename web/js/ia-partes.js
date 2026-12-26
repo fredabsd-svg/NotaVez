@@ -1,6 +1,6 @@
 // Partes da conversa com o assistente: o trabalho (raciocínio e consultas, ao vivo e depois), as mensagens, as notas e
 // o cartão de confirmação.
-import { h, aviso, moeda, data, icone, ICONES, plural, copiarTexto } from './ui.js';
+import { h, aviso, moeda, data, icone, ICONES, plural, copiarTexto, situacaoSelo } from './ui.js';
 import { formatado } from './markdown.js';
 import { estado, entrarNaEmpresa } from './app.js';
 
@@ -120,9 +120,10 @@ export function trabalhoAoVivo({ aoMudar = () => {}, iniciais = [] } = {}) {
 // ---------------------------------------------------------------- mensagens
 function cartaoNota(n) {
   const outra = n.empresaId !== estado.conta?.prestadorId;
+  // Como nas listas: cliente e valor em cima, número, data e situação embaixo.
   const conteudo = [h('span', { class: 'ia-nota-corpo' },
-    h('span', { class: 'ia-nota-topo' }, h('span', { class: `situacao s-${n.situacao}` }, n.rotulo), h('strong', {}, moeda(n.valor))),
-    h('span', { class: 'item-sub' }, [n.nNfse && `NFS-e nº ${n.nNfse}`, n.cliente, data(n.competencia), outra && n.empresaNome].filter(Boolean).join(' · '))),
+    h('span', { class: 'ia-nota-topo' }, h('span', { class: 'ia-nota-quem' }, n.cliente), h('strong', {}, moeda(n.valor))),
+    h('span', { class: 'ia-nota-pe' }, h('span', { class: 'item-sub' }, [n.nNfse && `NFS-e nº ${n.nNfse}`, data(n.competencia), outra && n.empresaNome].filter(Boolean).join(' · ')), situacaoSelo(n))),
   h('span', { class: 'ia-nota-abrir' }, 'Abrir', icone('M9 6l6 6-6 6'))];
   const destino = `/notas/${encodeURIComponent(n.id)}`;
   return outra ? h('button', { class: 'ia-nota', type: 'button', onclick: () => entrarNaEmpresa(n.empresaId, destino).catch((e) => aviso(e.message)) }, conteudo)
@@ -164,13 +165,14 @@ export function cartaoConfirmacao(n, { aoDecidir, aoCorrigir }) {
   if (n.mudou) emitir.hidden = true;
   const outra = n.empresaId !== estado.conta?.prestadorId;
   return h('section', { class: 'cartao ia-confirmar', 'aria-label': 'Nota pronta para emitir' },
-    h('div', { class: 'ia-confirmar-topo' }, h('h3', {}, 'Nota pronta para emitir'), h('strong', { class: 'ia-confirmar-valor' }, moeda(n.valor))),
+    h('h2', { class: 'ia-confirmar-topo' }, 'Nota pronta para emitir'),
+    // Antes de tudo, o que se confirma: quanto, para quem e como qual empresa.
+    h('p', { class: 'ia-confirmar-frase' }, h('strong', { class: 'ia-confirmar-valor' }, moeda(n.valor)),
+      h('span', {}, 'para ', h('strong', {}, n.cliente)), h('span', {}, 'como ', h('strong', {}, n.empresaNome || '—'))),
     outra ? h('p', { class: 'ia-real' }, `Atenção: esta nota sai por outra empresa, ${n.empresaNome}.`) : null,
     n.substitui ? h('p', { class: 'ia-real ia-substitui', role: 'alert' }, h('strong', {}, 'Substituição. '), n.substitui) : null,
     n.mudou ? h('p', { class: 'ia-real', role: 'alert' }, 'Esta nota mudou depois do pedido de emissão. Peça ao assistente para conferir de novo, ou abra a nota para revisar e emitir.') : null,
     h('dl', { class: 'ia-resumo' },
-      h('dt', {}, 'Empresa'), h('dd', {}, n.empresaNome || '—'),
-      h('dt', {}, 'Cliente'), h('dd', {}, n.cliente),
       h('dt', {}, 'Serviço'), h('dd', {}, n.servico || '—'),
       h('dt', {}, 'Descrição'), h('dd', {}, n.descricao || '—'),
       h('dt', {}, 'Competência'), h('dd', {}, data(n.competencia)),
@@ -178,7 +180,7 @@ export function cartaoConfirmacao(n, { aoDecidir, aoCorrigir }) {
       // Retenções, alíquota, local, obra, IBS/CBS…: tudo o que vai na nota além do básico.
       (n.linhas || []).flatMap((l) => [h('dt', {}, l.rotulo), h('dd', {}, l.valor)])),
     (n.avisos || []).map((a) => h('p', { class: 'ia-real' }, h('strong', {}, 'Atenção: '), a)),
-    outra ? null : h('p', {}, h('a', { href: `#/nota/${n.id}/revisao` }, 'Abrir a revisão completa da nota')),
+    outra ? null : h('a', { class: 'link', href: `#/nota/${n.id}/revisao` }, 'Abrir a revisão completa da nota'),
     h('p', { class: n.homologacao || estado.demo ? 'suave' : 'ia-real' }, estado.demo ? 'Demonstração: a Receita é simulada e nenhuma nota é real.' : n.homologacao
       ? 'Ambiente de testes: a nota não terá validade jurídica.'
       : 'Ao tocar em "Emitir agora", a NFS-e é enviada à Receita e vale como nota fiscal.'),

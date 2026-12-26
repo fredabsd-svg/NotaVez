@@ -196,9 +196,6 @@
 .emp-mais-corpo .emp-recentes { flex-wrap: wrap; padding: 0; overflow: visible; }
 .emp-mais-corpo .emp-recentes > * { white-space: normal; }
 .emp-mais-corpo .chip { min-height: 44px; }
-.emp-nova { max-width: 880px; }
-.emp-proc { margin-top: 0; padding-bottom: var(--e3); border-bottom: 1px solid var(--fio); }
-.abertura-momento + main .emp-nova { max-width: 880px; }
 @media (min-width: 56.25em) and (max-width: 79.9375em) { .emp-tabela .col-regime { display: none; } }
 @media (max-width: 56.1875em) {
   .abertura-lista .emp-certificado { font-size: var(--t13); }
@@ -232,20 +229,6 @@
 /* Carteira (Ctrl K): sem as iniciais coloridas, o nome e os motivos ocupam a linha. */
 .troca-item { grid-template-columns: minmax(0, 1fr); }
 .troca-item > * { grid-column: 1; }
-
-/* Totais em cartões (Notas tomadas). */
-.painel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e3); margin: var(--e2) 0; }
-.painel > * { margin: 0; min-width: 0; }
-.painel .largo { grid-column: 1 / -1; }
-@media (max-width: 56.1875em) { .painel.uma-coluna { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 22.4375em) { .painel { grid-template-columns: minmax(0, 1fr); } }
-.kpi { padding: var(--e3) var(--e4); }
-.kpi-rotulo { font-size: var(--t12); color: var(--quieto); font-weight: 700; }
-.kpi-rotulo::first-letter { text-transform: uppercase; }
-/* Valor de destaque em algarismos proporcionais: tabulares só em colunas. */
-.kpi-valor { font: 800 var(--t28)/1.15 var(--f-titulo); margin: 2px 0; overflow-wrap: anywhere; }
-@media (max-width: 30em) { .kpi-valor { font-size: var(--t22); } }
-.kpi-apoio { font-size: var(--t12); color: var(--quieto); }
 
 /* ---------- Cadastro de empresas em lote ---------- */
 .lote-empresas { display: flex; flex-direction: column; gap: var(--e3); max-width: 1180px; }
@@ -301,11 +284,6 @@
 
 @media (max-width: 56.1875em) {
   /* Celular: as situações viram linha que rola de lado; as ações da lista dividem a linha por igual. */
-  .barra-lista .barra-acoes { flex: 1 1 100%; }
-  .barra-lista .barra-acoes .btn { flex: 1 1 0; justify-content: center; }
-  .filtro-abas button, .filtro-abas a { flex: 1 0 auto; padding: 0 var(--e2); }
-  .busca-receita { flex-direction: column-reverse; align-items: stretch; gap: var(--e2); }
-  .busca-receita > p { flex: none; }
   .lote-acoes-finais { bottom: calc(var(--barra) + env(safe-area-inset-bottom)); }
   .lote-empresa, .lote-conferencia .folha-cab, .lote-acoes-finais { padding-inline: var(--e3); }
   .lote-regime-linha select { width: 100%; }

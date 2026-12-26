@@ -157,7 +157,7 @@ export async function enviar({ id }) {
     const par = (rotulo, valor) => h('div', {}, h('dt', {}, rotulo), h('dd', {}, valor));
     const nomes = dados.anexos.filter((a) => anexos.includes(a.id)).map((a) => a.descricao);
     const d = dialogo({
-      titulo: 'Enviar este e-mail?',
+      titulo: nomes.length ? 'Enviar este e-mail?' : 'Enviar sem o PDF e sem o XML da nota?',
       conteudo: h('dl', { class: 'dados' }, par('Para', para.join(', ')), copia.checked ? par('Cópia para', dados.config.remetenteEmail) : null,
         par('Assunto', cAssunto.entrada.value), par('Anexos', nomes.join(', ') || 'Nenhum')),
       rodape: [h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Voltar e conferir'),
@@ -178,7 +178,6 @@ export async function enviar({ id }) {
     if (!cCorpo.entrada.value.trim()) erros.corpo = 'Escreva a mensagem.';
     mostrarErros({ para: cPara, assunto: cAssunto, corpo: cCorpo }, erros);
     if (Object.keys(erros).length) return;
-    if (!anexos.length && !confirm('Enviar sem o PDF e sem o XML da nota?')) return;
     enviando = true;
     if (!await confirmarEnvio(para, anexos)) { enviando = false; return; }
     btnEnviar.disabled = true;

@@ -256,7 +256,7 @@ export async function nova() {
   // quem tiver o certificado A1 da própria empresa desmarca.
   const porProcuracao = procurador.certificado ? h('input', { type: 'checkbox', id: 'nova-por-procuracao', checked: true }) : null;
   const form = formularioEmpresa({
-    producaoLiberada, ambientePadrao, textoBotao: 'Cadastrar empresa',
+    producaoLiberada, ambientePadrao, textoBotao: 'Cadastrar empresa', passos: true,
     salvarDados: async (corpo) => {
       const usaProcuracao = !!porProcuracao?.checked;
       const { empresaId } = await api('POST', '/api/empresas', { ...corpo, ...(usaProcuracao ? { usaProcuracao: true } : {}) });
@@ -274,16 +274,16 @@ export async function nova() {
     abertura: { tipo: primeira ? 'momento' : 'trabalho', peca: primeira ? 'empresa' : undefined,
       titulo: primeira ? 'Primeira empresa' : 'Nova empresa',
       frase: 'Comece pelo CNPJ: o restante vem dos dados públicos da Receita. Confira antes de salvar.' },
-    node: h('div', {}, folha({ classe: 'emp-nova', atributos: { 'aria-label': 'Dados da empresa nova' } },
-      h('div', { class: 'folha-corpo' },
-        porProcuracao ? h('label', { class: 'caixa emp-proc', for: 'nova-por-procuracao' }, porProcuracao,
+    // Uma folha em passos: quem assina, o CNPJ e a conferência.
+    node: h('div', { class: 'folha folha-leitura passo-a-passo' },
+      h('div', { class: 'folha-parte folha-corpo' }, h('h2', {}, 'Quem assina as notas'),
+        porProcuracao ? h('label', { class: 'caixa', for: 'nova-por-procuracao' }, porProcuracao,
           h('span', {}, h('strong', {}, 'Usar o certificado do escritório (procuração eletrônica)'),
             h('span', { class: 'ajuda' }, 'Para empresas que concederam a procuração NFS-e ao escritório no Portal de Serviços da Receita. Sem marcar, a empresa precisa do próprio certificado A1.')))
           // Sem o certificado do escritório, a procuração começa por ele.
-          : h('div', { class: 'emp-proc' },
-            h('strong', {}, 'Vai atender esta empresa por procuração?'),
+          : [h('p', {}, h('strong', {}, 'Vai atender esta empresa por procuração?')),
             h('p', { class: 'suave' }, 'Envie antes o certificado do escritório (ou do contador): as empresas já nascem prontas para emitir e buscar notas, sem o certificado de cada uma.'),
-            h('a', { class: 'btn btn-pequeno', href: '#/procurador' }, 'Enviar certificado do escritório')),
-        form))),
+            h('a', { class: 'btn btn-pequeno', href: '#/procurador' }, 'Enviar certificado do escritório')]),
+      form),
   };
 }

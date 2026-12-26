@@ -120,7 +120,7 @@ code { font-family: var(--f-mono); }
 
 /* ---------- 4. Botões ----------
    .btn (contorno) | .btn-primario | .btn-papel | .btn-perigo | .btn-texto | .btn-govbr
-   tamanhos: .btn-pequeno (em linha) | .btn-grande | .btn-duas-linhas (texto + detalhe). Na abertura o .btn é de papel. */
+   tamanhos: .btn-pequeno (em linha) | .btn-grande. Na abertura o .btn é de papel. */
 .btn {
   display: flex; align-items: center; justify-content: center; gap: var(--e2); width: 100%; min-height: 40px; padding: var(--e2) var(--e4); margin: var(--e2) 0;
   border: 1.5px solid var(--fio-forte); border-radius: var(--r-botao); background: var(--papel); color: var(--link);
@@ -135,9 +135,6 @@ code { font-family: var(--f-mono); }
 .btn-grande { min-height: 48px; font-size: var(--t16); padding-inline: var(--e6); }
 .btn[disabled], .btn[aria-disabled="true"] { background: var(--desl); color: var(--desl-tinta); border-color: var(--fio-forte); box-shadow: none; cursor: not-allowed; }
 .btn[aria-busy="true"] { cursor: progress; }
-.btn-duas-linhas > span:last-child { display: flex; flex-direction: column; align-items: flex-start; text-align: left; line-height: 1.3; min-width: 0; }
-.btn-duas-linhas small { font: 400 var(--t13)/1.3 var(--f-texto); color: var(--quieto); }
-.btn-primario.btn-duas-linhas small { color: var(--sobre-azul); }
 .btn-govbr { border-color: var(--cor-govbr); color: var(--cor-govbr); border-radius: 999px; }
 .btn-govbr strong { font-weight: 800; letter-spacing: -.02em; }
 .link { min-height: 32px; display: inline-flex; align-items: center; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
@@ -178,8 +175,8 @@ details { margin: var(--e3) 0; }
 summary { min-height: 44px; display: flex; align-items: center; gap: var(--e2); font-weight: 700; color: var(--link); cursor: pointer; }
 /* display:flex apaga o triângulo do navegador: sem uma seta, "Mais opções" parece um link. Fora os blocos que já desenham a sua. */
 summary::-webkit-details-marker { display: none; }
-details:not(.resumo-inicio, .cartao-pronto, .ia-trabalho) > summary::before { content: ''; flex: none; width: 7px; height: 7px; margin: 0 var(--e1) 0 2px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
-details[open]:not(.resumo-inicio, .cartao-pronto, .ia-trabalho) > summary::before { transform: rotate(135deg); }
+details:not(.cartao-pronto, .ia-trabalho) > summary::before { content: ''; flex: none; width: 7px; height: 7px; margin: 0 var(--e1) 0 2px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
+details[open]:not(.cartao-pronto, .ia-trabalho) > summary::before { transform: rotate(135deg); }
 .campo.com-foco .arquivo-escolha .btn { outline: 3px solid var(--foco); outline-offset: 2px; }
 .arquivo-escolha { display: flex; align-items: center; gap: var(--e3); flex-wrap: wrap; }
 .arquivo-escolha .btn { width: auto; min-width: 0; margin: 0; }
@@ -252,7 +249,6 @@ details[open]:not(.resumo-inicio, .cartao-pronto, .ia-trabalho) > summary::befor
 .item-corpo { flex: 1; min-width: 0; }
 .item-titulo { font-weight: 700; line-height: 1.35; overflow-wrap: break-word; }
 .item-sub { color: var(--quieto); font-size: var(--t13); overflow-wrap: break-word; }
-.item-valor { font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .item[aria-pressed="true"], .item.selecionado { border: 1.5px solid var(--link); background: var(--azul-claro); }
 .item-seta::after { content: ""; flex: none; width: 8px; height: 8px; border: solid var(--quieto); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-right: 4px; }
 /* Iniciais do cliente/fornecedor: ajuda a achar a linha de relance. */
@@ -298,14 +294,12 @@ details[open]:not(.resumo-inicio, .cartao-pronto, .ia-trabalho) > summary::befor
 .check .ok { color: var(--link); font-weight: 800; } .check .nao { color: var(--verm); font-weight: 800; }
 
 /* ---------- 10. Filtros ----------
-   .filtros (ou .filtro-abas): situações como texto com fio azul embaixo. .chips/.chip: escolhas rápidas. */
-.filtros, .filtro-abas { display: flex; gap: 0; overflow-x: auto; scrollbar-width: none; min-width: 0; }
-.filtro-abas { margin: 0; padding: 0 var(--e2); background: var(--papel); border-radius: var(--r-folha) var(--r-folha) 0 0; border-bottom: 1px solid var(--fio); }
-.filtro-abas::-webkit-scrollbar, .filtros::-webkit-scrollbar { display: none; }
-.filtros button, .filtro-abas button, .filtro-abas a { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: var(--e1); min-height: 40px; padding: 0 var(--e3); border: 0; border-bottom: 3px solid transparent; background: none; color: var(--quieto); font: inherit; font-weight: 700; white-space: nowrap; text-decoration: none; cursor: pointer; }
-.filtros button[aria-pressed="true"], .filtro-abas button[aria-pressed="true"], .filtro-abas a.ativa { color: var(--tinta); font-weight: 800; border-bottom-color: var(--azul); }
-.filtros button:focus-visible, .filtro-abas button:focus-visible, .filtro-abas a:focus-visible { outline-offset: -3px; }
-.filtro-abas .contagem { font-weight: 600; font-size: var(--t12); }
+   .filtros: situações como texto com fio azul embaixo. .chips/.chip: escolhas rápidas. */
+.filtros { display: flex; gap: 0; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.filtros::-webkit-scrollbar { display: none; }
+.filtros button { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: var(--e1); min-height: 40px; padding: 0 var(--e3); border: 0; border-bottom: 3px solid transparent; background: none; color: var(--quieto); font: inherit; font-weight: 700; white-space: nowrap; text-decoration: none; cursor: pointer; }
+.filtros button[aria-pressed="true"] { color: var(--tinta); font-weight: 800; border-bottom-color: var(--azul); }
+.filtros button:focus-visible { outline-offset: -3px; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: center; padding: var(--e1) 0; }
 .chip { flex: none; max-width: 100%; min-height: 36px; padding: var(--e1) var(--e4); border-radius: 999px; border: 1.5px solid var(--fio-forte); background: var(--papel); color: var(--tinta); font: inherit; font-weight: 600; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--azul-claro); border-color: var(--link); border-width: 2px; color: var(--link); font-weight: 800; }
@@ -340,7 +334,6 @@ tr:hover .abre { text-decoration: underline; }
 .linha-rascunho .abre, .tabela .linha-rascunho .col-valor { font-weight: 500; }
 .tabela .linha-cancelada .col-valor { color: var(--quieto); font-weight: 500; text-decoration: line-through; }
 .tabela .linha-pendente { background: var(--amb-claro); }
-.sem-cab thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .folha > .tabela:last-child tr:last-child td { border-bottom: 0; }
 .sob { display: block; font-size: var(--t12); line-height: 1.3; color: var(--quieto); font-weight: 400; }
 
@@ -465,7 +458,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
 /* A primeira folha apoia no tampo: só quando o conteúdo começa mesmo por papel (texto solto nunca fica sobre a madeira). */
 .abertura-lista + main, .abertura-trabalho + main { padding-top: var(--e3); }
 @media (min-width: 56.25em) {
-  .abertura-lista + main:has(> :first-child > :first-child:is(.folha, .cartao, .lista, .colunas, .filtro-abas, .nota, .vazio)),
+  .abertura-lista + main:has(> :first-child > :first-child:is(.folha, .cartao, .lista, .colunas, .nota, .vazio)),
   .abertura-lista + main:has(> :first-child:is(.folha, .cartao, .colunas, .vazio)),
   .abertura-trabalho + main:has(> :first-child > :first-child:is(.folha, .cartao, .lista, .colunas, .nota)),
   .abertura-trabalho + main:has(> :first-child:is(.folha, .cartao, .colunas)) { padding-top: 0; margin-top: -12px; }
@@ -592,7 +585,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   body.sem-menu .rodape-fixo { bottom: env(safe-area-inset-bottom); }
   .btn, .btn-pequeno { min-height: 44px; }
   .btn-grande { min-height: 48px; }
-  .link, .ordenar, .chip, .filtros button, .filtro-abas button, .filtro-abas a, .folha-cab a:not(.btn), .menu-pe button { min-height: 44px; }
+  .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button { min-height: 44px; }
   input, select, textarea { min-height: 44px; font-size: var(--t16); }
   input[type="checkbox"], input[type="radio"] { min-height: 0; }
   .caixa { min-height: 44px; }
@@ -662,8 +655,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
 @media (min-width: 56.25em) {
   .btn { width: fit-content; min-width: 14rem; }
   .btn-pequeno, .btn-texto { min-width: 0; width: auto; }
-  :is(.acoes-inicio, .acoes-par, .rodape-fixo, .tela-tarefa, .form-estreito, .coluna-apoio) .btn:not(.btn-pequeno) { width: 100%; min-width: 0; }
-  .form-estreito, .tela-tarefa { max-width: 880px; }
+  :is(.acoes-par, .rodape-fixo, .coluna-apoio) .btn:not(.btn-pequeno) { width: 100%; min-width: 0; }
   /* Formulários em duas colunas; textos longos, grupos e botões ocupam a linha toda. */
   main form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--e6); align-items: start; }
   main form > * { grid-column: 1 / -1; }
@@ -689,10 +681,10 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   .sugestoes button:hover, .item:hover, .lista .item:hover, .tabela tbody tr:not(.linha-pendente, .grupo):hover, .troca-item:hover, .menu-folha a:hover, .menu-folha button:hover { background: var(--papel-2); }
   .item.selecionado:hover, .item[aria-pressed="true"]:hover, .troca-item[aria-selected="true"]:hover { background: var(--azul-claro); }
   .chip:not([aria-pressed="true"]):hover { border-color: var(--link); background: var(--azul-claro); }
-  .filtros button:not([aria-pressed="true"]):hover, .filtro-abas button:not([aria-pressed="true"]):hover { color: var(--tinta); }
+  .filtros button:not([aria-pressed="true"]):hover { color: var(--tinta); }
 }
 @media (pointer: coarse) {
-  .btn, .btn-pequeno, .link, .ordenar, .chip, .filtros button, .filtro-abas button, .filtro-abas a, .folha-cab a:not(.btn), .menu-pe button, .fila-item > .btn, .fila-grupo :is(a, button), .abas a, .parado { min-height: 44px; }
+  .btn, .btn-pequeno, .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button, .fila-item > .btn, .fila-grupo :is(a, button), .abas a, .parado { min-height: 44px; }
   input:not([type="checkbox"], [type="radio"]), select, textarea { min-height: 44px; }
   .faixa-versao button { min-height: 44px; }
 }
