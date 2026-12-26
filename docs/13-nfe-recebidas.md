@@ -10,7 +10,8 @@ Cada empresa escolhe **de onde buscar** (Configuração da busca › De onde bus
 as que já usavam a ACBr continuam nela até alguém trocar.
 
 - **Direto na SEFAZ (sem custo):** o app consulta o serviço `NFeDistribuicaoDFe` do Ambiente Nacional com o certificado A1
-  da própria empresa, no intervalo escolhido (1 a 24 horas). Nada é cadastrado fora do app e o certificado não sai dele. O
+  da própria empresa, **de hora em hora** (dá para escolher até 24 horas). Como a SEFAZ exige 1 hora entre consultas e a
+  rodada tem horário próprio, na prática cada empresa é consultada a cada 1h a 1h30. Nada é cadastrado fora do app e o certificado não sai dele. O
   DANFE é gerado aqui, a partir do XML. Detalhes em "Busca direta na SEFAZ".
 - **Pela ACBr API (consome créditos):** a ACBr consulta a SEFAZ pela empresa, no intervalo escolhido (nunca menos de 1 hora).
   O app **lê** o que a ACBr já trouxe, de hora em hora junto com a busca das NFS-e, sem consumir créditos; o primeiro

@@ -300,12 +300,13 @@ export function criarNfeRecebidas({ db, repo, acbr, sefaz, consultarCnpj, confer
       ativa: entrada.ativa === true,
       ambiente: entrada.ambiente === 'homologacao' ? 'homologacao' : 'producao',
       cienciaAutomatica: entrada.cienciaAutomatica === true,
-      intervaloHoras: Number(entrada.intervaloHoras ?? 24),
     };
-    if (!INTERVALOS_HORAS.includes(c.intervaloHoras)) throw invalido('Intervalo de busca inválido.', { intervaloHoras: 'Escolha um dos intervalos da lista.' });
     let l = await linha(prestador.id);
     // Desligar não troca a fonte. Sem a fonte no pedido (aplicativo antigo ainda aberto), vale a que a empresa já usa.
     const fonte = c.ativa && ['sefaz', 'acbr'].includes(entrada.fonte) ? entrada.fonte : l?.fonte ?? 'acbr';
+    // Direto na SEFAZ não há custo: de hora em hora. Na ACBr cada consulta consome crédito: uma vez por dia, se nada for dito.
+    c.intervaloHoras = Number(entrada.intervaloHoras ?? (fonte === 'sefaz' ? 1 : 24));
+    if (!INTERVALOS_HORAS.includes(c.intervaloHoras)) throw invalido('Intervalo de busca inválido.', { intervaloHoras: 'Escolha um dos intervalos da lista.' });
     if (fonte === 'sefaz') return configurarDireto(usuarioId, prestador, l, c);
     let cad = null;
     if (c.ativa) {

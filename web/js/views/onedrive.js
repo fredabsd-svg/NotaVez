@@ -2,6 +2,7 @@
 // separados por empresa, tipo de nota e mês.
 import { h, anexar, campo, aviso, dataHora, plural, recarregarTela, folha } from '../ui.js';
 import { api } from '../api.js';
+import { semAvisoDoOneDrive, dispensarAvisoDoOneDrive } from '../store.js';
 
 const ERROS_CONEXAO = {
   permissao: 'A Microsoft não concedeu a permissão de gravar arquivos. Conecte de novo e aceite a permissão (no Microsoft 365, o administrador pode precisar aprovar o app).',
@@ -20,14 +21,14 @@ export async function tela(_, query) {
 
   const raiz = e.pastaRaiz || 'Nota Sem Stress';
   const estrutura = h('pre', { class: 'arvore-pastas', 'aria-label': 'Estrutura das pastas no OneDrive' },
-    `${raiz}/\n  EMPRESA LTDA - 11222333000181/\n    ${e.pastas.nfe_entrada}/2026-12/\n    ${e.pastas.nfe_saida}/2026-12/\n    ${e.pastas.nfse_prestada}/2026-12/\n    ${e.pastas.nfse_tomada}/2026-12/`);
+    `${raiz}/\n  EMPRESA LTDA - 11222333000181/\n    ${e.pastas.nfe_entrada}/2026-12/\n    ${e.pastas.nfe_saida}/2026-12/\n    ${e.pastas.nfse_prestada}/2026-12/\n    ${e.pastas.nfse_tomada}/2026-12/\n    ${e.pastas.nfce}/2026-12/\n    ${e.pastas.cte}/2026-12/\n    ${e.pastas.nfcom}/2026-12/`);
   const explicacao = h('div', { class: 'folha-corpo' },
     h('p', {}, 'De hora em hora, o app copia para o seu OneDrive o XML e o PDF de cada nota nova de todas as empresas desta conta: uma pasta por empresa, uma por tipo de nota e uma por mês.'),
     estrutura,
-    h('p', { class: 'suave' }, 'Em cada pasta do mês ficam o XML e o PDF de cada nota (DANFSe na NFS-e; DANFE na NF-e completa).'),
+    h('p', { class: 'suave' }, 'Em cada pasta do mês ficam o XML e o PDF de cada nota (DANFSe na NFS-e; DANFE na NF-e completa e na NFC-e; DACTE no CT-e; DANFE-COM na NFCom).'),
     h('ul', { class: 'suave' },
       h('li', {}, 'Só notas de produção (as de teste não têm validade e ficam fora).'),
-      h('li', {}, 'Mês: competência da NFS-e ou data de emissão da NF-e. NFS-e cancelada depois é copiada de novo, com a marca CANCELADA no PDF. NF-e de entrada cancelada pelo fornecedor ganha um arquivo com CANCELADA no nome.'),
+      h('li', {}, 'Mês: competência da NFS-e; data de emissão nas outras. Nota cancelada depois é copiada de novo, com a marca CANCELADA no PDF. NF-e de entrada cancelada pelo fornecedor ganha um arquivo com CANCELADA no nome.'),
       h('li', {}, 'Copiar de novo substitui o mesmo arquivo: nada fica duplicado. O app só grava nesta pasta; não lê nem apaga nada do seu OneDrive.'),
       h('li', {}, `"${e.pastas.nfe_saida}" começa a ser preenchida quando a emissão de NF-e estiver no app.`)));
   const comoFunciona = () => folha({ titulo: 'O que é copiado' }, explicacao);
@@ -49,7 +50,8 @@ export async function tela(_, query) {
 
   if (!e.conectado) {
     return { titulo: 'OneDrive', voltar: true, node: comExplicacao(tela2(folha({ titulo: 'Salvar no OneDrive' }, h('div', { class: 'folha-corpo' },
-      passos(), h('p', {}, 'Entre com a conta Microsoft do escritório (pessoal ou Microsoft 365) e aceite a permissão de gravar arquivos.'), conectar)))) };
+      passos(), h('p', {}, 'Entre com a conta Microsoft do escritório (pessoal ou Microsoft 365) e aceite a permissão de gravar arquivos.'), conectar,
+      h('label', { class: 'caixa', for: 'od-sem-aviso' }, h('input', { type: 'checkbox', id: 'od-sem-aviso', checked: semAvisoDoOneDrive(), onchange: (ev) => dispensarAvisoDoOneDrive(ev.target.checked) }), h('span', {}, 'Não uso o OneDrive: não avisar no Início')))))) };
   }
 
   const ativo = h('input', { type: 'checkbox', id: 'od-ativo', checked: e.ativo, onchange: async (ev) => {

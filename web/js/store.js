@@ -463,3 +463,10 @@ export async function comCache(chave, buscar) {
     throw e;
   }
 }
+
+// Aviso do Início "conecte o OneDrive": quem não usa dispensa, neste aparelho e nesta conta.
+const chaveSemOneDrive = () => `nss-sem-onedrive:${contaAtiva?.usuarioId || ''}`;
+export const semAvisoDoOneDrive = () => { try { return localStorage.getItem(chaveSemOneDrive()) === '1'; } catch { return false; } };
+export function dispensarAvisoDoOneDrive(dispensar) {
+  try { if (dispensar) localStorage.setItem(chaveSemOneDrive(), '1'); else localStorage.removeItem(chaveSemOneDrive()); } catch { /* sem armazenamento, o aviso continua */ }
+}

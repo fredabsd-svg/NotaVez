@@ -2,7 +2,7 @@
 // emitido. O que está parado nas outras empresas fica em Pendências (pendencias.js), nunca aqui.
 import { h, moeda, data, icone, ICONES, plural, nomeMes, dataDeInstante, folha, filaPendencias, etiquetaParado, vazio } from '../ui.js';
 import { api, ErroApi } from '../api.js';
-import { comCache, rascunhosLocais } from '../store.js';
+import { comCache, rascunhosLocais, semAvisoDoOneDrive } from '../store.js';
 import { estado, atualizarSelo, sair } from '../app.js';
 import { rascunhoEmBranco } from '../rascunho.js';
 import { linhaNota } from './historico.js';
@@ -179,6 +179,16 @@ function avisoDaEmissao(dados) {
   return null;
 }
 
+// Cópia no OneDrive desligada ou parada: sem ela, as notas ficam só no app e na Receita. Quem não usa dispensa o aviso na
+// tela do OneDrive.
+function avisoDoOneDrive(o) {
+  if (!o || (o.estado === 'desconectado' && semAvisoDoOneDrive())) return null;
+  return h('a', { class: 'alerta-linha', href: '#/onedrive' }, h('span', {}, o.estado === 'desconectado'
+    ? 'As notas ainda não estão sendo guardadas no OneDrive. Conecte uma vez: o XML e o PDF de todas as empresas vão sozinhos, de hora em hora.'
+    : o.estado === 'reconectar' ? 'A cópia das notas no OneDrive parou: a conexão com a Microsoft expirou.'
+      : `A cópia das notas no OneDrive está parada desde ${dataDeInstante(o.desde)}.`), h('b', { class: 'alerta-acao' }, o.estado === 'parada' ? 'Ver ›' : 'Conectar ›'));
+}
+
 // Quem está conectado e a saída. No computador o menu já diz (o CSS esconde).
 const contaNoPe = () => h('div', { class: 'ini-conta' },
   h('span', {}, `Conectado como ${estado.conta?.documentoFormatado || estado.conta?.email || 'você'}`),
@@ -262,7 +272,7 @@ export async function tela() {
     pct === null ? null : h('p', {}, `${textoPct(pct)} do limite anual do MEI`),
     pct === null ? null : h('div', { class: `medidor ${pct > 100 ? 'excedido' : pct >= 80 ? 'atencao' : ''}`, 'aria-hidden': 'true' }, h('div', { class: 'medidor-fill', style: `width:${Math.min(100, pct).toFixed(1)}%` }))) : null;
 
-  const avisos = [avisoDasRegras(dados.avisoRegras), avisoDaEmissao(dados)].filter(Boolean);
+  const avisos = [avisoDasRegras(dados.avisoRegras), avisoDaEmissao(dados), avisoDoOneDrive(dados.oneDrive)].filter(Boolean);
 
   // O que falta resolver nesta empresa.
   const itens = [
