@@ -42,9 +42,10 @@ export function lerXmlNfe(xml) {
   const chave = txt(inf['@Id']).replace(/^NFe/, '').toUpperCase();
   if (!/^[0-9A-Z]{44}$/.test(chave)) throw new Error('Chave de acesso ausente ou inválida no XML da NF-e.');
 
-  // Só conta como autorizada com cStat 100/150, número de protocolo e da mesma chave.
+  // Só conta como autorizada com cStat 100, 150 (fora de prazo) ou 120 (com alerta, NT 2026.002, desde 05/10/2026), número de
+  // protocolo e da mesma chave.
   const prot = raiz?.nfeProc?.protNFe?.infProt;
-  const autorizada = prot && ['100', '150'].includes(txt(prot.cStat)) && txt(prot.nProt)
+  const autorizada = prot && ['100', '120', '150'].includes(txt(prot.cStat)) && txt(prot.nProt)
     && (!txt(prot.chNFe) || txt(prot.chNFe).toUpperCase() === chave);
 
   return { inf, itens, chave, protocolo: autorizada ? prot : null };

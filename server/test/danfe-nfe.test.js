@@ -111,7 +111,8 @@ test('homologação, cancelada, contingência e nota sem protocolo', async () =>
     assert.ok(s.texto.includes('SEM PROTOCOLO DE AUTORIZAÇÃO'));
     assert.ok(!s.texto.includes('135260000000999'));
   }
-  assert.ok((await gerar({ cStat: '150' })).texto.includes('135260000000999'));
+  // 120: autorizada com alerta (desde 05/10/2026); 150: autorizada fora de prazo.
+  for (const cStat of ['120', '150']) assert.ok((await gerar({ cStat })).texto.includes('135260000000999'), cStat);
 });
 
 test('texto longo demais para o campo vai inteiro às informações complementares; emoji não quebra o PDF', async () => {
