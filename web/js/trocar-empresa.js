@@ -10,37 +10,27 @@ import { estado, entrarNaEmpresa, cancelarTroca, empresasRecentes, destinoDaTroc
 const corDa = (id) => { let n = 0; for (const c of String(id || '')) n = (n * 31 + c.charCodeAt(0)) >>> 0; return (n % 8) + 1; };
 export const avatarEmpresa = (e, classe = '') => h('span', { class: `avatar-empresa cor-${corDa(e.id)} ${classe}`.trim(), 'aria-hidden': 'true' }, iniciais(e.nome));
 
-// ----- situação de uma empresa em uma etiqueta: só o mais urgente -----
+// ----- o que pede atenção numa empresa -----
 const MES = 30 * 86400_000;
 export const venceEmBreve = (e) => !!e.certificadoValidoAte && !e.certificadoVencido && new Date(e.certificadoValidoAte) - Date.now() < MES;
 // Certificado próprio de quem emite por procuração, usado só na NF-e.
 const nfeVencendo = (e) => !!e.certificadoNfeValidoAte && new Date(e.certificadoNfeValidoAte) - Date.now() < MES;
 export const precisaAtencao = (e) => e.pendentes > 0 || e.rejeitadas > 0 || nfeVencendo(e) || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm || venceEmBreve(e);
-export function sinalDaEmpresa(e) {
-  if (e.pendentes) return [plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'marcador-alerta'];
-  if (e.certificadoVencido) return ['Certificado vencido', 'marcador-erro'];
-  // A Receita recusou a última consulta: por procuração, é o sinal de que ela não está vigente.
-  if (e.consultaRecusadaEm) return [e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita', 'marcador-erro'];
-  // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
-  if (!e.certificadoValidoAte) return [e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'marcador-alerta'];
-  if (e.rejeitadas) return [plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas'), 'marcador-erro'];
-  if (venceEmBreve(e)) return [`Certificado vence ${dataDeInstante(e.certificadoValidoAte)}`, 'marcador-alerta'];
-  if (e.certificadoNfeVencido) return ['Certificado da NF-e vencido', 'marcador-erro'];
-  if (nfeVencendo(e)) return [`Certificado da NF-e vence ${dataDeInstante(e.certificadoNfeValidoAte)}`, 'marcador-alerta'];
-  return null;
-}
 
-// Todos os motivos de uma empresa, na mesma ordem de urgência: na carteira, quem tem dois problemas mostra os dois.
+// Todos os motivos de uma empresa, na ordem de urgência: quem tem dois problemas mostra os dois.
+// [situação do selo, texto, tipo] — o tipo é o que a fila do Início usa para juntar as linhas.
 export function motivosDaEmpresa(e) {
   return [
-    e.pendentes ? ['pendente', plural(e.pendentes, 'nota pendente', 'notas pendentes')] : null,
-    e.certificadoVencido ? ['recusada', 'Certificado vencido'] : null,
-    e.consultaRecusadaEm ? ['recusada', e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita'] : null,
-    !e.certificadoVencido && !e.certificadoValidoAte ? ['certificado', e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado'] : null,
-    e.rejeitadas ? ['rejeitada', plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas')] : null,
-    venceEmBreve(e) ? ['certificado', `Certificado vence ${dataDeInstante(e.certificadoValidoAte)}`] : null,
-    e.certificadoNfeVencido ? ['recusada', 'Certificado da NF-e vencido']
-      : nfeVencendo(e) ? ['certificado', `Certificado da NF-e vence ${dataDeInstante(e.certificadoNfeValidoAte)}`] : null,
+    e.pendentes ? ['pendente', plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'pendente'] : null,
+    e.certificadoVencido ? ['recusada', 'Certificado vencido', 'vencido'] : null,
+    // A Receita recusou a última consulta: por procuração, é o sinal de que ela não está vigente.
+    e.consultaRecusadaEm ? ['recusada', e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita', 'recusa'] : null,
+    // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
+    !e.certificadoVencido && !e.certificadoValidoAte ? ['certificado', e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'semcert'] : null,
+    e.rejeitadas ? ['rejeitada', plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas'), 'rejeitada'] : null,
+    venceEmBreve(e) ? ['certificado', `Certificado vence ${dataDeInstante(e.certificadoValidoAte)}`, 'vence'] : null,
+    e.certificadoNfeVencido ? ['recusada', 'Certificado da NF-e vencido', 'nfe']
+      : nfeVencendo(e) ? ['certificado', `Certificado da NF-e vence ${dataDeInstante(e.certificadoNfeValidoAte)}`, 'nfe'] : null,
   ].filter(Boolean);
 }
 
@@ -76,7 +66,7 @@ async function buscarLista() {
 }
 
 // A porta-etiqueta confirma a troca (um realce curto e o recado com o nome completo); o leitor de tela ouve o nome.
-function confirmarTroca(e) {
+export function confirmarTroca(e) {
   const barra = document.getElementById('empresa-ativa');
   barra.classList.remove('trocou');
   requestAnimationFrame(() => { barra.classList.add('trocou'); setTimeout(() => barra.classList.remove('trocou'), 1600); });
@@ -148,10 +138,9 @@ export function abrirTroca() {
 
   const opcao = (e, n) => {
     const el = h('div', { class: 'troca-item', role: 'option', id: `troca-op-${n}`, 'aria-selected': 'false' },
-      avatarEmpresa(e),
       h('span', { class: 'troca-nome' }, e.nome || 'Empresa sem nome'),
       h('span', { class: 'troca-sub' }, e.documentoFormatado, e.municipio ? ` · ${e.municipio.nome} - ${e.municipio.uf}` : null),
-      h('span', { class: 'troca-motivos' }, e.id === atual ? h('span', { class: 'selo selo-neutro' }, 'Aberta') : null,
+      h('span', { class: 'troca-motivos' }, e.id === atual ? h('span', { class: 'selo selo-neutro' }, 'Aberta agora') : null,
         motivosDaEmpresa(e).map(([situacao, texto]) => seloSituacao(situacao, texto))));
     const o = { empresa: e, el };
     el.addEventListener('click', () => escolher(o));
@@ -173,7 +162,7 @@ export function abrirTroca() {
       // Depois, quem precisa de atenção; o resto, por nome.
       const outras = porNome.filter((e) => !recentes.includes(e));
       const atencao = outras.filter(precisaAtencao);
-      grupos.push(['Precisam de atenção', atencao]);
+      grupos.push([`Precisam de atenção (${atencao.length})`, atencao]);
       grupos.push([recentes.length || atencao.length ? 'Demais empresas' : null, outras.filter((e) => !atencao.includes(e))]);
     }
     opcoes = [];
