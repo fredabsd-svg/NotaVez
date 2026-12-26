@@ -149,7 +149,8 @@ try {
   // Descrição mais alta que a tela: saltar do começo ao fim não conta como ter visto o meio.
   const longa = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id, descricao: 'Serviço prestado no período. '.repeat(34) } })).nota;
   await page.goto(`${base}/#/nota/${longa.id}/revisao`);
-  await page.getByRole('button', { name: /^Falta ver: / }).waitFor();
+  // Só salta depois que a tela contou o que já cabia nela (o emitente, no alto): numa máquina lenta, o salto chegava antes.
+  await page.getByRole('button', { name: /^Falta ver: (?!emitente)/ }).waitFor();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(500);
   assert.match(await page.locator('.revisao-emitir').textContent(), /^Falta ver: .*descrição/);
