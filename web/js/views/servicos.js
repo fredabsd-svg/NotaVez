@@ -1,8 +1,9 @@
-import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, moeda, icone, ICONES, buscaComSugestoes, codigoServico, vazio } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, moeda, icone, ICONES, buscaComSugestoes, codigoServico, vazio, semAcento, folha, tabela as tabelaDeLista, plural } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarServicoNacional, servicoNacionalPorCodigo, tabela } from '../store.js';
 import { aplicar } from '../rascunho.js';
 import { ir } from '../app.js';
+import { ordemMantida } from './historico.js';
 
 // O que o serviço salvo preenche na nota. O valor só entra se a pessoa ainda não digitou um (vazio, ou igual ao
 // valor de costume do serviço que estava escolhido).
@@ -46,24 +47,44 @@ export async function usarNaNota(notaId, s, servicos = []) {
 export async function lista(_, query) {
   const para = query.para;
   const { servicos } = await comCache('servicos', () => api('GET', '/api/servicos'));
-  const itens = servicos.map((s) => h('li', {}, h('button', {
-    class: 'item', type: 'button',
+  const novo = `#/servicos/novo${para ? `?para=${para}` : ''}`;
+  const corpo = h('div', {});
+  const contador = h('p', { role: 'status' });
+  const comOrdem = ordemMantida();
+  const linhaServico = (s) => ({
     onclick: async () => {
       if (para) { await usarNaNota(para, s, servicos); ir(`/nota/${para}`, { substituir: true }); } else ir(`/servicos/${s.id}`);
     },
-  },
-  h('div', { class: 'item-corpo' },
-    h('div', { class: 'item-titulo' }, s.apelido),
-    h('div', { class: 'item-sub' }, `${codigoServico(s.cTribNac)} · ${s.descricao}`)),
-  s.valorPadrao ? h('div', { class: 'item-valor' }, moeda(s.valorPadrao)) : null)));
+    celulas: {
+      cliente: s.apelido,
+      num: codigoServico(s.cTribNac),
+      desc: s.descricao,
+      valor: { conteudo: s.valorPadrao ? moeda(s.valorPadrao) : null, ordem: s.valorPadrao ? Number(s.valorPadrao) : '' },
+    },
+  });
+  const mostrar = (q = '') => {
+    const t = semAcento(q).trim();
+    const itens = servicos.filter((s) => !t || [s.apelido, s.descricao, codigoServico(s.cTribNac), s.cTribNac].some((x) => semAcento(x).includes(t)));
+    contador.textContent = plural(itens.length, t ? 'encontrado' : 'serviço', t ? 'encontrados' : 'serviços');
+    corpo.replaceChildren(itens.length
+      ? comOrdem(tabelaDeLista({ legenda: 'Serviços salvos', classe: 'densa tabela-cadastro tabela-servicos', linhas: itens.map(linhaServico),
+        colunas: [{ id: 'cliente', rotulo: 'Nome curto', ordenar: true }, { id: 'num', rotulo: 'Código', ordenar: true }, { id: 'desc', rotulo: 'Descrição', ordenar: true }, { id: 'valor', rotulo: 'Valor de costume', ordenar: true }] }))
+      : t ? vazio({ icone: ICONES.busca, titulo: 'Nenhum serviço encontrado', texto: 'Confira o nome, o código ou a descrição digitados.' })
+        : vazio({ peca: 'servicos', titulo: 'Seus serviços salvos aparecem aqui', texto: 'Salve o código, a descrição e o valor de cada serviço que você presta. Na nota, um toque preenche tudo.',
+          acoes: [h('a', { class: 'btn btn-primario', href: novo }, icone(ICONES.mais), 'Novo serviço')] }));
+  };
+  const busca = campo({ rotulo: 'Pesquisar serviços', rotuloOculto: true,
+    atributos: { type: 'search', autocomplete: 'off', placeholder: 'Buscar nome, código ou texto' }, oninput: (e) => mostrar(e.target.value) });
+  busca.classList.add('busca-icone');
+  mostrar();
   return {
     titulo: para ? 'Escolher serviço' : 'Serviços salvos', aba: 'servicos', voltar: true,
-    node: h('div', {},
-      h('div', { class: 'cabecalho-acoes' }, h('p', { class: 'suave', style: 'margin:0;flex:1' }, 'Guarde os serviços que você presta com frequência. Na nota, é só escolher.'),
-        h('a', { class: 'btn btn-pequeno', href: `#/servicos/novo${para ? `?para=${para}` : ''}` }, icone(ICONES.mais), 'Novo serviço')),
-      itens.length ? h('ul', { class: 'lista' }, itens)
-        : vazio({ icone: ICONES.servico, titulo: 'Seus serviços salvos aparecem aqui', texto: 'Salve o código, a descrição e o valor de cada serviço que você presta. Na nota, um toque preenche tudo.',
-          acoes: [h('a', { class: 'btn btn-primario', href: `#/servicos/novo${para ? `?para=${para}` : ''}` }, icone(ICONES.mais), 'Novo serviço')] })),
+    abertura: { tipo: 'lista', peca: 'servicos', frase: 'Guarde os serviços que você presta com frequência. Na nota, é só escolher.',
+      acoes: servicos.length ? [h('a', { class: 'btn', href: novo }, icone(ICONES.mais), 'Novo serviço')] : [] },
+    node: folha({ classe: 'folha-lista', atributos: { 'aria-label': 'Serviços salvos' } },
+      servicos.length ? h('div', { class: 'ferramentas' }, busca) : null,
+      corpo,
+      servicos.length ? h('footer', { class: 'folha-rodape rodape-lista' }, contador) : null),
   };
 }
 
@@ -77,7 +98,7 @@ export async function formulario({ id }, query) {
   const escolhido = h('p', { class: 'suave', 'aria-live': 'polite' });
   const mostrarEscolhido = () => {
     escolhido.replaceChildren(nacional ? h('span', {}, 'Escolhido: ', h('strong', {}, `${codigoServico(nacional.codigo)} — ${nacional.descricao}`)) : 'Nenhum código escolhido.');
-    if (nacional?.grupoExigido) escolhido.append(h('span', { class: 'erro-campo', style: 'display:block' }, 'Atenção: este código exige dados de obra/evento, ainda não suportados. Use o Emissor Nacional para ele.'));
+    if (nacional?.grupoExigido) escolhido.append(h('span', { class: 'erro-campo bloco' }, 'Atenção: este código exige dados de obra/evento, ainda não suportados. Use o Emissor Nacional para ele.'));
   };
   mostrarEscolhido();
   const codigo = buscaComSugestoes({
@@ -128,15 +149,17 @@ export async function formulario({ id }, query) {
         if (document.activeElement === document.body && salvar.isConnected) salvar.focus();
       }
     },
-  }, apelido, codigo, descricao, valor, h('details', {}, h('summary', {}, 'Mais opções'), cTribMun, cNBS), erroGeral, h('div', { class: 'rodape-fixo' }, salvar));
+  }, apelido, codigo, descricao, valor, h('details', { class: 'ficha-mais' }, h('summary', {}, 'Mais opções'), h('div', { class: 'linha' }, cTribMun, cNBS)), erroGeral);
 
   const excluir = id ? h('button', {
-    class: 'btn btn-texto btn-perigo', type: 'button',
+    class: 'btn btn-texto btn-perigo ficha-excluir', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o serviço "${s.apelido}"?`)) return;
       limparAvisoErro();
       try { await api('DELETE', `/api/servicos/${id}`); aviso('Serviço excluído.'); history.back(); } catch (e) { avisoErro(e.status === 0 ? 'Sem internet: excluir precisa de conexão.' : e.message); }
     },
   }, 'Excluir serviço') : null;
-  return { titulo: id ? 'Editar serviço' : 'Novo serviço', tarefa: true, aba: 'servicos', voltar: true, node: h('div', {}, form, excluir) };
+  form.append(h('div', { class: 'rodape-fixo ficha-rodape' }, salvar, excluir));
+  return { titulo: id ? 'Editar serviço' : 'Novo serviço', tarefa: true, aba: 'servicos', voltar: true,
+    node: folha({ classe: 'ficha', atributos: { 'aria-label': 'Ficha do serviço' } }, form) };
 }
