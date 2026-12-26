@@ -142,3 +142,40 @@
 .acao-manifestacao p { margin: var(--e1) 0 0; }
 .nota-rodape { margin-top: var(--e4); }
 @media print { .nota-picote::before, .nota-picote::after { display: none; } }
+
+/* E-mail da nota ao cliente (Enviar ao cliente) e configuração do envio */
+.em-tela, .em-config { max-width: 46rem; }
+.em-resumo p { margin: 0 0 var(--e1); }
+.em-resumo .em-resumo-titulo { font-size: var(--t16); }
+.em-teste { font-weight: 600; }
+.em-de { margin: 0 0 var(--e3); overflow-wrap: anywhere; }
+.em-subtitulo { margin: 0 0 var(--e2); font-size: var(--t16); }
+.em-anexos { border: 0; padding: 0; margin: var(--e2) 0; }
+.em-anexos legend { font-weight: 600; padding: 0; margin-bottom: var(--e1); }
+.em-anexos .caixa { margin: var(--e2) 0; }
+.em-arquivo { font-size: var(--t14); overflow-wrap: anywhere; }
+.em-mensagem { min-height: 16rem; line-height: 1.5; resize: vertical; overflow: hidden; }
+.em-alternativas { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.em-alternativas .btn { margin: 0; flex: 1 1 auto; }
+.em-origem { margin-top: calc(-1 * var(--e2)); }
+.em-faltas { color: var(--tinta); background: var(--amb); border-radius: var(--r-botao); padding: var(--e2) var(--e3); }
+.em-ia { margin: var(--e2) 0 var(--e4); }
+.em-ia summary { cursor: pointer; font-weight: 600; color: var(--link); min-height: 44px; display: flex; align-items: center; }
+.em-envios h3 { margin-bottom: var(--e1); }
+.em-ja-enviado { display: flex; gap: var(--e2); align-items: flex-start; margin: 0; }
+.em-ja-enviado .icone { flex: none; }
+.em-dica { background: var(--azul-claro); box-shadow: none; }
+.em-servidor { margin: var(--e2) 0 var(--e3); }
+.em-servidor summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.em-bloco h2 { margin: 0 0 var(--e2); font-size: var(--t16); }
+.em-oauth { display: inline-flex; align-items: center; justify-content: center; gap: var(--e2); font-weight: 600; }
+.em-logo { width: 20px; height: 20px; flex: none; }
+.em-conectada { display: flex; gap: var(--e2); align-items: center; overflow-wrap: anywhere; }
+.em-smtp > summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.em-smtp[open] > summary { margin-bottom: var(--e2); }
+.em-estado { margin-top: var(--e2); }
+.em-campos { margin: var(--e2) 0 var(--e3); }
+.em-campos summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; color: var(--link); }
+.em-campos li { margin: var(--e2) 0; display: grid; grid-template-columns: minmax(8.5rem, auto) 1fr; gap: var(--e2); align-items: baseline; }
+.em-campos li .em-campo { justify-self: start; }
+.em-campo { font-family: var(--f-mono); min-height: 36px; margin: 0; padding-inline: var(--e2); }

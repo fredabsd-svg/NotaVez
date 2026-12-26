@@ -125,67 +125,6 @@
 .lote-progresso progress, .lote-andamento progress, .lote-empresas progress, .bk-andamento progress { width: 100%; height: 10px; accent-color: var(--azul); margin: 0; }
 .lote-estado, .lote-andamento p { margin: var(--e1) 0 0; font-size: var(--t13); }
 
-/* ---------- Cadastro de empresas em lote ---------- */
-.lote-empresas .lote-titulo { font-size: var(--t16); margin: 0 0 var(--e2); }
-.lote-entrada { margin-bottom: var(--e4); }
-.lote-entrada.arrastando { outline: 2px dashed var(--link); outline-offset: 2px; }
-.lote-entrada textarea { font-family: var(--f-mono); }
-.lote-arquivo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); margin: var(--e2) 0; }
-.lote-arquivo .btn { margin: 0; }
-.lote-entrada > .btn-primario { margin-top: var(--e3); }
-.lote-lista { margin-bottom: var(--e3); }
-.lote-empresa { padding: var(--e3); border-bottom: 1px solid var(--fio); display: flex; flex-direction: column; gap: var(--e2); }
-.lote-empresa:last-child { border-bottom: 0; }
-.lote-topo-empresa { display: flex; align-items: flex-start; gap: var(--e3); }
-.lote-topo-empresa > input[type="checkbox"] { width: 24px; height: 24px; margin: 2px 0 0; flex: none; }
-.lote-identificacao { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.lote-topo-empresa .marcadores { flex: none; justify-content: flex-end; margin: 0; }
-.lote-regime-linha { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); padding-left: 36px; }
-.lote-regime-linha select { width: auto; min-width: 220px; max-width: 100%; }
-.lote-notas { margin: 0; padding: 0 0 0 52px; font-size: var(--t13); color: var(--quieto); }
-.lote-notas li { margin: 2px 0; }
-.lote-notas .lote-problema { color: var(--verm); }
-.lote-ia { margin-left: 36px; padding: var(--e2) var(--e3); border-radius: var(--r-botao); background: var(--papel-2); font-size: var(--t13); }
-.lote-ia p { margin: 0; }
-.lote-ia ul { margin: var(--e1) 0 0; padding-left: var(--e4); }
-.lote-ia .btn { margin: var(--e2) 0 0; }
-.lote-ia-aprovar { border-left: 4px solid var(--link); }
-.lote-ia-revisar { border-left: 4px solid var(--amb-fio); }
-.lote-ia-bloquear { border-left: 4px solid var(--verm); }
-.lote-acoes-finais { display: flex; flex-direction: column; gap: var(--e2); position: sticky; bottom: 0; background: var(--chao); padding: var(--e2) 0; z-index: 5; }
-.lote-acoes-finais:empty { display: none; }
-.lote-acoes-finais p { margin: 0; }
-.lote-acoes-finais > .btn-pequeno { align-self: flex-start; margin: 0; }
-.lote-botoes { display: flex; flex-wrap: wrap; gap: var(--e2); }
-.lote-botoes .btn { margin: 0; }
-.lote-andamento { display: flex; flex-direction: column; gap: var(--e1); }
-.lote-resumo-ia { font-size: var(--t13); }
-
-@media (max-width: 56.1875em) {
-  /* Celular: as situações viram linha que rola de lado; as ações da lista dividem a linha por igual. */
-  .barra-lista .barra-acoes { flex: 1 1 100%; }
-  .barra-lista .barra-acoes .btn { flex: 1 1 0; justify-content: center; }
-  .barra-empresas .barra-acoes .icone { display: none; }
-  .filtro-abas button, .filtro-abas a { flex: 1 0 auto; padding: 0 var(--e2); }
-  .chips-linha { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .chips-linha::-webkit-scrollbar { display: none; }
-  .busca-receita { flex-direction: column-reverse; align-items: stretch; gap: var(--e2); }
-  .busca-receita > p { flex: none; }
-  .lote-acoes-finais { bottom: calc(var(--barra) + env(safe-area-inset-bottom)); }
-  body.sem-menu .lote-acoes-finais { bottom: env(safe-area-inset-bottom); }
-  .lote-regime-linha select { min-height: 44px; }
-}
-@media (max-width: 37.5em) {
-  .lote-topo-empresa { flex-wrap: wrap; }
-  .lote-topo-empresa .marcadores { width: 100%; justify-content: flex-start; padding-left: 36px; }
-  .lote-notas { padding-left: 36px; }
-  .lote-ia { margin-left: 0; }
-  .lote-regime-linha { padding-left: 0; }
-  .lote-regime-linha select { width: 100%; }
-  .lote-formatos > div { flex-direction: column; gap: 0; }
-  .lote-acoes .btn { flex: 1 1 100%; }
-}
-
 /* ---------- Computador: linhas densas, uma coluna para cada dado ---------- */
 @media (min-width: 56.25em) {
   .barra-lista .campo { flex: 1 1 18rem; max-width: 28rem; }

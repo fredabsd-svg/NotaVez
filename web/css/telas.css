@@ -1,61 +1,6 @@
 /* Telas que só têm o que é delas: Início (painel), entrada, dados da empresa e conta, páginas públicas, backup, e-mail,
    OneDrive e assistente. Variáveis e componentes comuns em app.css. */
 
-/* ---------- Início: ações, resumo, gráfico, limite e atalhos ---------- */
-.acoes-inicio { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); margin: 0 0 var(--e3); }
-.acoes-inicio .btn { margin: 0; min-width: 0; }
-.painel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e3); margin: var(--e2) 0; }
-.painel > * { margin: 0; min-width: 0; }
-.painel .largo { grid-column: 1 / -1; }
-@media (max-width: 56.1875em) { .painel.uma-coluna { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 22.4375em) { .painel { grid-template-columns: minmax(0, 1fr); } }
-/* Resumo do Início: recolhido por padrão, com os números principais já na linha do título. */
-.resumo-inicio { background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); padding: 0 var(--e4); margin: var(--e3) 0; }
-.resumo-inicio > summary { color: var(--tinta); padding: var(--e2) 0; list-style: none; }
-.resumo-inicio > summary::-webkit-details-marker { display: none; }
-.resumo-inicio > summary::after, .cartao-pronto > summary::after { content: ''; flex: none; width: 9px; height: 9px; margin-left: auto; border-right: 2px solid var(--link); border-bottom: 2px solid var(--link); transform: rotate(45deg); transition: transform var(--rapido); }
-.resumo-inicio[open] > summary::after, .cartao-pronto[open] > summary::after { transform: rotate(-135deg); }
-.resumo-inicio[open] > summary { border-bottom: 1px solid var(--fio); margin-bottom: var(--e3); }
-.resumo-titulo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.resumo-linha { font-weight: 400; font-size: var(--t13); color: var(--quieto); }
-.resumo-atencao { color: var(--amb-tinta); font-weight: 700; }
-.resumo-inicio .painel { margin-bottom: var(--e4); }
-.resumo-inicio .cartao { box-shadow: none; background: var(--papel-2); }
-.kpi { padding: var(--e3) var(--e4); }
-.kpi-rotulo { font-size: var(--t12); color: var(--quieto); font-weight: 700; }
-.kpi-rotulo::first-letter, .barras-titulo::first-letter { text-transform: uppercase; }
-/* Valor de destaque em algarismos proporcionais: tabulares só em colunas. */
-.kpi-valor { font: 800 var(--t28)/1.15 var(--f-titulo); margin: 2px 0; overflow-wrap: anywhere; }
-@media (max-width: 30em) { .kpi-valor { font-size: var(--t22); } }
-.kpi-apoio { font-size: var(--t12); color: var(--quieto); }
-/* Emitido por mês: uma série só; o mês atual em destaque, os anteriores recuados. */
-.barras-titulo { font-size: var(--t12); color: var(--quieto); font-weight: 700; margin: 0 0 var(--e2); }
-.barras { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--e1); align-items: end; }
-.barra-mes { display: flex; flex-direction: column; align-items: center; gap: var(--e1); padding: 2px 0; border-radius: var(--r-folha); color: var(--quieto); text-decoration: none; font-size: var(--t12); }
-.barra-trilho { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; width: 100%; height: 96px; border-bottom: 1.5px solid var(--fio-forte); }
-.barra-fill { width: 100%; max-width: 32px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--canto); }
-@media (prefers-color-scheme: dark) { .barra-fill { background: var(--fio-forte); } }
-.barra-mes.atual { color: var(--tinta); font-weight: 800; }
-.barra-mes.atual .barra-fill { background: var(--link); }
-.barra-valor { font-size: var(--t12); font-weight: 800; color: var(--tinta); font-variant-numeric: tabular-nums; white-space: nowrap; }
-@media (hover: hover) { .barra-mes:hover { background: var(--azul-claro); color: var(--tinta); } }
-/* Limite anual do MEI: a cor do preenchimento acompanha a faixa, sempre junto de um texto. */
-.limite-cabecalho { display: flex; align-items: baseline; justify-content: space-between; gap: var(--e3); flex-wrap: wrap; }
-.limite-cabecalho span { font-size: var(--t13); color: var(--quieto); font-variant-numeric: tabular-nums; }
-.medidor { height: 10px; border-radius: 999px; background: var(--fio); overflow: hidden; margin: var(--e2) 0; }
-.medidor-fill { height: 100%; min-width: 4px; border-radius: 999px; background: var(--link); }
-.medidor.atencao .medidor-fill { background: var(--amb-fio); }
-.medidor.excedido .medidor-fill { background: var(--verm-cheio); }
-.limite-nota { font-size: var(--t13); color: var(--quieto); margin: 0; }
-.limite-nota strong { color: var(--tinta); }
-/* Atalhos que não estão no menu. */
-.atalhos { list-style: none; padding: 0; margin: 0; background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); overflow: hidden; }
-.atalhos > li + li { border-top: 1px solid var(--fio); }
-.atalhos .item { margin: 0; min-height: 52px; border: 0; border-radius: 0; box-shadow: none; background: none; }
-.atalhos .icone { width: 32px; height: 32px; border-radius: 8px; background: var(--azul-claro); color: var(--link); display: grid; place-items: center; }
-@media (hover: hover) { .atalhos .item:hover { background: var(--papel-2); } }
-@media (min-width: 80em) { .inicio-colunas { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 var(--e6); align-items: start; } }
-
 /* ---------- Entrar e primeiro acesso: cena de um lado, a folha do outro ---------- */
 .acesso h2 { font-size: var(--t18); margin: 0 0 var(--e1); }
 .acesso-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--e2); margin-top: var(--e1); }
@@ -390,43 +335,6 @@ main .ia-compor { display: flex; flex-direction: column; align-items: stretch; g
 .bk-senha-item { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e2); margin-top: var(--e2); }
 .bk-senha-item .campo { flex: 1 1 220px; margin: 0; }
 .bk-senha-item .btn { margin: 0; }
-
-/* E-mail da nota ao cliente (Enviar ao cliente) e configuração do envio */
-.em-tela, .em-config { max-width: 46rem; }
-.em-resumo p { margin: 0 0 var(--e1); }
-.em-resumo .em-resumo-titulo { font-size: var(--t16); }
-.em-teste { font-weight: 600; }
-.em-de { margin: 0 0 var(--e3); overflow-wrap: anywhere; }
-.em-subtitulo { margin: 0 0 var(--e2); font-size: var(--t16); }
-.em-anexos { border: 0; padding: 0; margin: var(--e2) 0; }
-.em-anexos legend { font-weight: 600; padding: 0; margin-bottom: var(--e1); }
-.em-anexos .caixa { margin: var(--e2) 0; }
-.em-arquivo { font-size: var(--t14); overflow-wrap: anywhere; }
-.em-mensagem { min-height: 16rem; line-height: 1.5; resize: vertical; overflow: hidden; }
-.em-alternativas { display: flex; flex-wrap: wrap; gap: var(--e2); }
-.em-alternativas .btn { margin: 0; flex: 1 1 auto; }
-.em-origem { margin-top: calc(-1 * var(--e2)); }
-.em-faltas { color: var(--tinta); background: var(--amb); border-radius: var(--r-botao); padding: var(--e2) var(--e3); }
-.em-ia { margin: var(--e2) 0 var(--e4); }
-.em-ia summary { cursor: pointer; font-weight: 600; color: var(--link); min-height: 44px; display: flex; align-items: center; }
-.em-envios h3 { margin-bottom: var(--e1); }
-.em-ja-enviado { display: flex; gap: var(--e2); align-items: flex-start; margin: 0; }
-.em-ja-enviado .icone { flex: none; }
-.em-dica { background: var(--azul-claro); box-shadow: none; }
-.em-servidor { margin: var(--e2) 0 var(--e3); }
-.em-servidor summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
-.em-bloco h2 { margin: 0 0 var(--e2); font-size: var(--t16); }
-.em-oauth { display: inline-flex; align-items: center; justify-content: center; gap: var(--e2); font-weight: 600; }
-.em-logo { width: 20px; height: 20px; flex: none; }
-.em-conectada { display: flex; gap: var(--e2); align-items: center; overflow-wrap: anywhere; }
-.em-smtp > summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
-.em-smtp[open] > summary { margin-bottom: var(--e2); }
-.em-estado { margin-top: var(--e2); }
-.em-campos { margin: var(--e2) 0 var(--e3); }
-.em-campos summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; color: var(--link); }
-.em-campos li { margin: var(--e2) 0; display: grid; grid-template-columns: minmax(8.5rem, auto) 1fr; gap: var(--e2); align-items: baseline; }
-.em-campos li .em-campo { justify-self: start; }
-.em-campo { font-family: var(--f-mono); min-height: 36px; margin: 0; padding-inline: var(--e2); }
 
 /* ---------- Salvar no OneDrive ---------- */
 .arvore-pastas { font-family: var(--f-mono); font-size: var(--t13); line-height: 1.6; background: var(--chao); border: 1px solid var(--fio);
