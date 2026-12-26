@@ -1,10 +1,11 @@
-import { lerValor, h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico, avisoErro, limparAvisoErro } from '../ui.js';
+import { lerValor, h, anexar, campo, aviso, hoje, moeda, data as dataBr, buscaComSugestoes, icone, ICONES, codigoServico, avisoErro, limparAvisoErro, folhaDaNota } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { salvarLocal, removerLocal, rascunhoLocal, sincronizar, rascunhosLocais, resolverConflito, contextoConta, conferirContexto, comCache, kvLer, buscarServicoNacional, buscarMunicipio, municipioPorCodigo, servicoNacionalPorCodigo } from '../store.js';
 import { carregar, salvar, salvarAgora, rascunhoVazio, rascunhoEmBranco } from '../rascunho.js';
 import { camposDoServico, descricaoEditada, PERGUNTA_DESCRICAO } from './servicos.js';
 import { ir, estado } from '../app.js';
 import { destinoDoErro, levarAoCampo } from '../corrigir.js';
+import { textoObra, enderecoEmLinha, regimeDaEmpresa } from './revisao.js';
 
 const UM_DIA = 86_400_000;
 export async function nova() {
@@ -57,6 +58,24 @@ function telaJaEnviada(id, situacao, ctx) {
   };
 }
 
+// Atualiza a folha ao lado sem remontar: troca só o que mudou dentro de cada campo (o foco não sai do formulário).
+function atualizarFolha(atual, nova) {
+  const listas = atual.querySelectorAll('dl');
+  nova.querySelectorAll('dl').forEach((dlNova, i) => {
+    const dl = listas[i];
+    const antigos = new Map([...dl.children].map((c) => [c.dataset.campo, c]));
+    let anterior = null;
+    for (const campoNovo of [...dlNova.children]) {
+      const velho = antigos.get(campoNovo.dataset.campo);
+      antigos.delete(campoNovo.dataset.campo);
+      if (!velho) dl.insertBefore(campoNovo, anterior ? anterior.nextSibling : dl.firstChild);
+      else if (!velho.isEqualNode(campoNovo)) velho.replaceChildren(...campoNovo.childNodes);
+      anterior = velho || campoNovo;
+    }
+    for (const sobra of antigos.values()) sobra.remove();
+  });
+}
+
 const REVISAO = { competencia: 'a data da competência', valor: 'o valor', descricao: 'a descrição', tributacao: 'a tributação' };
 
 export async function tela({ id }, query = {}) {
@@ -86,7 +105,9 @@ export async function tela({ id }, query = {}) {
   // Chegou aqui com uma escolha ainda a caminho da conta (cliente, serviço): o aviso acompanha.
   // (O rascunho em branco não: ele só vai para a conta depois da primeira edição.)
   if (dados.local && !dados.conflito && navigator.onLine && !rascunhoEmBranco(await rascunhoLocal(id))) sincronizar(id).then((n) => { if (n && status.textContent === 'Salvo neste aparelho') status.textContent = 'Salvo na sua conta'; }).catch(() => {});
+  let pintar = () => {}; // a folha ao lado (definida depois de todos os campos)
   const persistir = () => {
+    pintar();
     conferirContexto(ctx);
     status.textContent = 'Salvando…';
     salvar(id, r, meta, (onde, _n, erro) => {
@@ -140,12 +161,12 @@ export async function tela({ id }, query = {}) {
   const previa = h('p', { class: 'suave', 'aria-live': 'polite' }, r.valor ? moeda(r.valor) : '');
   exigir(valor, valorLegivel, NAO_ENTENDI);
   const cliente = meta.cliente || (r.tomador && r.tomador.nome ? { nome: r.tomador.nome, documentoExibicao: '', tipo: r.tomador.tipo } : null);
-  const blocoCliente = h('section', { 'aria-labelledby': 'h-cliente', dataset: { campo: 'cliente' } },
+  const blocoCliente = h('section', { class: 'folha-parte', 'aria-labelledby': 'h-cliente', dataset: { campo: 'cliente' } },
     h('h2', { id: 'h-cliente', class: 'secao' }, '1. Cliente e valor'),
     cliente
       ? h('a', { class: 'item selecionado', href: `#/clientes?para=${id}` },
         h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, cliente.nome), h('div', { class: 'item-sub' }, `${cliente.tipo || ''} ${cliente.documentoExibicao || ''}`)),
-        h('span', { class: 'suave' }, 'Trocar'))
+        h('span', { class: 'trocar' }, 'Trocar'))
       : h('a', { class: 'btn', href: `#/clientes?para=${id}` }, icone(ICONES.pessoas), 'Escolher cliente'),
     valor, previa, marcador('valor'));
 
@@ -166,8 +187,9 @@ export async function tela({ id }, query = {}) {
     atualizarIbs?.();
     const n = meta.servicoNacional;
     nacionalTexto.replaceChildren(n ? h('span', {}, 'Código nacional: ', h('strong', {}, `${codigoServico(n.codigo)} — ${n.descricao}`)) : 'Escolha um serviço salvo ou busque na lista nacional.');
-    if (n?.grupoExigido === 'atvEvento') nacionalTexto.append(h('span', { class: 'erro-campo', style: 'display:block' }, 'Este serviço exige dados do evento, ainda não suportados. Use o Emissor Nacional para ele.'));
+    if (n?.grupoExigido === 'atvEvento') nacionalTexto.append(h('span', { class: 'erro-campo nota-sub' }, 'Este serviço exige dados do evento, ainda não suportados. Use o Emissor Nacional para ele.'));
     modoObra();
+    pintar();
     blocoLocal.open = n?.incidencia === 'LP';
     avisoLocal.replaceChildren(n?.incidencia === 'LP'
       ? h('p', { class: 'cartao cartao-alerta' }, 'Para este serviço, o ISS é devido na cidade onde ele foi prestado. Confirme a cidade abaixo.')
@@ -229,11 +251,11 @@ export async function tela({ id }, query = {}) {
         .then(() => aviso('Serviço preenchido como na última nota deste cliente. Confira a descrição.')).catch((e) => aviso(e.message)),
     }, 'Usar este serviço');
     sugestao.replaceChildren(h('div', { class: 'cartao sugestao-servico' },
-      h('p', { style: 'margin:0' }, h('strong', {}, 'Sugestão: '), `o serviço da última nota para este cliente${s.nNfse ? ` (nº ${s.nNfse}` : ''}${s.nNfse && s.valor ? `, ${moeda(s.valor)})` : s.nNfse ? ')' : ''}.`),
-      h('p', { style: 'margin:4px 0 8px;font-weight:600' }, nome),
+      h('p', {}, h('strong', {}, 'Sugestão: '), `o serviço da última nota para este cliente${s.nNfse ? ` (nº ${s.nNfse}` : ''}${s.nNfse && s.valor ? `, ${moeda(s.valor)})` : s.nNfse ? ')' : ''}.`),
+      h('p', { class: 'sugestao-nome' }, nome),
       usar));
   }
-  const blocoServico = h('section', { 'aria-labelledby': 'h-servico', dataset: { campo: 'servico' } },
+  const blocoServico = h('section', { class: 'folha-parte', 'aria-labelledby': 'h-servico', dataset: { campo: 'servico' } },
     h('h2', { id: 'h-servico', class: 'secao' }, '2. Serviço'),
     sugestao,
     servicos.length ? chips : h('p', { class: 'suave' }, 'Dica: ', h('a', { href: `#/servicos/novo?para=${id}` }, 'salve este serviço'), ' para usar nas próximas notas.'),
@@ -269,11 +291,11 @@ export async function tela({ id }, query = {}) {
     if (/^\d{2}\/?\d{2}\/?\d{4}$/.test(texto) && texto.replace(/\D/g, '') === dataBr(r.competencia).replace(/\D/g, '')) competencia.entrada.value = dataBr(r.competencia);
   });
   exigir(competencia, (texto) => texto === dataBr(r.competencia), 'Confira a data (dd/mm/aaaa, não futura): a nota só segue com ela completa.');
-  const blocoQuando = h('section', { 'aria-labelledby': 'h-quando' }, h('h2', { id: 'h-quando', class: 'secao' }, '3. Competência'),
+  const blocoQuando = h('section', { class: 'folha-parte', 'aria-labelledby': 'h-quando' }, h('h2', { id: 'h-quando', class: 'secao' }, '3. Competência'),
     competencia, marcador('competencia'));
 
   // ----- Tributação (depende do regime do perfil) -----
-  const blocoTrib = h('section', { 'aria-labelledby': 'h-trib' }, h('h2', { id: 'h-trib', class: 'secao' }, '4. Tributação'));
+  const blocoTrib = h('section', { class: 'folha-parte', 'aria-labelledby': 'h-trib' }, h('h2', { id: 'h-trib', class: 'secao' }, '4. Tributação'));
   const pctTexto = (v) => (v ? Number(v).toFixed(2).replace('.', ',') : '');
   const lerPct = (v) => {
     const n = Number(String(v).replace('%', '').replace(',', '.'));
@@ -295,7 +317,7 @@ export async function tela({ id }, query = {}) {
       valorContribuicoes: !!r.valor && rf.valorContribuicoes === sobreOValor(r.valor, 4.65),
     };
     const recalculado = h('p', { class: 'suave', role: 'status' });
-    const caixa = (k, rotulo) => h('label', { class: 'caixa', style: 'margin:6px 0' },
+    const caixa = (k, rotulo) => h('label', { class: 'caixa' },
       h('input', { type: 'checkbox', checked: !!rf[k], onchange: (e) => { rf[k] = e.target.checked; salvarRf(); } }), h('span', {}, rotulo));
     const vContrib = campo({ rotulo: 'Valor retido de PIS/COFINS/CSLL, somados (R$)', valor: valorTexto(rf.valorContribuicoes), atributos: { inputmode: 'decimal', placeholder: '0,00' },
       oninput: (e) => { rf.valorContribuicoes = lerRetido(e.target.value); doValor.valorContribuicoes = false; recalculado.textContent = ''; salvarRf(); } });
@@ -392,7 +414,7 @@ export async function tela({ id }, query = {}) {
     });
     exigirPct(aliq); exigirPct(pTot);
     anexar(blocoTrib,
-      h('div', { class: 'cartao' }, h('p', { style: 'margin:0' }, h('strong', {}, 'ME/EPP: '), explicacao)),
+      h('p', {}, h('strong', {}, 'ME/EPP: '), explicacao),
       h('label', { class: 'caixa', for: 'iss-retido' }, retido, h('span', {}, h('strong', {}, 'O cliente vai reter o ISS'), h('span', { class: 'ajuda' }, 'Marque se o cliente desconta o ISS e recolhe ao município.'))),
       avisoRet, aliq, pTot, blocoRetencoesFederais(), marcador('tributacao'));
     atualizarAliq();
@@ -410,11 +432,11 @@ export async function tela({ id }, query = {}) {
     const blocoRet = blocoRetencoesFederais();
 
     // IBS/CBS (opções oficiais do Anexo VIII para o serviço escolhido).
-    const blocoIbs = h('div', { class: 'cartao' });
+    const blocoIbs = h('div', { class: 'bloco-ibs' });
     atualizarIbs = async () => {
       const cod = r.cTribNac;
-      if (r.competencia && r.competencia < '2026-01-01') { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(h('p', { class: 'suave', style: 'margin:0' }, 'Serviço prestado antes de 2026: a nota não leva IBS e CBS.')); return; }
-      if (!cod) { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(h('p', { class: 'suave', style: 'margin:0' }, 'Escolha o serviço para ver as opções de IBS/CBS.')); return; }
+      if (r.competencia && r.competencia < '2026-01-01') { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(h('p', { class: 'suave' }, 'Serviço prestado antes de 2026: a nota não leva IBS e CBS.')); return; }
+      if (!cod) { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(h('p', { class: 'suave' }, 'Escolha o serviço para ver as opções de IBS/CBS.')); return; }
       let info;
       let falha = null;
       try { info = await comCache(`ibscbs:${cod}`, () => api('GET', `/api/tabelas/ibscbs/${cod}`)); } catch (e) { info = null; falha = e; }
@@ -425,9 +447,9 @@ export async function tela({ id }, query = {}) {
             h('button', { class: 'btn btn-pequeno', type: 'button', onclick: () => atualizarIbs() }, 'Tentar de novo'));
           return;
         }
-        blocoIbs.replaceChildren(h('p', { class: 'suave', style: 'margin:0' }, 'Sem internet: as opções de IBS/CBS aparecem quando a conexão voltar.')); return;
+        blocoIbs.replaceChildren(h('p', { class: 'suave' }, 'Sem internet: as opções de IBS/CBS aparecem quando a conexão voltar.')); return;
       }
-      const cab = h('p', { style: 'margin-top:0' }, h('strong', {}, 'IBS/CBS: '), `obrigatório na nota a partir de ${dataBr(info.obrigatorioDesde)} (Atos Conjuntos RFB/CGIBS nº 4, 7 e 27/2026). A Receita calcula os valores; você informa a classificação.`);
+      const cab = h('p', {}, h('strong', {}, 'IBS/CBS: '), `obrigatório na nota a partir de ${dataBr(info.obrigatorioDesde)} (Atos Conjuntos RFB/CGIBS nº 4, 7 e 27/2026). A Receita calcula os valores; você informa a classificação.`);
       if (!info.opcoes.length) { imovelNoIbs = false; modoObra(); blocoIbs.replaceChildren(cab, h('p', { class: 'erro-campo' }, 'Este serviço não tem correlação oficial de IBS/CBS (Anexo VIII). Use o Emissor Nacional ou outro código.')); return; }
       const nbsAtual = r.cNBS || (info.opcoes.length === 1 ? info.opcoes[0].nbs : '');
       const entrada = info.opcoes.find((o) => o.nbs === nbsAtual);
@@ -463,10 +485,10 @@ export async function tela({ id }, query = {}) {
       }
       const tipoCliente = meta.cliente?.tipo || r.tomador?.tipo;
       const indFinal = r.indFinal ?? (tipoCliente === 'CPF' ? '1' : '0');
-      const radio = (v, t) => h('label', { class: 'caixa', style: 'margin:6px 0' },
+      const radio = (v, t) => h('label', { class: 'caixa' },
         h('input', { type: 'radio', name: 'ind-final', value: v, checked: indFinal === v, onchange: () => { r.indFinal = v; revisado('tributacao'); persistir(); } }), h('span', {}, t));
-      partes.push(h('fieldset', { style: 'border:0;padding:0;margin:8px 0' },
-        h('legend', { class: 'rotulo', style: 'margin:0' }, 'O serviço é para uso ou consumo pessoal do cliente?'),
+      partes.push(h('fieldset', { class: 'opcoes-obra' },
+        h('legend', { class: 'rotulo' }, 'O serviço é para uso ou consumo pessoal do cliente?'),
         radio('1', 'Sim (em geral, pessoa física)'), radio('0', 'Não (uso na atividade da empresa)')));
       partes.push(avisoImovel);
       // Escolher o NBS redesenha o bloco: quem estava no campo (teclado, leitor de tela) continua nele.
@@ -478,15 +500,15 @@ export async function tela({ id }, query = {}) {
     };
 
     anexar(blocoTrib,
-      h('div', { class: 'cartao' }, h('p', { style: 'margin:0' }, h('strong', {}, `Lucro ${perfil.apuracao === 'real' ? 'Real' : 'Presumido'}: `), 'ISS, PIS/COFINS do perfil e IBS/CBS.')),
+      h('p', {}, h('strong', {}, `Lucro ${perfil.apuracao === 'real' ? 'Real' : 'Presumido'}: `), 'ISS, PIS/COFINS do perfil e IBS/CBS.'),
       h('label', { class: 'caixa', for: 'iss-retido' }, retidoIss, h('span', {}, h('strong', {}, 'O cliente vai reter o ISS'), h('span', { class: 'ajuda' }, 'Só para cliente com CNPJ.'))),
       aliqIss, blocoRet, blocoIbs, marcador('tributacao'));
     atualizarIbs();
   } else if (perfil?.opSimpNac === '2') {
-    anexar(blocoTrib, h('div', { class: 'cartao' },
-      h('p', { style: 'margin-top:0' }, h('strong', {}, 'MEI: '), 'o ISS e os impostos federais já são pagos no DAS mensal.'),
-      h('p', { class: 'suave' }, 'A nota sai como operação tributável, sem alíquota e sem retenção de ISS, como exige a Receita para MEI.')),
-    marcador('tributacao'));
+    anexar(blocoTrib,
+      h('p', {}, h('strong', {}, 'MEI: '), 'o ISS e os impostos federais já são pagos no DAS mensal.'),
+      h('p', { class: 'suave' }, 'A nota sai como operação tributável, sem alíquota e sem retenção de ISS, como exige a Receita para MEI.'),
+      marcador('tributacao'));
   } else {
     // Sem o cadastro da empresa não se sabe o regime: dizer "MEI" esconderia as retenções de quem as tem.
     anexar(blocoTrib, h('p', { class: 'cartao cartao-alerta' }, 'Não foi possível carregar o regime da empresa. Confira a internet e abra esta nota de novo para preencher a tributação.'),
@@ -514,7 +536,7 @@ export async function tela({ id }, query = {}) {
   // 12 posições: cabe o código colado com pontos (1.1502.10.00), como a lista o mostra.
   const cNbs = campo({ rotulo: 'Código NBS', ajuda: 'Opcional (9 dígitos).', valor: r.cNBS || '', atributos: { inputmode: 'numeric', maxlength: 12 }, oninput: (e) => { r.cNBS = e.target.value.replace(/\D/g, '').slice(0, 9) || null; persistir(); } });
   mostrarCodigos = () => { cMun.entrada.value = r.cTribMun || ''; cNbs.entrada.value = r.cNBS || ''; };
-  const blocoLocal = h('details', {}, h('summary', {}, 'Local da prestação e outras opções'), avisoLocal, local, cMun, cNbs);
+  const blocoLocal = h('details', { class: 'folha-parte' }, h('summary', {}, 'Local da prestação e outras opções'), avisoLocal, local, cMun, cNbs);
 
   // ----- Dados da obra (construção civil: exigidos pela Receita, regra E0370) ou do imóvel -----
   // Endereço no Brasil (o mais comum), CIB ou CNO/CEI (só obra), e a inscrição imobiliária (opcional). Nos serviços
@@ -627,7 +649,7 @@ export async function tela({ id }, query = {}) {
   const explicacaoObra = h('p', { class: 'suave' });
   const legendaObra = h('legend', { class: 'visualmente-oculto' }, 'Como identificar a obra');
   const rotular = (c, t) => { c.querySelector('label').firstChild.textContent = t; };
-  blocoObra = h('section', { 'aria-labelledby': 'h-obra', class: 'nota-obra' },
+  blocoObra = h('section', { 'aria-labelledby': 'h-obra', class: 'folha-parte' },
     tituloObra, explicacaoObra,
     h('fieldset', { class: 'opcoes-obra' }, legendaObra,
       opcaoObra('endereco', 'Endereço da obra no Brasil'), opcaoObra('cib', 'Código do Cadastro Imobiliário Brasileiro (CIB)'), opcaoObra('cno', 'CNO ou CEI da obra')),
@@ -675,9 +697,95 @@ export async function tela({ id }, query = {}) {
   }
   if (query.campo) focarCampo(query.campo);
 
+  // ----- a folha da nota ao lado, preenchida com o que foi digitado (nada é calculado aqui) -----
+  const pct = (v) => `${Number(v).toFixed(2).replace('.', ',')}%`;
+  function tributacaoDigitada() {
+    const sob = (...x) => h('span', { class: 'nota-sub' }, ...x);
+    if (perfil?.opSimpNac === '2') return [h('b', {}, 'ISS tributável, sem retenção. MEI: impostos pagos no DAS (sem alíquota na nota).')];
+    const simples = perfil?.opSimpNac === '3';
+    if (!simples && perfil?.opSimpNac !== '1') return null;
+    const reg = { 1: 'tudo pelo Simples', 2: 'federais pelo Simples, ISS fora', 3: 'tudo fora do Simples' }[perfil.regApTribSN || '1'];
+    const regime = simples ? `ME/EPP (${reg})` : `Lucro ${perfil.apuracao === 'real' ? 'Real' : 'Presumido'}`;
+    const rf = r.retencoesFederais || {};
+    const retidas = ['pis', 'cofins', 'csll'].filter((k) => rf[k]).map((k) => k.toUpperCase()).join('/');
+    const retencoes = [rf.cp ? `INSS ${moeda(rf.cp)}` : null, rf.irrf ? `IRRF ${moeda(rf.irrf)}` : null, rf.valorContribuicoes ? `${retidas || 'PIS/COFINS/CSLL'} ${moeda(rf.valorContribuicoes)}` : null].filter(Boolean);
+    const total = r.pTotTribSN ?? perfil.pTotTribSN;
+    return [h('b', {}, `${regime}. ISS ${r.issRetido ? 'retido pelo cliente' : 'não retido'}.`),
+      r.pAliq && (r.issRetido || !simples) ? sob(`Alíquota do ISS informada: ${pct(r.pAliq)}`) : null,
+      simples ? sob(`Tributos aproximados (Simples): ${total ? pct(total) : 'falta informar'}`) : null,
+      retencoes.length ? sob(`Retenções federais: ${retencoes.join(' · ')}.`) : null];
+  }
+  function montarFolha() {
+    const t = dados.nota?.tomadorExibicao;
+    const c = meta.cliente || (r.tomador?.nome ? { nome: r.tomador.nome, tipo: r.tomador.tipo } : null);
+    const doCadastro = t && t.nome === c?.nome ? t : r.tomador;
+    const cidade = localPerfil ? `${localPerfil.nome} - ${localPerfil.uf}` : '';
+    const onde = r.localPrestacaoIbge || local.entrada.value.trim() ? (r.localPrestacaoIbge ? local.entrada.value : null) : cidade;
+    return folhaDaNota({
+      emitente: perfil ? { nome: perfil.nome || perfil.documentoFormatado, documento: perfil.documentoFormatado, local: [cidade, regimeDaEmpresa(perfil)].filter(Boolean).join(' · ') } : null,
+      assinatura: estado.conta?.empresaPorProcuracao ? { titulo: 'Por procuração eletrônica', detalhe: 'Certificado do escritório' } : null,
+      cliente: c ? { nome: c.nome, documento: [c.tipo, c.documentoExibicao].filter(Boolean).join(' '), endereco: enderecoEmLinha(doCadastro?.endereco) } : null,
+      substitui: r.substituicao?.chave ? `NFS-e nº ${r.substituicao.nNfse || '—'}: ao emitir esta, a Receita cancela a original.` : null,
+      servico: meta.servicoNacional ? `${codigoServico(meta.servicoNacional.codigo)} — ${meta.servicoNacional.descricao}` : null,
+      descricao: r.descricao,
+      // Data pela metade não vira a data anterior na folha.
+      competencia: competencia.entrada.value === dataBr(r.competencia) ? r.competencia : null,
+      local: onde,
+      obra: modoAtual === 'obra' && !blocoObra.hidden ? textoObra(r.obra) : null,
+      imovel: modoAtual === 'imovel' && !blocoObra.hidden ? textoObra(r.obra) : null,
+      tributacao: tributacaoDigitada(),
+      cTribMun: r.cTribMun,
+      cNbs: r.cNBS,
+      valor: r.valor,
+      confira: r.revisar,
+    }, 'rascunho', { quieto: 'Ainda não é nota fiscal.' });
+  }
+  const folha = montarFolha();
+  const valorNoBotao = h('span', { class: 'no-celular' }, r.valor ? ` · ${moeda(r.valor)}` : '');
+  let marcado = false;
+  pintar = () => {
+    if (marcado) return;
+    marcado = true; // uma vez por quadro, depois que o campo já mudou
+    requestAnimationFrame(() => {
+      marcado = false;
+      atualizarFolha(folha, montarFolha());
+      valorNoBotao.textContent = r.valor ? ` · ${moeda(r.valor)}` : '';
+    });
+  };
+
+  const revisar = h('button', {
+    class: 'btn btn-primario btn-grande', type: 'button',
+    onclick: async () => {
+      const p = conferencias.map((f) => f()).find(Boolean);
+      if (p) { const dobra = p.campo.closest('details'); if (dobra) dobra.open = true; p.campo.erro(p.mensagem); p.campo.entrada.focus(); return; }
+      try { conferirContexto(ctx); await salvarAgora(id); } catch (e) { if (e.status !== 0) { aviso(e.message); window.dispatchEvent(new HashChangeEvent('hashchange')); return; } }
+      ir(`/nota/${id}/revisao`);
+    },
+  }, 'Revisar nota', valorNoBotao);
+  const descartar = h('button', {
+    class: 'btn btn-texto btn-perigo', type: 'button',
+    onclick: async () => {
+      conferirContexto(ctx);
+      if (!confirm('Descartar este rascunho?')) return;
+      limparAvisoErro();
+      // Primeiro na conta: se ela não confirmar, o rascunho continua aqui (e não volta sozinho depois).
+      try { await api('DELETE', `/api/notas/${id}`); } catch (e) {
+        const local = await rascunhoLocal(id);
+        // Já descartado em outro aparelho: a conta não o tem mais, e a cópia daqui também pode sair.
+        const naConta = e.status === 409 && await api('GET', `/api/notas/${id}`).then(() => true).catch((x) => x.status !== 404);
+        if (!(local && !local.noServidor) && (e.status !== 409 || naConta)) { avisoErro(e.status === 0 ? 'Sem internet: para descartar um rascunho que já está na conta, conecte-se.' : e.message); return; }
+      }
+      await removerLocal(id);
+      aviso('Rascunho descartado.');
+      ir('/', { substituir: true });
+    },
+  }, 'Descartar rascunho');
+  const salvoSozinho = 'Tudo é salvo automaticamente. Pode sair e continuar depois.';
   return {
     titulo: dados.meta?.clonadaDe || dados.nota?.origemId ? 'Nova nota (clonada)' : (dados.local && !dados.noServidor) || !dados.nota ? 'Nova nota' : 'Rascunho', tarefa: true, voltar: true, aba: 'emitir',
-    node: h('div', { class: 'tela-tarefa' },
+    // "Salvo" no alto: no rodapé ele cobria o campo de descrição.
+    abertura: { tipo: 'trabalho', frase: salvoSozinho, acoes: [status], classe: 'abertura-nota abertura-nova' },
+    node: h('div', { class: 'nova' },
       rejeitada,
       dados.conflito ? h('div', { class: 'cartao cartao-alerta', role: 'alert' },
         h('h2', {}, 'Rascunho alterado em outro aparelho'),
@@ -693,42 +801,19 @@ export async function tela({ id }, query = {}) {
           try { conferirContexto(ctx); await resolverConflito(id, false); window.dispatchEvent(new HashChangeEvent('hashchange')); }
           catch (e) { aviso(e.message); }
         } }, 'Usar versão da conta')) : null,
-      // "Salvo" no topo: no rodapé ele cobria o campo de descrição.
-      h('div', { class: 'cabecalho-acoes' }, h('span', { class: 'suave' }, 'Tudo é salvo automaticamente. Pode sair e continuar depois.'), status),
       // O que a nota de origem tinha e não veio junto: fica à vista até a emissão.
-      meta.naoCopiado ? h('div', { class: 'cartao cartao-alerta', role: 'alert' }, h('strong', {}, 'Nem tudo da nota original veio'), h('p', { style: 'margin:4px 0 0' }, meta.naoCopiado)) : null,
+      meta.naoCopiado ? h('div', { class: 'cartao cartao-alerta', role: 'alert' }, h('strong', {}, 'Nem tudo da nota original veio'), h('p', {}, meta.naoCopiado)) : null,
       // Nota substituta: deixa claro o que acontece com a original ao emitir esta.
       r.substituicao?.chave ? h('div', { class: 'cartao cartao-alerta' },
         h('strong', {}, `Nota substituta da NFS-e nº ${r.substituicao.nNfse || ''}`.trim()),
-        h('p', { style: 'margin:4px 0 0' }, 'Os dados vieram da nota original. Corrija o que precisar e emita: ao emitir esta, a Receita cancela a original automaticamente (cancelamento por substituição).')) : null,
-      blocoCliente, blocoServico, blocoObra, blocoQuando, blocoTrib, blocoLocal,
-      h('div', { class: 'rodape-fixo' },
-        h('button', {
-          class: 'btn btn-primario', type: 'button',
-          onclick: async () => {
-            const p = conferencias.map((f) => f()).find(Boolean);
-            if (p) { const dobra = p.campo.closest('details'); if (dobra) dobra.open = true; p.campo.erro(p.mensagem); p.campo.entrada.focus(); return; }
-            try { conferirContexto(ctx); await salvarAgora(id); } catch (e) { if (e.status !== 0) { aviso(e.message); window.dispatchEvent(new HashChangeEvent('hashchange')); return; } }
-            ir(`/nota/${id}/revisao`);
-          },
-        }, 'Revisar nota')),
-      h('button', {
-        class: 'btn btn-texto btn-perigo', type: 'button',
-        onclick: async () => {
-          conferirContexto(ctx);
-          if (!confirm('Descartar este rascunho?')) return;
-          limparAvisoErro();
-          // Primeiro na conta: se ela não confirmar, o rascunho continua aqui (e não volta sozinho depois).
-          try { await api('DELETE', `/api/notas/${id}`); } catch (e) {
-            const local = await rascunhoLocal(id);
-            // Já descartado em outro aparelho: a conta não o tem mais, e a cópia daqui também pode sair.
-            const naConta = e.status === 409 && await api('GET', `/api/notas/${id}`).then(() => true).catch((x) => x.status !== 404);
-            if (!(local && !local.noServidor) && (e.status !== 409 || naConta)) { avisoErro(e.status === 0 ? 'Sem internet: para descartar um rascunho que já está na conta, conecte-se.' : e.message); return; }
-          }
-          await removerLocal(id);
-          aviso('Rascunho descartado.');
-          ir('/', { substituir: true });
-        },
-      }, 'Descartar rascunho')),
+        h('p', {}, 'Os dados vieram da nota original. Corrija o que precisar e emita: ao emitir esta, a Receita cancela a original automaticamente (cancelamento por substituição).')) : null,
+      h('div', { class: 'colunas colunas-nova', oninput: () => pintar(), onchange: () => pintar(), onclick: () => pintar() },
+        h('div', { class: 'coluna' },
+          h('div', { class: 'folha formulario' }, blocoCliente, blocoServico, blocoObra, blocoQuando, blocoTrib, blocoLocal),
+          h('p', { class: 'suave nova-salvo' }, salvoSozinho),
+          descartar),
+        h('div', { class: 'coluna coluna-apoio nova-apoio' },
+          h('div', { class: 'nova-previa', role: 'region', tabindex: '0', 'aria-label': 'Como a nota está ficando' }, folha),
+          h('div', { class: 'rodape-fixo' }, revisar)))),
   };
 }
