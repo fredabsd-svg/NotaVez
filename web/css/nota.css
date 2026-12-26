@@ -1,0 +1,144 @@
+/* O caminho da nota: a folha da nota (peça única, ui.js: folhaDaNota()), Nova nota, Revisão, resultado, registro e
+   dados. Só o que é deste grupo; variáveis e componentes comuns em app.css. */
+:root { --pe-papel: transparent; --pe-tinta: #1d2420; --pe-quieto: #56564a; --pe-fio: #e6dcc8; --pe-fio-forte: #877860; --pe-amb-tinta: #6d4400; --pe-amb-fio: #a87000;
+  --pe-palavra: #fffcf6; --pe-link: #0b5cab; --pe-amb: #fff0c9; --pe-rasc: #655640; --pe-neutro: #5c615d; --pe-neutro-claro: #eceae4; --pe-verm: #a82318; --pe-verm-claro: #fdecea; }
+/* No escuro, o bloco do carimbo continua papel claro: a tinta azul não precisa de disco atrás. */
+@media (prefers-color-scheme: dark) { :root { --pe-papel: #d9d2c1; --pe-link: #084a8c; } }
+
+/* ---------- A folha da nota ---------- */
+.nota { display: flex; flex-direction: column; min-width: 0; margin: 0 0 var(--e3); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); container: nota / inline-size; }
+.nota dl, .nota p, .nota h2, .nota h3 { margin: 0; }
+.nota-cab { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3); margin: 0 var(--e5); padding: var(--e3) 0 var(--e2); border-bottom: 4px double var(--fio-forte); }
+.nota .nota-cab :is(h2, h3) { font-size: var(--t18); }
+.nota-cab p { font-size: var(--t13); color: var(--quieto); }
+.nota-cab > .selo, .nota-cab > .situacao { margin-left: auto; }
+.nota .nota-faixa { padding: var(--e1) var(--e5); border-radius: var(--r-folha) var(--r-folha) 0 0; background: var(--neutro-claro); border-bottom: 1.5px dashed var(--neutro); color: var(--neutro); font-size: var(--t13); font-weight: 800; text-align: center; letter-spacing: .04em; }
+.nota-campos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--e6); padding: 0 var(--e5); }
+.nota-campo { min-width: 0; padding: 6px 0; border-bottom: 1px solid var(--fio); }
+.nota-campos > .nota-campo:last-child { border-bottom: 0; }
+.nota-larga { grid-column: 1 / -1; }
+.nota dt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); font-size: var(--t12); font-weight: 700; color: var(--quieto); }
+.nota dd { margin: 0; overflow-wrap: break-word; }
+.nota dd > b { display: block; }
+.nota-cliente { font: 750 var(--t22)/1.2 var(--f-titulo); }
+.nota-sub { display: block; font-size: var(--t13); color: var(--quieto); line-height: 1.4; }
+.nota-texto { white-space: pre-wrap; }
+/* Nota clonada ou substituta: o que ainda precisa de conferência. */
+.etiqueta-confira { padding: 0 6px; border-radius: 4px; border: 1.5px solid var(--amb-fio); background: var(--amb); color: var(--amb-tinta); font-size: var(--t12); }
+.nota-claro { --verm: var(--pe-verm); --verm-claro: var(--pe-verm-claro); --link: var(--pe-link); --amb: var(--pe-amb); --rasc: var(--pe-rasc); --neutro: var(--pe-neutro); --neutro-claro: var(--pe-neutro-claro); --tinta: var(--pe-tinta); --quieto: var(--pe-quieto); --fio: var(--pe-fio); --amb-tinta: var(--pe-amb-tinta); --amb-fio: var(--pe-amb-fio); background: var(--pe-papel); color: var(--tinta); }
+@media (prefers-color-scheme: dark) { .nota-claro { --fio-forte: var(--pe-fio-forte); } }
+/* Picote com dois recortes. */
+.nota-picote { position: relative; border-top: 2px dashed var(--fio-forte); min-height: 2px; }
+.nota-picote::before, .nota-picote::after { content: ""; position: absolute; top: -10px; width: 18px; height: 18px; border-radius: 50%; background: var(--chao); }
+.nota-picote::before { left: -9px; } .nota-picote::after { right: -9px; }
+.nota-divisa { height: 2px; }
+/* Valor e carimbo: se o valor não couber ao lado, o carimbo desce de linha (nunca por cima). */
+.nota-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); padding: var(--e3) var(--e5); border-radius: 0 0 var(--r-folha) var(--r-folha); }
+.nota-valor { min-width: 0; max-width: 100%; }
+.nota-pe > .nota-campo { border-bottom: 0; }
+.nota .nota-valor dd { font: 800 var(--t40)/1.1 var(--f-titulo); font-size: min(var(--t40), 11vw); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nota-carimbo { flex: none; margin-left: auto; }
+/* O lugar do carimbo (ui.js: lugarDoCarimbo()): vazio, ampulheta, a marca (só confirmada) ou a marca cinza com a palavra. */
+.carimbo-lugar { position: relative; display: grid; place-items: center; width: 96px; height: 96px; }
+.carimbo-lugar > img { width: 100%; height: 100%; }
+.carimbo-lugar > svg { position: absolute; width: 36px; height: 36px; fill: none; stroke: var(--pe-amb-fio); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.carimbo-palavra { position: absolute; padding: 0 var(--e2); border: 1.5px solid var(--pe-neutro); border-radius: 4px; background: var(--pe-palavra); color: var(--pe-quieto); font: 800 var(--t13)/1.5 var(--f-titulo); text-transform: uppercase; transform: rotate(-9deg); }
+/* Depois de enviar: cliente, competência, valor e carimbo no alto. */
+.nota-cab.nota-claro { margin: 0; padding-inline: var(--e5); border-radius: var(--r-folha) var(--r-folha) 0 0; }
+.nota-faixa + .nota-cab.nota-claro { border-radius: 0; }
+.nota-resumo { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--e4); padding: 0 var(--e5) var(--e3); }
+.nota-resumo > .nota-p-cliente, .nota-resumo > .nota-p-comp { flex: 0 0 100%; }
+.nota-resumo > .nota-valor { flex: 1 0 auto; padding-top: var(--e2); border-bottom: 0; }
+.nota-resumo > .nota-carimbo { padding-top: var(--e2); border-bottom: 0; }
+.nota-pendente .nota-valor dd { font-size: var(--t28); }
+@container nota (min-width: 37.5rem) {
+  .nota-resumo { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "cli cli car" "val com car"; column-gap: var(--e8); }
+  .nota-resumo > .nota-p-cliente { grid-area: cli; border-bottom: 0; }
+  .nota-resumo > .nota-p-comp { grid-area: com; align-self: end; border-bottom: 0; padding-bottom: var(--e2); }
+  .nota-resumo > .nota-valor { grid-area: val; }
+  .nota-resumo > .nota-carimbo { grid-area: car; padding: var(--e2) 0 0; }
+  .nota-resumo .carimbo-lugar { width: 132px; height: 132px; }
+}
+@container nota (max-width: 21rem) {
+  .nota .nota-valor dd { font-size: var(--t28); white-space: normal; overflow-wrap: anywhere; }
+  .nota-campos > .nota-campo { grid-column: 1 / -1; }
+}
+@media (min-width: 56.25em) and (min-height: 50em) {
+  .nota-campo { padding: var(--e3) 0; }
+  .nota-pe { padding-block: var(--e4); }
+  .nota-pe .carimbo-lugar { width: 112px; height: 112px; }
+  .nota-resumo .nota-campo { padding: var(--e2) 0; }
+}
+@media (max-width: 56.1875em) {
+  .nota-cab { margin-inline: var(--e4); }
+  .nota-cab.nota-claro { margin: 0; padding-inline: var(--e4); }
+  .nota-campos, .nota-resumo, .nota-pe { padding-inline: var(--e4); }
+  .nota-campos { column-gap: var(--e3); }
+  .nota-campo { grid-column: 1 / -1; padding: var(--e2) 0; }
+  .nota-meia { grid-column: auto; }
+  .carimbo-lugar, .nota-resumo .carimbo-lugar { width: 88px; height: 88px; }
+}
+
+/* ---------- Telas de tarefa (nova nota, revisão): cada passo é um bloco de papel ---------- */
+.tela-tarefa > section { background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); padding: var(--e1) var(--e5) var(--e4); margin: 0 0 var(--e3); }
+.tela-tarefa > section > :is(h2.secao, h3) { font-size: var(--t18); margin: var(--e3) 0 var(--e2); }
+.tela-tarefa > section .cartao { box-shadow: none; background: var(--papel-2); border-color: var(--fio); }
+.tela-tarefa > section .cartao-alerta { background: var(--amb); border-color: var(--amb-fio); }
+.tela-tarefa > section .cartao-erro { background: var(--verm-claro); border-color: var(--verm); }
+.tela-tarefa > section .item { margin: var(--e1) 0; border-color: var(--fio-forte); box-shadow: none; background: var(--papel-2); }
+.tela-tarefa > section .item.selecionado { border-color: var(--link); background: var(--azul-claro); }
+.tela-tarefa > details { padding: 0 var(--e5); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); }
+.tela-tarefa > details[open] { padding-bottom: var(--e3); }
+.sugestao-servico { margin: var(--e2) 0 var(--e3); }
+.sugestao-servico .btn { margin: 0; }
+/* Nota clonada: o que precisa ser conferido antes de emitir. */
+.revisar { padding: var(--e2) var(--e3); border-left: 4px solid var(--amb-fio); background: var(--amb-claro); border-radius: 4px; }
+/* Dados da obra (serviços de construção civil). */
+.opcoes-obra { border: 0; padding: 0; margin: var(--e2) 0; }
+.opcoes-obra .caixa { margin: var(--e2) 0; }
+.ret-titulo { margin: var(--e3) 0 var(--e1); }
+/* Cada erro leva ao campo que o corrige. */
+.erro-corrigir { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--link); }
+.erro-item .erro-corrigir { display: flex; min-height: 44px; }
+.destaque-campo { outline: 3px solid var(--foco); outline-offset: 4px; border-radius: var(--r-folha); transition: outline-color 1s ease 1.5s; }
+
+/* ---------- Resultado do envio ---------- */
+.resultado { text-align: center; margin: 0 0 var(--e3); padding: var(--e4); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); }
+.resultado-icone { width: 64px; height: 64px; border-radius: 50%; margin: 0 auto var(--e2); display: grid; place-items: center; font: 800 var(--t28) var(--f-titulo); border: 2px solid transparent; }
+.resultado h2 { font-size: var(--t28); margin: var(--e2) 0; }
+.r-emitida .resultado-icone { border-color: var(--link); color: var(--link); }
+.r-rejeitada .resultado-icone { background: var(--verm-cheio); color: var(--sobre-verm); }
+.r-cancelada .resultado-icone { border-color: var(--verm); color: var(--verm); }
+.r-pendente .resultado-icone { background: var(--amb); border-color: var(--amb-fio); color: var(--amb-tinta); }
+.r-rascunho .resultado-icone { border: 2px dashed var(--rasc); color: var(--rasc); }
+.acoes-envio { margin: var(--e3) 0 var(--e2); }
+.acoes-envio .btn { margin: 0; }
+.em-ja-enviado { display: flex; gap: var(--e2); align-items: flex-start; margin: 0; }
+.acoes-par .btn { white-space: nowrap; }
+@media (max-width: 22em) { .acoes-par .btn { white-space: normal; } }
+
+/* ---------- Dados em pares (número, chave, DPS, detalhes) ---------- */
+.dados { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; }
+.dados.cartao { padding-block: var(--e1); }
+.dados > div { min-width: 0; padding: var(--e2) 0; border-bottom: 1px solid var(--fio); }
+.dados > div:last-child { border-bottom: 0; }
+.dados dt { font-size: var(--t12); font-weight: 700; color: var(--quieto); }
+.dados dd { margin: 0; font-weight: 700; overflow-wrap: break-word; }
+.valor-grande { font: 800 var(--t40)/1.1 var(--f-titulo); font-size: min(var(--t40), 11vw); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chave { font-family: var(--f-mono); font-size: var(--t13); letter-spacing: .02em; overflow-wrap: anywhere; }
+.corrigir-nota { margin-top: var(--e4); padding: var(--e1) var(--e4); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); }
+.corrigir-nota details { border-top: 1px solid var(--fio); padding: var(--e1) 0; margin: 0; }
+
+/* ---------- Emissão assistida pelo Emissor Nacional ---------- */
+.roteiro h2 { font-size: var(--t18); margin: 0 0 var(--e1); }
+.copiavel { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); }
+.copiavel span { min-width: 0; overflow-wrap: anywhere; }
+.copiavel .btn { flex: none; margin: 0; }
+.passos { padding-left: 22px; } .passos li { margin: var(--e2) 0; }
+
+/* ---------- NF-e: manifestação ---------- */
+.acao-manifestacao { margin: var(--e3) 0; }
+.acao-manifestacao .btn { margin: 0; }
+.acao-manifestacao p { margin: var(--e1) 0 0; }
+.nota-rodape { margin-top: var(--e4); }
+@media print { .nota-picote::before, .nota-picote::after { display: none; } }

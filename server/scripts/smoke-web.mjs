@@ -324,6 +324,40 @@ try {
   await aba2.reload();
   await aba2.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
   await aba2.close();
+  // Troca de empresa com o resumo demorando: nada da empresa anterior fica na parede enquanto a resposta não chega.
+  await page.goto(`${base}/#/`);
+  await page.waitForFunction(() => document.getElementById('titulo').textContent === 'CONSULTORIA FICTICIA LTDA');
+  await page.route('**/api/inicio', async (r) => { await new Promise((ok) => { setTimeout(ok, 2000); }); await r.continue(); });
+  await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id); }, ids['EMPRESA FICTICIA SMOKE MEI']);
+  await page.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
+  assert.doesNotMatch(await page.locator('#abertura').textContent(), /CONSULTORIA/, 'a abertura não guarda dados da outra empresa');
+  assert.doesNotMatch(await page.title(), /CONSULTORIA/);
+  await page.getByRole('heading', { name: 'Notas recentes' }).waitFor();
+  await page.unroute('**/api/inicio');
+  await page.goto(`${base}/#/notas`); // as notas da MEI: há emitida e cancelada
+  await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  // Impresso: o menu sai, mas a folha diz de qual empresa é.
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.locator('#empresa-ativa .ctx-nome').isVisible(), true, 'o nome da empresa sai no papel');
+  assert.equal(await page.locator('#abas').isVisible(), false);
+  await page.emulateMedia({ media: 'screen' });
+  // No celular a barra de baixo vem depois do conteúdo (Tab e leitor de tela).
+  assert.equal(await page.evaluate(() => document.getElementById('abas').previousElementSibling?.id), 'conteudo');
+  // Demonstração que só se descobre depois da tela desenhada: nada fica com a tinta azul de nota emitida.
+  await page.route('**/api/saude', async (r) => { await new Promise((ok) => { setTimeout(ok, 2500); }); await r.fulfill({ json: { ok: true, demo: true } }); });
+  await page.evaluate(() => localStorage.removeItem('nss-demo'));
+  await page.reload();
+  await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.demo), '', 'ainda não se sabe se é demonstração');
+  await page.locator('#faixa-demo:visible').waitFor();
+  assert.equal(await page.locator('.selo-emitida, .situacao.s-emitida').count(), 0, 'o selo azul não sobra depois da faixa');
+  await page.unroute('**/api/saude');
+  await page.evaluate(() => localStorage.removeItem('nss-demo'));
+  await page.reload();
+  await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  // Volta para onde o roteiro estava.
+  await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id, '/'); }, ids['CONSULTORIA FICTICIA LTDA']);
+  await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
   // Retenção digitada na tela chega ao rascunho (e à nota): INSS calculado, IRRF digitado com ponto de milhar.
   await page.goto(`${base}/#/nova`); await page.getByLabel(/^Valor do serviço/).fill('10.000,00');
   await page.getByText('Retenções federais').first().click();
@@ -420,7 +454,8 @@ try {
 
   // Conectado no aparelho: a saída fica à vista no Início e volta à tela de usuário e senha.
   await page.goto(`${base}/#/`);
-  await page.getByText('Conectado como 529.982.247-25').waitFor();
+  // A moldura também diz quem está conectado (escondido no celular, fica no "Mais"): vale o que está à vista.
+  await page.getByText('Conectado como 529.982.247-25').filter({ visible: true }).first().waitFor();
   await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
   await page.getByLabel('CPF, CNPJ ou e-mail').waitFor();
   // Esqueci a senha: troca com o código de recuperação (sem e-mail) e recebe um código novo.

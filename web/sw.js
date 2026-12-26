@@ -1,9 +1,9 @@
 // Service worker: guarda só a "casca" do app (HTML, CSS, JS, ícones) para abrir
 // sem internet. Respostas da API NUNCA são guardadas aqui (dados fiscais e pessoais).
 // A versão termina com o resumo do conteúdo da casca: "npm run versao-web" (em server/) atualiza, e um teste confere.
-const VERSAO = 'notavez-v34-a194ff4c';
+const VERSAO = 'notavez-v34-a38bdc2f';
 const CASCA = [
-  '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
+  '/', '/index.html', '/manifest.webmanifest', '/css/app.css', '/css/listas.css', '/css/nota.css', '/css/telas.css',
   '/js/arranque.js', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/store.js', '/js/rascunho.js', '/js/corrigir.js', '/js/trocar-empresa.js',
   '/js/views/entrar.js', '/js/views/conta.js', '/js/views/inicio.js', '/js/views/clientes.js', '/js/views/servicos.js', '/js/views/nota.js',
   '/js/views/revisao.js', '/js/views/resultado.js', '/js/views/historico.js', '/js/views/perfil.js', '/js/views/instalar.js',
@@ -12,13 +12,31 @@ const CASCA = [
   '/icons/icone-192.png', '/icons/icone-512.png', '/icons/icone-180.png',
 ];
 
+// Letras e imagens têm cache próprio, para uma versão nova do app não baixar tudo de novo: o nome só muda quando algum
+// arquivo de web/img ou web/fontes muda ("npm run versao-web" calcula). Aqui vai o que a moldura precisa sem internet
+// (cenas, parede, tampo, marcas e peças pequenas); as demais imagens entram quando aparecem pela primeira vez.
+const ARTE = 'notavez-arte-7f7b0d36';
+const PECAS = ['ampulheta', 'arquivo', 'assistente', 'busca', 'carimbo', 'certificado', 'clientes', 'concluido', 'conta', 'email', 'empresa', 'erro', 'escaninho', 'fichario', 'nfe', 'notas', 'pasta-rascunho', 'sem-acesso', 'servicos', 'vazio'];
+const MOLDURA = [
+  '/fontes/texto.woff2', '/fontes/titulo.woff2',
+  ...['abre', 'abre-marca', 'cel', 'cel-marca', 'entrada', 'muro', 'mesa'].flatMap((n) => [`/img/${n}.webp`, `/img/${n}-noite.webp`]),
+  '/img/marca.svg', '/img/marca-simulacao.svg', '/img/marca-vazia.svg',
+  ...PECAS.map((n) => `/img/pecas/${n}-p.webp`),
+  // Vazio e erro aparecem justamente quando a rede falha.
+  ...['busca', 'erro', 'sem-acesso', 'vazio'].map((n) => `/img/pecas/${n}.webp`),
+];
+
 self.addEventListener('install', (e) => {
   // 'reload': direto do servidor, sem o cache do navegador, para nenhuma peça ser da versão anterior.
-  e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(CASCA.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(CASCA.map((u) => new Request(u, { cache: 'reload' })))).then(async () => {
+    const arte = await caches.open(ARTE);
+    // Só o que ainda não está guardado; uma imagem que falhe não impede o app de ser instalado.
+    await Promise.all(MOLDURA.map(async (u) => { if (!(await arte.match(u))) await arte.add(new Request(u, { cache: 'reload' })).catch(() => {}); }));
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSAO).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSAO && k !== ARTE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (e) => {
@@ -27,6 +45,16 @@ self.addEventListener('fetch', (e) => {
   // A casca sai sempre da cópia desta versão: abre na hora e nunca mistura arquivos de duas versões (o que deixava a
   // tela em branco). Versão nova = VERSAO nova: o navegador baixa este arquivo a cada abertura, guarda a casca nova
   // inteira e só então troca. O que não é da casca (páginas de privacidade, etc.) vem da rede.
+  if (url.pathname.startsWith('/img/') || url.pathname.startsWith('/fontes/')) {
+    e.respondWith(caches.open(ARTE).then(async (c) => {
+      const guardada = await c.match(url.pathname);
+      if (guardada) return guardada;
+      const r = await fetch(e.request, { cache: 'no-cache' });
+      if (r.status === 200) e.waitUntil(c.put(url.pathname, r.clone()));
+      return r;
+    }));
+    return;
+  }
   const pagina = e.request.mode === 'navigate' && ['/', '/index.html'].includes(url.pathname);
   if (!pagina && !CASCA.includes(url.pathname)) {
     if (e.request.mode === 'navigate') e.respondWith(fetch(e.request).catch(() => caches.match('/index.html')));

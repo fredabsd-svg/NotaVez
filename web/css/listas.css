@@ -1,0 +1,275 @@
+/* Listas de trabalho (Notas, Tomadas, NF-e, Empresas, Clientes, Serviços): linhas, colunas, ferramentas e lote.
+   Só o que é deste grupo; variáveis e componentes comuns em app.css. */
+
+/* ---------- ferramentas: situações, busca, período, exportar ---------- */
+.ferramentas { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); padding: var(--e2) var(--e4); }
+.ferramentas .filtros { margin-right: auto; }
+.ferramentas .campo { margin: 0; flex: 1 1 14rem; max-width: 22rem; }
+.ferramentas label:not(.visualmente-oculto) { margin: 0; }
+.ferramentas select { width: auto; }
+.ferramentas .btn, .barra-lista .btn { width: auto; min-width: 0; margin: 0; }
+.barra-lista { display: flex; gap: var(--e2); align-items: center; flex-wrap: wrap; margin: 0 0 var(--e2); padding: var(--e2) var(--e3); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); }
+.filtro-abas + .barra-lista { border-radius: 0 0 var(--r-folha) var(--r-folha); }
+.barra-lista .campo { margin: 0; flex: 1 1 100%; min-width: 0; }
+.barra-lista > p { flex: 1; margin: 0; }
+.barra-lista .campo-mes { flex: 1 1 10rem; }
+.barra-lista label { margin: 0; }
+.barra-acoes { display: flex; gap: var(--e2); flex-wrap: wrap; }
+.periodo-datas { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e2); margin: 0 0 var(--e3); }
+.periodo-datas .campo { margin: 0; flex: 1 1 140px; min-width: 0; }
+.periodo-datas .btn { margin: 0; width: auto; min-width: 0; flex: 0 0 auto; }
+.resumo-lista { display: flex; gap: var(--e1) var(--e4); flex-wrap: wrap; align-items: center; font-size: var(--t13); color: var(--quieto); margin: var(--e1) 0; }
+.resumo-lista strong { color: var(--tinta); font-variant-numeric: tabular-nums; }
+.resumo-lista .erro-campo { margin: 0; }
+.titulo-mes::first-letter { text-transform: uppercase; }
+
+/* Última busca na Receita e o botão de buscar agora, lado a lado. */
+.busca-receita { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: var(--e1) var(--e3); flex-wrap: wrap; margin: var(--e3) 0; }
+.busca-receita > p { margin: 0; flex: 1 1 200px; }
+.busca-receita .btn { margin: 0; width: auto; min-width: 0; flex: none; }
+.cabecalho-acoes { display: flex; gap: var(--e3); align-items: center; justify-content: space-between; flex-wrap: wrap; margin: var(--e2) 0; }
+.cabecalho-acoes .btn { width: auto; min-width: 0; margin: 0; }
+.cabecalho-acoes > p { margin: 0; flex: 1 1 200px; }
+.secao-titulo { display: flex; align-items: baseline; justify-content: space-between; gap: var(--e3); flex-wrap: wrap; margin: var(--e5) 0 var(--e2); }
+.secao-titulo :is(h2, h3) { margin: 0; }
+.secao-titulo a, .secao-titulo .secao-extra { font-size: var(--t13); font-weight: 700; white-space: nowrap; }
+/* Área de toque de 44 px sem aumentar a linha do título. */
+.secao-titulo a { padding: var(--e3) 0 var(--e3) var(--e3); margin: calc(-1 * var(--e3)) 0; }
+.secao-titulo .secao-extra { color: var(--quieto); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ---------- Notas e tomadas: lista no celular, colunas alinhadas no computador ---------- */
+.cab-notas { display: none; }
+.linha-nota { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: var(--e2) var(--e4); color: inherit; text-decoration: none; }
+.linha-nota:focus-visible { outline-offset: -3px; }
+.ln-l1, .ln-l2 { display: flex; align-items: center; justify-content: space-between; gap: 2px var(--e3); min-width: 0; }
+.ln-l2 { flex-wrap: wrap; }
+.ln-cliente { flex: 1; min-width: 0; font-weight: 700; line-height: 1.3; }
+.ln-valor { flex: none; font-weight: 800; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Nota cancelada não vale nem soma: o valor aparece riscado (a situação "Cancelada" continua escrita ao lado). */
+.linha-nota.cancelada .ln-valor { color: var(--quieto); font-weight: 500; text-decoration: line-through; }
+.linha-nota:has(.s-rascunho) .ln-cliente, .linha-nota:has(.s-rascunho) .ln-valor { font-weight: 500; }
+.linha-nota:has(.s-pendente) { background: var(--amb-claro); }
+.ln-meta { flex: 0 1 auto; min-width: 0; max-width: 100%; color: var(--quieto); font-size: var(--t13); font-variant-numeric: tabular-nums; }
+.ln-meta > span:empty { display: none; }
+.ln-meta > span:not(:empty) + span:not(:empty)::before { content: " · "; }
+.ln-sit { flex: none; margin-left: auto; }
+.ln-sit .marcadores { margin: 0; flex-wrap: nowrap; }
+.grupo-mes { margin-top: var(--e4); }
+.grupo-mes:first-child { margin-top: var(--e1); }
+.grupo-mes .secao-titulo { margin: 0 0 var(--e1); justify-content: flex-start; }
+.grupo-mes :is(h2, h3) { font-size: var(--t14); }
+.grupo-mes :is(h2, h3)::first-letter { text-transform: uppercase; }
+.grupo-mes > .lista { margin: 0; }
+@media (hover: hover) { .linha-nota:hover { background: var(--papel-2); } }
+
+/* ---------- Clientes, serviços, empresas ---------- */
+.empresa-item { align-items: flex-start; }
+.empresa-item::after { align-self: center; }
+.empresa-item[aria-current="true"] { box-shadow: inset 4px 0 0 var(--azul); background: var(--azul-claro); }
+.empresa-item .marcadores { margin-top: var(--e1); }
+/* Em tela estreita a cidade sai da linha: CNPJ e regime primeiro. */
+@media (max-width: 99.9375em) { .empresa-cidade { display: none; } }
+.chips-recentes > .suave { margin-right: var(--e1); }
+/* Certificado do escritório no topo da lista de empresas: o escritório trabalha por procuração. */
+.cartao-escritorio { margin: 0 0 var(--e3); }
+.cartao-escritorio.atencao { border-color: var(--amb-fio); background: var(--amb); color: var(--amb-tinta); }
+.cartao-escritorio.atencao .item-sub { color: var(--amb-tinta); }
+/* Lista de marcar (ex.: empresas atendidas por procuração): a linha inteira é o alvo do toque. */
+.lista-marcar { list-style: none; padding: 0; margin: var(--e2) 0; background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); overflow: hidden; }
+.lista-marcar > li + li { border-top: 1px solid var(--fio); }
+.lista-marcar label { display: flex; align-items: center; gap: var(--e3); min-height: 48px; margin: 0; padding: var(--e2) var(--e4); font-weight: 400; font-size: var(--t14); cursor: pointer; }
+.lista-marcar input { margin: 0; }
+.lista-marcar .item-corpo { flex: 1; min-width: 0; }
+.lista-marcar .item-sub { display: block; }
+.lista-marcar .item-sub.recusada { color: var(--verm); font-weight: 700; }
+.lista-marcar .item-sub.aceita { color: var(--link); }
+
+/* ---------- NF-e recebidas: prazo de manifestação em cores, seleção e lote ---------- */
+.filtros-linha { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); align-items: end; }
+.filtros-linha .campo label { margin-top: 0; }
+.prazo-normal { color: var(--quieto); border-color: var(--fio-forte); }
+.prazo-atencao { color: var(--amb-tinta); background: var(--amb); border-color: var(--amb-fio); }
+.prazo-urgente, .prazo-vencido { color: var(--verm); background: var(--verm-claro); border-color: var(--verm); }
+.prazo-vencido { border-width: 2.5px; }
+.lista-nfe .nfe-item { display: flex; align-items: center; gap: var(--e2); padding-left: var(--e3); }
+.lista-nfe .nfe-item > input[type="checkbox"] { width: 24px; height: 24px; min-height: 24px; margin: 0; }
+.nfe-sem-selecao { width: 24px; flex: none; }
+.linha-nfe { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--e1) var(--e3); align-items: center; padding: var(--e2) var(--e4) var(--e2) var(--e1); color: inherit; text-decoration: none; min-height: 56px; }
+.linha-nfe .nfe-emitente { display: flex; flex-direction: column; min-width: 0; }
+.linha-nfe .nfe-emitente small { color: var(--quieto); font-size: var(--t12); }
+.linha-nfe .nfe-data { display: none; }
+.linha-nfe .nfe-valor { grid-column: 2; grid-row: 1; font-weight: 800; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.linha-nfe .marcadores { grid-column: 1 / -1; margin: 0; }
+.linha-nfe .nfe-prazo { grid-column: 1 / -1; }
+.linha-nfe.cancelada .nfe-valor { color: var(--quieto); font-weight: 500; text-decoration: line-through; }
+.cab-nfe { display: none; }
+.barra-lote { display: grid; gap: var(--e2); }
+.barra-lote[hidden] { display: none; }
+.barra-lote-titulo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); margin: 0; }
+.barra-lote-acoes { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.barra-lote-acoes .btn { margin: 0; width: auto; min-width: 0; }
+.barra-lote p { margin: 0; }
+
+/* ---------- Baixar em lote (ZIP) ---------- */
+.lote-topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); }
+.lote-fechar { border: 0; background: none; color: var(--quieto); font-size: var(--t22); line-height: 1; min-width: 44px; min-height: 44px; border-radius: var(--r-botao); cursor: pointer; }
+.lote-fechar:hover { background: var(--papel-2); color: var(--tinta); }
+.lote-formatos { border: 0; margin: var(--e2) 0 0; padding: 0; min-width: 0; }
+.lote-formatos legend { font-weight: 700; margin: 0 0 var(--e1); padding: 0; }
+.lote-formatos > div { display: flex; flex-wrap: wrap; gap: 0 var(--e4); }
+.lote .lote-opcao { display: inline-flex; align-items: center; gap: var(--e2); min-height: 44px; margin: 0; font-weight: 500; cursor: pointer; }
+.lote-opcao input { margin: 0; }
+.lote-acoes { display: flex; flex-wrap: wrap; gap: var(--e2); margin-top: var(--e2); }
+.lote-acoes .btn { margin: 0; }
+.lote-progresso { margin-top: var(--e3); }
+.lote-progresso progress, .lote-andamento progress, .lote-empresas progress, .bk-andamento progress { width: 100%; height: 10px; accent-color: var(--azul); margin: 0; }
+.lote-estado, .lote-andamento p { margin: var(--e1) 0 0; font-size: var(--t13); }
+
+/* ---------- Cadastro de empresas em lote ---------- */
+.lote-empresas .lote-titulo { font-size: var(--t16); margin: 0 0 var(--e2); }
+.lote-entrada { margin-bottom: var(--e4); }
+.lote-entrada.arrastando { outline: 2px dashed var(--link); outline-offset: 2px; }
+.lote-entrada textarea { font-family: var(--f-mono); }
+.lote-arquivo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); margin: var(--e2) 0; }
+.lote-arquivo .btn { margin: 0; }
+.lote-entrada > .btn-primario { margin-top: var(--e3); }
+.lote-lista { margin-bottom: var(--e3); }
+.lote-empresa { padding: var(--e3); border-bottom: 1px solid var(--fio); display: flex; flex-direction: column; gap: var(--e2); }
+.lote-empresa:last-child { border-bottom: 0; }
+.lote-topo-empresa { display: flex; align-items: flex-start; gap: var(--e3); }
+.lote-topo-empresa > input[type="checkbox"] { width: 24px; height: 24px; margin: 2px 0 0; flex: none; }
+.lote-identificacao { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lote-topo-empresa .marcadores { flex: none; justify-content: flex-end; margin: 0; }
+.lote-regime-linha { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); padding-left: 36px; }
+.lote-regime-linha select { width: auto; min-width: 220px; max-width: 100%; }
+.lote-notas { margin: 0; padding: 0 0 0 52px; font-size: var(--t13); color: var(--quieto); }
+.lote-notas li { margin: 2px 0; }
+.lote-notas .lote-problema { color: var(--verm); }
+.lote-ia { margin-left: 36px; padding: var(--e2) var(--e3); border-radius: var(--r-botao); background: var(--papel-2); font-size: var(--t13); }
+.lote-ia p { margin: 0; }
+.lote-ia ul { margin: var(--e1) 0 0; padding-left: var(--e4); }
+.lote-ia .btn { margin: var(--e2) 0 0; }
+.lote-ia-aprovar { border-left: 4px solid var(--link); }
+.lote-ia-revisar { border-left: 4px solid var(--amb-fio); }
+.lote-ia-bloquear { border-left: 4px solid var(--verm); }
+.lote-acoes-finais { display: flex; flex-direction: column; gap: var(--e2); position: sticky; bottom: 0; background: var(--chao); padding: var(--e2) 0; z-index: 5; }
+.lote-acoes-finais:empty { display: none; }
+.lote-acoes-finais p { margin: 0; }
+.lote-acoes-finais > .btn-pequeno { align-self: flex-start; margin: 0; }
+.lote-botoes { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.lote-botoes .btn { margin: 0; }
+.lote-andamento { display: flex; flex-direction: column; gap: var(--e1); }
+.lote-resumo-ia { font-size: var(--t13); }
+
+@media (max-width: 56.1875em) {
+  /* Celular: as situações viram linha que rola de lado; as ações da lista dividem a linha por igual. */
+  .barra-lista .barra-acoes { flex: 1 1 100%; }
+  .barra-lista .barra-acoes .btn { flex: 1 1 0; justify-content: center; }
+  .barra-empresas .barra-acoes .icone { display: none; }
+  .filtro-abas button, .filtro-abas a { flex: 1 0 auto; padding: 0 var(--e2); }
+  .chips-linha { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .chips-linha::-webkit-scrollbar { display: none; }
+  .busca-receita { flex-direction: column-reverse; align-items: stretch; gap: var(--e2); }
+  .busca-receita > p { flex: none; }
+  .lote-acoes-finais { bottom: calc(var(--barra) + env(safe-area-inset-bottom)); }
+  body.sem-menu .lote-acoes-finais { bottom: env(safe-area-inset-bottom); }
+  .lote-regime-linha select { min-height: 44px; }
+}
+@media (max-width: 37.5em) {
+  .lote-topo-empresa { flex-wrap: wrap; }
+  .lote-topo-empresa .marcadores { width: 100%; justify-content: flex-start; padding-left: 36px; }
+  .lote-notas { padding-left: 36px; }
+  .lote-ia { margin-left: 0; }
+  .lote-regime-linha { padding-left: 0; }
+  .lote-regime-linha select { width: 100%; }
+  .lote-formatos > div { flex-direction: column; gap: 0; }
+  .lote-acoes .btn { flex: 1 1 100%; }
+}
+
+/* ---------- Computador: linhas densas, uma coluna para cada dado ---------- */
+@media (min-width: 56.25em) {
+  .barra-lista .campo { flex: 1 1 18rem; max-width: 28rem; }
+  .barra-lista .campo-mes { flex: 0 0 14rem; }
+  .barra-lista .barra-acoes { margin-left: auto; }
+  .periodo-datas .campo { flex: 0 1 14rem; }
+  .filtro-abas button, .filtro-abas a { flex: none; }
+  .filtros-linha { grid-template-columns: minmax(0, 1fr) 240px; }
+
+  .cab-notas, .linha-nota { display: grid; grid-template-columns: minmax(30%, 1fr) minmax(0, 7rem) minmax(0, 12rem) minmax(0, 8rem); gap: 0 var(--e4); align-items: center; }
+  .cab-notas { padding: var(--e1) var(--e4); font-size: var(--t12); font-weight: 700; color: var(--quieto); background: var(--papel-2); border-radius: var(--r-folha); }
+  .cab-notas > :last-child { text-align: right; }
+  .linha-nota { min-height: 40px; padding-block: var(--e1); }
+  /* As duas linhas do celular se desfazem: cada parte vira uma coluna; o valor vai para o fim. */
+  .ln-l1, .ln-l2, .ln-meta { display: contents; }
+  .ln-valor { order: 5; }
+  .ln-meta > span, .ln-meta > span:empty { display: block; min-width: 0; color: var(--quieto); font-size: var(--t13); }
+  .ln-meta > span:not(:empty) + span:not(:empty)::before { content: none; }
+  .ln-sit { justify-self: start; margin-left: 0; }
+  .cab-notas > .ln-num, .cab-notas > .ln-doc, .linha-nota .ln-meta > .ln-num, .linha-nota .ln-meta > .ln-doc { display: none; }
+  .grupo-mes { margin-top: var(--e3); }
+
+  .lista .item { min-height: 40px; padding-block: var(--e1); }
+  .lista .item-corpo { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 var(--e6); align-items: center; }
+  .lista .item-corpo > .marcadores { grid-column: 1 / -1; margin-top: 2px; }
+  /* Empresas: nome, dados e situação em colunas; uma linha por empresa. */
+  .lista .empresa-item { align-items: center; min-height: 40px; }
+  .lista .empresa-item .avatar-empresa { width: 28px; height: 28px; }
+  .lista .empresa-item .item-corpo { grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 6fr); gap: 0 var(--e3); }
+  .lista .empresa-item .item-corpo > .marcadores { grid-column: auto; margin: 0; }
+  .empresa-item .item-sub { font-size: var(--t12); font-variant-numeric: tabular-nums; line-height: 1.3; }
+  .lote-acoes-finais { bottom: 0; }
+}
+@media (min-width: 75em) {
+  .cab-notas, .linha-nota { grid-template-columns: minmax(30%, 1fr) minmax(0, 9rem) minmax(0, 7rem) minmax(0, 13rem) minmax(0, 9rem); }
+  .cab-notas > .ln-num, .linha-nota .ln-meta > .ln-num { display: block; }
+  /* Notas tomadas: primeiro o CNPJ do fornecedor; o número entra quando houver lugar para os dois. */
+  .cab-notas.com-doc, .linha-nota.com-doc { grid-template-columns: minmax(30%, 1fr) minmax(0, 10.5rem) minmax(0, 7rem) minmax(0, 12rem) minmax(0, 8rem); }
+  .cab-notas.com-doc > .ln-doc, .linha-nota.com-doc .ln-meta > .ln-doc { display: block; }
+  .cab-notas.com-doc > .ln-num, .linha-nota.com-doc .ln-meta > .ln-num { display: none; }
+  .linha-nota.compacta { grid-template-columns: minmax(30%, 1fr) minmax(0, 7rem) minmax(0, 12rem) minmax(0, 8rem); }
+  .linha-nota.compacta .ln-meta > .ln-num { display: none; }
+
+  /* Notas e Empresas: as ferramentas cabem em menos linhas, para a lista começar no alto. Situações e busca ficam na
+     mesma linha quando há largura; senão (janela menor ou letra grande) a barra desce inteira para a linha de baixo. */
+  main > div:has(> .filtro-abas + .barra-lista) { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: stretch; column-gap: var(--e2); }
+  main > div:has(> .filtro-abas + .barra-lista) > * { flex: 1 1 100%; min-width: 0; }
+  main > div:has(> .filtro-abas + .barra-lista) > .filtro-abas { flex: 0 1 auto; max-width: 100%; margin: 0 0 var(--e2); align-items: center; border-radius: var(--r-folha); border-bottom: 0; box-shadow: var(--sombra); }
+  main > div:has(> .filtro-abas + .barra-lista) > .filtro-abas button { padding: 0 4px; font-size: var(--t13); }
+  main > div:has(> .filtro-abas + .barra-lista) > .barra-lista { flex: 1 1 39rem; border-radius: var(--r-folha); padding-inline: var(--e2); column-gap: 6px; }
+  main > div:has(> .filtro-abas + .barra-lista) .barra-lista .campo { flex: 1 1 15rem; max-width: none; }
+  main > div:has(> .filtro-abas + .barra-lista) .barra-lista .campo-mes { flex: 0 0 9.75rem; }
+  main > div:has(> .filtro-abas + .barra-lista) .barra-lista input[type="search"] { padding-right: 4px; }
+  main > div:has(> .filtro-abas + .barra-lista) .barra-lista .btn { padding-inline: var(--e2); }
+  main > div:has(> .filtro-abas + .barra-lista) > .resumo-lista { align-self: center; margin: 0; padding: 0 var(--e3); min-height: 28px; }
+  /* Contagem e Receita dividem a linha de baixo (mais de meia linha cada par: nunca sobem para a das ferramentas). */
+  main > div:has(> .filtro-abas + .barra-lista) > .resumo-lista:has(+ .resumo-lista) { flex: 1 0 45%; }
+  main > div:has(> .filtro-abas + .barra-lista) > .resumo-lista + .resumo-lista { flex: 1 0 50%; justify-content: flex-end; }
+  main > div:has(> .barra-empresas) { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; column-gap: var(--e3); }
+  main > div:has(> .barra-empresas) > * { flex: 1 1 100%; min-width: 0; margin-block: 0 var(--e2); }
+  main > div:has(> .barra-empresas) > .cartao-escritorio { order: -2; flex: 1 1 24rem; min-height: 44px; padding-block: var(--e1); }
+  main > div:has(> .barra-empresas) > .cabecalho-acoes { order: -1; flex: 1 1 36rem; }
+  main > div:has(> .barra-empresas) .cabecalho-acoes > p { font-size: var(--t12); line-height: 1.35; }
+  main > div:has(> .barra-empresas) > .chips { flex: 0 1 auto; padding: 0; }
+  .barra-empresas { flex-wrap: nowrap; padding-block: 6px; }
+}
+/* Sem lugar para tudo, saem os desenhos dos botões da barra (as palavras ficam). */
+@media (min-width: 75em) and (max-width: 106.1875em) {
+  main > div:has(> .filtro-abas + .barra-lista) .barra-acoes .icone { display: none; }
+}
+@media (min-width: 87.5em) {
+  .cab-notas.com-doc, .linha-nota.com-doc { grid-template-columns: minmax(30%, 1fr) minmax(0, 11rem) minmax(0, 9rem) minmax(0, 7rem) minmax(0, 13rem) minmax(0, 9rem); }
+  .cab-notas.com-doc > .ln-num, .linha-nota.com-doc .ln-meta > .ln-num { display: block; }
+}
+/* NF-e: colunas fixas só onde há largura; antes disso a linha fica em blocos, com a data. */
+@media (min-width: 56.25em) and (max-width: 87.4375em) {
+  .linha-nfe .nfe-data { display: block; grid-column: 1 / -1; color: var(--quieto); font-size: var(--t13); }
+  .linha-nfe .nfe-data::before { content: "Emissão: "; }
+}
+@media (min-width: 87.5em) {
+  .cab-nfe, .linha-nfe { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 15rem 9rem 8rem; gap: 0 var(--e4); align-items: center; }
+  .cab-nfe { padding: var(--e1) var(--e4) var(--e1) calc(var(--e3) + 24px + var(--e2) + var(--e1)); font-size: var(--t12); color: var(--quieto); font-weight: 700; background: var(--papel-2); border-radius: var(--r-folha); }
+  .cab-nfe > span:first-child { display: none; }
+  .linha-nfe { min-height: 44px; padding-block: var(--e1); }
+  .linha-nfe .nfe-data { display: block; color: var(--quieto); font-size: var(--t13); }
+  .linha-nfe .nfe-valor, .linha-nfe .marcadores, .linha-nfe .nfe-prazo { grid-column: auto; grid-row: auto; }
+}

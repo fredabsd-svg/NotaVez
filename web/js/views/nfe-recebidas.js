@@ -368,7 +368,7 @@ export async function detalhe({ id }) {
   return {
     titulo: n.numero ? `NF-e nº ${n.numero}` : 'NF-e recebida', aba: 'tomadas', voltar: true,
     node: h('div', { class: 'form-estreito' }, daTela,
-      h('div', { class: 'marcadores', style: 'margin:0 0 var(--esp-3)' }, seloNota(n), seloManifestacao(n), seloPrazo(n), d.ambiente === 'homologacao' ? h('span', { class: 'marcador' }, 'Homologação') : null),
+      h('div', { class: 'marcadores', style: 'margin:0 0 var(--e3)' }, seloNota(n), seloManifestacao(n), seloPrazo(n), d.ambiente === 'homologacao' ? h('span', { class: 'marcador' }, 'Homologação') : null),
       n.terceiro ? h('p', { class: 'cartao' }, 'O destinatário desta NF-e é outro CNPJ ou CPF. A SEFAZ também entrega a nota à transportadora e a quem o emitente autorizou a baixar o XML (por exemplo, o escritório de contabilidade). Para esta empresa não há prazo nem manifestação a fazer.') : null,
       n.cancelada && !n.terceiro ? h('p', { class: 'cartao cartao-erro' }, 'O emitente cancelou esta nota. Não há manifestação a fazer. Se ela já foi lançada, estorne o lançamento.') : null,
       alertaPrazo,
