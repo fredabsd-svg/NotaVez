@@ -12,23 +12,23 @@ const SERVICOS = {
   autorizacao: ['NFeAutorizacao4', 'nfeAutorizacaoLote'], consulta: ['NFeConsultaProtocolo4', 'nfeConsultaNF'], evento: ['NFeRecepcaoEvento4', 'nfeRecepcaoEvento'],
 };
 const DECLARACAO = '<?xml version="1.0" encoding="UTF-8"?>';
-const semDeclaracao = (xml) => xml.replace(/^<\?xml[^>]*\?>/, '');
+export const semDeclaracao = (xml) => xml.replace(/^<\?xml[^>]*\?>/, '');
 
-function pedido(servico, dados) {
+export function pedido(servico, dados) {
   const [nome, metodo] = SERVICOS[servico];
   const wsdl = `${NS}/wsdl/${nome}`;
   return { servico, acao: `${wsdl}/${metodo}`, corpo: `<nfeDadosMsg xmlns="${wsdl}">${dados}</nfeDadosMsg>` };
 }
 
 // Trecho ORIGINAL da resposta (sem o prefixo), para guardar junto da nota.
-function cortar(texto, nome) {
+export function cortar(texto, nome) {
   const m = texto.match(new RegExp(`<((?:[\\w-]+:)?)${nome}[\\s>][\\s\\S]*?</(?:[\\w-]+:)?${nome}>`));
   if (!m) return null;
   return m[1] ? m[0].replace(new RegExp(`<(/?)${m[1]}`, 'g'), '<$1') : m[0];
 }
 
 // Autorização e consulta: mesmo formato, muda a raiz. Com alerta (cStat 120), o texto da SEFAZ vai junto do motivo.
-function lerProtocolado(texto, raiz) {
+export function lerProtocolado(texto, raiz) {
   const ret = lerResposta(texto, raiz);
   const cStat = inteiroDe(ret?.cStat);
   if (cStat === null) return null;
@@ -41,7 +41,7 @@ function lerProtocolado(texto, raiz) {
   return { cStat, motivo: textoDe(ret.xMotivo), protocolo };
 }
 
-const EXPLICACOES = {
+export const EXPLICACOES = {
   203: 'A empresa ainda não está credenciada para emitir nesta SEFAZ. Peça o credenciamento de NFC-e.',
   209: 'Confira a inscrição estadual da empresa na configuração.',
   213: 'O certificado precisa ser do mesmo CNPJ (mesma raiz) da empresa.',

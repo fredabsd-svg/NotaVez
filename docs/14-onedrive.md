@@ -7,7 +7,7 @@ nova de **todas as empresas** da conta:
 Nota Sem Stress/                              (pasta principal; o nome pode ser trocado)
   EMPRESA EXEMPLO LTDA - 11222333000181/      (uma pasta por empresa: razão social e CNPJ)
     NF-e Entrada/2026-12/                     NF-e recebidas: XML e DANFE (o DANFE só da NF-e completa)
-    NF-e Saída/2026-12/                       quando a emissão de NF-e estiver no app
+    NF-e Saída/2026-12/                       NF-e emitidas pelo app (inclusive as de entrada própria, na devolução de venda)
     NFS-e Prestadas/2026-12/                  NFS-e emitidas: XML e DANFSe
     NFS-e Tomadas/2026-12/                    NFS-e recebidas: XML e DANFSe
     NFC-e Emitidas/2026-12/                   vendas ao consumidor: XML e DANFE
@@ -25,7 +25,7 @@ Nota Sem Stress/                              (pasta principal; o nome pode ser 
 - **Sem duplicar:** cada arquivo é gravado com "substituir". O app guarda o que já copiou; rodar de novo não reenvia.
 - **Mudou, vai de novo:** NFS-e cancelada depois da cópia volta com a marca CANCELADA no PDF; NF-e de entrada que só
   tinha o resumo é copiada de novo quando chega a completa (com o DANFE); NFS-e importada que depois foi conferida com a
-  Receita também. NFC-e, CT-e e NFCom canceladas voltam com a marca no PDF e o XML do evento ao lado. NF-e de entrada cancelada pelo emitente é copiada de novo, junto com um arquivo com
+  Receita também. NF-e, NFC-e, CT-e e NFCom canceladas voltam com a marca no PDF e o XML do evento ao lado; a carta de correção da NF-e também. NF-e de entrada cancelada pelo emitente é copiada de novo, junto com um arquivo com
   `CANCELADA` no nome (o XML do evento; sem ele, um aviso em texto). O arquivo antigo fica, porque o app não apaga.
 - **Um arquivo não trava os outros:** o XML vai primeiro. O que falhar (ex.: DANFE com a ACBr fora do ar, nas empresas que buscam por ela) é tentado de novo
   com espera cada vez maior, até uma vez por dia, sempre depois das notas que nunca falharam, e a tela mostra quantos

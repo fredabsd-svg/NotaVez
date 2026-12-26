@@ -788,6 +788,8 @@ export async function tela({ id }, query = {}) {
     // "Salvo" no alto: no rodapé ele cobria o campo de descrição.
     abertura: { tipo: 'trabalho', frase: salvoSozinho, acoes: [status], classe: 'abertura-nota abertura-nova' },
     node: h('div', { class: 'nova' },
+      // Aqui é a nota de serviço; quem veio atrás da de produto acha o caminho.
+      !dados.nota && !dados.meta?.clonadaDe ? h('p', { class: 'suave' }, 'Esta é a nota de serviço (NFS-e). ', h('a', { href: '#/sefaz' }, 'Vai vender produto? Emita NF-e ou NFC-e')) : null,
       rejeitada,
       dados.conflito ? h('div', { class: 'cartao cartao-alerta', role: 'alert' },
         h('h2', {}, 'Rascunho alterado em outro aparelho'),

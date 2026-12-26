@@ -1,4 +1,4 @@
-// Emissão direta na SEFAZ (NFC-e, CT-e, NFCom). As mesmas regras de ouro da NFS-e:
+// Emissão direta na SEFAZ (NF-e, NFC-e, CT-e, NFCom). As mesmas regras de ouro da NFS-e:
 //  1. Só é "emitida" com o protocolo de autorização devolvido pela SEFAZ.
 //  2. O XML assinado e a chave são gravados ANTES do envio. Sem resposta clara, a nota fica "pendente" e a chave é consultada
 //     antes de qualquer reenvio.
@@ -32,10 +32,11 @@ const EM_PROCESSAMENTO = new Set([103, 105]);
 const PARADA = new Set([108, 109, 999]);
 const CANCELAMENTO_FEITO = new Set([101, 135, 136, 155, 573, 631]); // 573 e 631: já registrado antes
 const FIM = FIM_REGRAS_2026.split('-').reverse().join('/');
-const ORDEM = ['65', '57', '62'];
+const ORDEM = ['55', '65', '57', '62'];
 const SO_TESTES = 'A produção não está liberada neste servidor: aqui só saem notas de teste.';
 const REGIMES = { 1: 'Simples Nacional', 2: 'Simples Nacional, acima do sublimite', 3: 'Regime normal (Lucro Presumido ou Real)', 4: 'MEI' };
 const JUSTIFICATIVA = [15, 255];
+const CORRECAO = [15, 1000];
 const limpo = (v, n = 60) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const digitos = (v) => String(v ?? '').replace(/\D/g, '');
 
@@ -157,6 +158,7 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
     if (!l?.ativa) throw new ErroApp(409, `Ligue a emissão de ${m.nome} desta empresa antes de continuar.`, { codigo: 'DFE_DESLIGADO' });
     return { ativa: true, ambiente: l.ambiente, serie: l.serie, dados: l.dados_cifrados ? decifrarJson(l.dados_cifrados) : {} };
   }
+  const correcoesDe = (d) => (d.correcoes_cifrado ? decifrarJson(d.correcoes_cifrado) : []);
   const cancelamentoDe = (d) => (d.cancelamento_cifrado ? decifrarJson(d.cancelamento_cifrado) : null);
   function publico(d, { completo = false } = {}) {
     const m = modeloDe(d.modelo);
@@ -165,6 +167,7 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
       id: d.id, modelo: d.modelo, nome: m?.nome ?? d.modelo, ambiente: d.ambiente, situacao: d.situacao, serie: d.serie, numero: d.numero, valor: d.valor, emitidoEm: d.emitido_em, autorizadoEm: d.autorizado_em,
       destinatario: d.destinatario_cifrado ? decifrarJson(d.destinatario_cifrado) : null, criadoEm: d.criado_em, atualizadoEm: d.atualizado_em, versao: d.versao,
       erros: d.erros_json ? JSON.parse(d.erros_json) : [], cancelamento: canc ? { situacao: canc.situacao, em: canc.em ?? null, motivo: canc.motivo ?? null, protocolo: canc.protocolo ?? null, justificativa: canc.justificativa } : null,
+      correcoes: correcoesDe(d).map(({ xml, ...c }) => c), podeCorrigir: d.situacao === 'emitida' && !!m?.pedidoCorrecao,
       ...(completo ? { rascunho: decifrarJson(d.rascunho_cifrado), chaveAcesso: d.chave_cifrada ? decifrar(d.chave_cifrada) : null, protocolo: d.protocolo, enviadoEm: d.enviado_em, tentativas: d.tentativas,
         limiteCancelamento: d.situacao === 'emitida' ? m?.limiteCancelamento?.(d.autorizado_em)?.toISOString?.() ?? null : null, temXml: !!(d.xml_autorizado_cifrado || d.xml_cifrado) } : {}),
     };
@@ -446,6 +449,59 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
     });
   }
 
+  // ------------------------------------------------------------------ carta de correção
+  // Cada carta tem um número (1 a 20) e a mais nova substitui as anteriores. Sem resposta, o próximo pedido repete o mesmo número
+  // e o mesmo texto: se já estava registrada, a SEFAZ responde que é repetida, e ela passa a valer aqui também.
+  async function corrigir(usuarioId, prestador, id, { texto: entrada, confirmado = false } = {}) {
+    if (confirmado !== true) throw invalido('Confirme a carta de correção.');
+    const d = await docOuErro(prestador, id);
+    const m = modeloOuErro(d.modelo);
+    if (!m.pedidoCorrecao) throw invalido(`A ${m.nome} não tem carta de correção.`);
+    if (d.situacao !== 'emitida') throw new ErroApp(409, 'Só notas emitidas podem ter carta de correção.');
+    const lista = correcoesDe(d);
+    const incerta = lista.find((c) => c.situacao === 'incerta');
+    const ocupada = lista.find((c) => c.situacao === 'enviando' && Date.now() - Date.parse(c.pedidoEm) < PROCESSAMENTO_MS);
+    if (ocupada) throw new ErroApp(409, 'Uma carta de correção desta nota já está sendo enviada.');
+    const presa = incerta ?? lista.find((c) => c.situacao === 'enviando'); // interrompida no meio: também não se sabe
+    const texto = presa ? presa.texto : limpo(entrada, CORRECAO[1] + 1);
+    if (texto.length < CORRECAO[0] || texto.length > CORRECAO[1]) throw invalido(`Escreva a correção, de ${CORRECAO[0]} a ${CORRECAO[1]} letras.`, { texto: `De ${CORRECAO[0]} a ${CORRECAO[1]} caracteres.` });
+    if (/[^\x20-\xFF]/.test(texto)) throw invalido('A correção tem um sinal que a SEFAZ não aceita (como emoji).', { texto: 'Use só letras, números e pontuação comum.' });
+    const registradas = lista.filter((c) => c.situacao === 'registrada');
+    const sequencia = presa?.sequencia ?? registradas.length + 1;
+    if (sequencia > m.maximoCorrecoes) throw new ErroApp(409, `A nota já tem o máximo de ${m.maximoCorrecoes} cartas de correção.`);
+    const gravar = (c) => { const nova = [...registradas, c]; return db.run('UPDATE dfe_documentos SET correcoes_cifrado = ?, correcoes = ?, atualizado_em = ? WHERE id = ?', cifrar(nova), nova.filter((x) => x.situacao === 'registrada').length, agora(), id); };
+    return comConexao(prestador, async (sessao) => {
+      const emitente = await emitenteDe(prestador);
+      const chave = decifrar(d.chave_cifrada); const uf = siglaUf(emitente.endereco.municipioIbge);
+      const ctx = { prestador, emitente, ambiente: d.ambiente, uf, cUF: chave.slice(0, 2), chave, em: relogio(), emissao: dataHoraNaUf(uf, relogio()) };
+      const base = { sequencia, texto, pedidoEm: agora() };
+      const minha = await db.run("UPDATE dfe_documentos SET correcoes_cifrado = ?, versao = versao + 1, atualizado_em = ? WHERE id = ? AND situacao = 'emitida' AND versao = ?", cifrar([...registradas, { ...base, situacao: 'enviando' }]), agora(), id, d.versao);
+      if (!minha.changes) throw new ErroApp(409, 'Esta nota foi alterada em outra aba. Recarregue e tente de novo.');
+      await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'dfe.correcao_pedida', entidade: 'dfe', entidadeId: id, detalhes: { sequencia } });
+      let r; let pedido;
+      try {
+        pedido = m.pedidoCorrecao({ chave, sequencia, texto }, ctx, (xml, elemento) => assinarElementoSefaz(xml, elemento, sessao.info));
+        r = await enviar(sessao, m, ctx, pedido);
+      } catch (e) { await gravar(presa ? { ...base, situacao: 'incerta' } : { ...base, situacao: 'recusada', motivo: 'Nada foi enviado.' }); throw e; }
+      if (r.naoChegou) {
+        await gravar(presa ? { ...base, situacao: 'incerta' } : { ...base, situacao: 'recusada', motivo: 'Não foi possível conectar à SEFAZ. Nada foi enviado.' });
+        throw new ErroApp(503, 'Não foi possível conectar à SEFAZ. Nada foi enviado: tente de novo em alguns minutos.', { codigo: 'SEFAZ_SEM_CONEXAO' });
+      }
+      const x = r.erro ? null : m.lerEvento(r.texto);
+      if (!x) {
+        await gravar({ ...base, situacao: 'incerta', motivo: 'A SEFAZ não respondeu.' });
+        throw new ErroApp(503, 'A SEFAZ não respondeu a tempo. A carta pode ter sido registrada: repita o pedido em alguns minutos para conferir.', { codigo: 'SEFAZ_INCERTO' });
+      }
+      if (![135, 136].includes(x.cStat) && !(x.cStat === 573 && presa)) {
+        await gravar({ ...base, situacao: 'recusada', motivo: limpo(x.motivo, 500), cStat: x.cStat });
+        throw new ErroApp(422, `A SEFAZ recusou a carta de correção: ${limpo(x.motivo, 500)} (código ${x.cStat}).${m.explicar?.(x.cStat) ? ` ${m.explicar(x.cStat)}` : ''}`, { codigo: 'SEFAZ_RECUSOU' });
+      }
+      await gravar({ ...base, situacao: 'registrada', protocolo: x.protocolo, em: x.em ? new Date(x.em).toISOString() : agora(), xml: m.juntarEvento(pedido.xmlEvento, x.xml) });
+      await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'dfe.corrigido', entidade: 'dfe', entidadeId: id, detalhes: { sequencia, cStat: x.cStat } });
+      return publico(await linhaDoc(prestador.id, id), { completo: true });
+    });
+  }
+
   // ------------------------------------------------------------------ lista e arquivos
   const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   async function listar(prestador, { modelo = null, situacao = null, mes = null, busca = '', pagina = 1, porPagina = 50 } = {}) {
@@ -469,10 +525,12 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
     return { documentos: docs.slice((pag - 1) * tam, pag * tam), total: docs.length, totalEmitido: (soma / 100).toFixed(2), pagina: pag, porPagina: tam };
   }
   const detalhe = async (prestador, id) => publico(await docOuErro(prestador, id), { completo: true });
-  async function xml(prestador, id, { evento = false } = {}) {
+  // `evento`: o do cancelamento. `correcao`: o número da carta de correção.
+  async function xml(prestador, id, { evento = false, correcao = null } = {}) {
     const d = await docOuErro(prestador, id);
     const chave = d.chave_cifrada ? decifrar(d.chave_cifrada) : d.id;
     const nome = modeloDe(d.modelo)?.nome.replace(/\W/g, '') ?? 'DFe';
+    if (correcao !== null) { const c = correcoesDe(d).find((k) => k.sequencia === Number(correcao) && k.xml); if (!c) throw naoEncontrado('Carta de correção'); return { nome: `${nome}-${chave}-correcao-${c.sequencia}.xml`, xml: c.xml }; }
     if (evento) { const c = cancelamentoDe(d); if (!c?.xml) throw naoEncontrado('Documento'); return { nome: `${nome}-${chave}-cancelamento.xml`, xml: c.xml }; }
     if (!d.xml_autorizado_cifrado) throw new ErroApp(409, 'O XML fica disponível depois que a SEFAZ autoriza a nota.');
     return { nome: `${nome}-${chave}.xml`, xml: decifrar(d.xml_autorizado_cifrado) };
@@ -488,7 +546,9 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
 
   // ------------------------------------------------------------------ produtos
   const produtoPublico = (l) => ({ id: l.id, modelo: l.modelo, codigo: l.codigo, ...decifrarJson(l.dados_cifrados) });
-  const listarProdutos = async (prestador, modelo) => (await db.all('SELECT * FROM dfe_produtos WHERE prestador_id = ? AND modelo = ? ORDER BY usado_em DESC NULLS LAST, codigo', prestador.id, String(modelo))).map(produtoPublico);
+  // A NF-e e a NFC-e usam o mesmo cadastro.
+  const donoDosProdutos = (modelo) => modeloDe(String(modelo))?.catalogo ?? String(modelo);
+  const listarProdutos = async (prestador, modelo) => (await db.all('SELECT * FROM dfe_produtos WHERE prestador_id = ? AND modelo = ? ORDER BY usado_em DESC NULLS LAST, codigo', prestador.id, donoDosProdutos(modelo))).map(produtoPublico);
   async function salvarProduto(prestador, modelo, id, entrada) {
     const m = modeloOuErro(modelo);
     if (!m.normalizarProduto) throw naoEncontrado('Cadastro de produtos');
@@ -498,16 +558,16 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
     const { codigo, ...dados } = p;
     try {
       if (id) {
-        const r = await db.run('UPDATE dfe_produtos SET codigo = ?, dados_cifrados = ?, atualizado_em = ? WHERE id = ? AND prestador_id = ? AND modelo = ?', codigo, cifrar(dados), agora(), id, prestador.id, m.codigo);
+        const r = await db.run('UPDATE dfe_produtos SET codigo = ?, dados_cifrados = ?, atualizado_em = ? WHERE id = ? AND prestador_id = ? AND modelo = ?', codigo, cifrar(dados), agora(), id, prestador.id, donoDosProdutos(modelo));
         if (!r.changes) throw naoEncontrado('Produto');
       } else {
         id = novoId();
-        await db.run('INSERT INTO dfe_produtos (id, prestador_id, modelo, codigo, dados_cifrados, criado_em, atualizado_em) VALUES (?,?,?,?,?,?,?)', id, prestador.id, m.codigo, codigo, cifrar(dados), agora(), agora());
+        await db.run('INSERT INTO dfe_produtos (id, prestador_id, modelo, codigo, dados_cifrados, criado_em, atualizado_em) VALUES (?,?,?,?,?,?,?)', id, prestador.id, donoDosProdutos(modelo), codigo, cifrar(dados), agora(), agora());
       }
     } catch (e) { if (e.code === '23505') throw new ErroApp(409, `Já existe um produto com o código ${codigo}.`, { erros: [{ campo: 'codigo', mensagem: 'Código já usado.' }] }); throw e; }
     return produtoPublico(await db.get('SELECT * FROM dfe_produtos WHERE id = ?', id));
   }
   const removerProduto = (prestador, id) => db.run('DELETE FROM dfe_produtos WHERE id = ? AND prestador_id = ?', id, prestador.id);
 
-  return { configuracoes, sugerirEmitente, configurar, criar, salvar, clonar, excluir, revisar, emitir, verificar, verificarPendentes, cancelar, listar, detalhe, xml, pdf, emAberto, listarProdutos, salvarProduto, removerProduto };
+  return { configuracoes, sugerirEmitente, configurar, criar, salvar, clonar, excluir, revisar, emitir, verificar, verificarPendentes, cancelar, corrigir, listar, detalhe, xml, pdf, emAberto, listarProdutos, salvarProduto, removerProduto };
 }

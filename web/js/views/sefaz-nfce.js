@@ -13,34 +13,40 @@ const IBS = [['000', '000 - Tributação integral'], ['200', '200 - Alíquota re
 const CFOPS = [['', 'Automático (5102, ou 5405 com substituição tributária)'], ['5101', '5101 - Produção própria'], ['5102', '5102 - Revenda'], ['5103', '5103 - Produção própria, fora da loja'],
   ['5104', '5104 - Revenda fora da loja'], ['5115', '5115 - Venda de consignação'], ['5405', '5405 - Revenda com substituição tributária']];
 const escolher = (lista) => [['', 'Escolha'], ...lista];
-const simples = (crt) => crt === '1' || crt === '4';
-const nomeDe = (lista, v) => lista.find(([c]) => c === v)?.[1] ?? v;
+export const simples = (crt) => crt === '1' || crt === '4';
+export const nomeDe = (lista, v) => lista.find(([c]) => c === v)?.[1] ?? v;
 
 // Quantidade e alíquota como a pessoa digita ("0,350") para o servidor ("0.350").
 const numero = (v) => { const t = String(v ?? '').trim(); return t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t; };
-const comVirgula = (v) => String(v ?? '').replace('.', ',');
+export const comVirgula = (v) => String(v ?? '').replace('.', ',');
 // Contas da tela em centavos, iguais às do servidor (que é quem vale).
-const centavos = (v) => Math.round(Number(v || 0) * 100) || 0;
-const valorDoItem = (i) => Math.round((Math.round(Number(i.quantidade || 0) * 10_000) * centavos(i.preco)) / 10_000) || 0;
+export const centavos = (v) => Math.round(Number(v || 0) * 100) || 0;
+export const valorDoItem = (i) => Math.round((Math.round(Number(i.quantidade || 0) * 10_000) * centavos(i.preco)) / 10_000) || 0;
 const totalDe = (r) => r.itens.reduce((s, i) => s + valorDoItem(i) - centavos(i.desconto), 0) + (r.entrega ? centavos(r.frete) : 0);
-const dinheiro = (c) => moeda(c / 100);
+export const dinheiro = (c) => moeda(c / 100);
 const cfopDe = (i) => i.cfop || (i.csosn === '500' || i.cst === '60' ? '5405' : '5102');
 
 // Campo ligado a um objeto do rascunho: o que se digita já vai para ele, no formato do servidor.
-function ligado(objeto, nome, props, { converter = (v) => v, mostrar = (v) => v ?? '', aoMudar }) {
+export function ligado(objeto, nome, props, { converter = (v) => v, mostrar = (v) => v ?? '', aoMudar }) {
   const c = campo({ ...props, valor: mostrar(objeto[nome]) });
   const gravar = () => { objeto[nome] = converter(c.entrada.value); c.erro(''); aoMudar(); };
   c.entrada.addEventListener(props.opcoes ? 'change' : 'input', gravar);
   return c;
 }
 // Funções, e não referências: sefaz.js e este arquivo se importam um ao outro.
-const emDinheiro = { converter: (v) => decimalDigitado(v), mostrar: (v) => paraDigitar(v) };
-const emNumero = { converter: numero, mostrar: comVirgula };
-const curto = (max, extra = {}) => ({ maxlength: max, autocomplete: 'off', ...extra });
-const decimal = { inputmode: 'decimal' };
+export const emDinheiro = { converter: (v) => decimalDigitado(v), mostrar: (v) => paraDigitar(v) };
+export const emNumero = { converter: numero, mostrar: comVirgula };
+export const curto = (max, extra = {}) => ({ maxlength: max, autocomplete: 'off', ...extra });
+export const decimal = { inputmode: 'decimal' };
 
-// Dados da mercadoria e tributação, iguais no produto e no item avulso. Devolve { nos, campos }.
-function mercadoria(o, crt, aoMudar) {
+// O que só a NF-e aceita. O CFOP dela sai do destino e da operação; aqui só se diz se a empresa revende ou fabrica.
+const ORIGEM_DA_VENDA = [['', 'Comprado para revenda'], ['5101', 'Fabricado pela empresa'], ['5102', 'Comprado para revenda (5102)'], ['5103', 'Fabricado, vendido fora da loja'], ['5104', 'Revenda fora da loja'], ['5115', 'Consignação'], ['5405', 'Revenda com substituição tributária']];
+const CSOSN_NFE = [CSOSN[0], ['101', '101 - Tributada pelo Simples, com crédito'], ...CSOSN.slice(1), ['900', '900 - Outros (ex.: devolução com destaque)']];
+const CST_NFE = [...CST.slice(0, 4), ['50', '50 - Suspensão'], ['51', '51 - Diferimento'], CST[4], ['90', '90 - Outras']];
+const PIS_ENTRADA = [['50', '50 - Entrada com direito a crédito'], ['70', '70 - Entrada sem direito a crédito'], ['98', '98 - Outras entradas'], ['99', '99 - Outras']];
+
+// Dados da mercadoria e tributação, iguais no produto e no item avulso. Devolve { nos, campos }. `nfe`: listas da NF-e.
+export function mercadoria(o, crt, aoMudar, { nfe = false, entrada = false } = {}) {
   const op = { aoMudar };
   const c = {};
   const novo = (nome, props, extra = {}) => (c[nome] = ligado(o, nome, props, { ...op, ...extra }));
@@ -53,19 +59,24 @@ function mercadoria(o, crt, aoMudar) {
   novo('origem', { rotulo: 'Origem da mercadoria', opcoes: ORIGENS });
   const nos = [h('div', { class: 'linha' }, c.ncm, c.unidade), h('div', { class: 'linha' }, c.codigo, c.gtin), h('div', { class: 'linha' }, c.cest, c.origem)];
   if (simples(crt)) {
-    const lista = crt === '4' ? CSOSN.filter(([v]) => v === '102' || v === '300') : CSOSN;
+    const lista = nfe ? CSOSN_NFE : crt === '4' ? CSOSN.filter(([v]) => v === '102' || v === '300') : CSOSN;
     nos.push(novo('csosn', { rotulo: 'Situação do ICMS (CSOSN)', ajuda: '102 é o mais comum no comércio; 500 quando o ICMS já veio pago na compra. O contador confirma.', opcoes: escolher(lista) }));
+    if (nfe) {
+      const destaque = h('div', { class: 'linha' }, novo('aliquota', { rotulo: 'ICMS destacado (%)', ajuda: 'Só no 900. Na devolução, o da nota de origem.', atributos: curto(7, decimal) }, emNumero), novo('reducao', { rotulo: 'Redução da base (%)', atributos: curto(7, decimal) }, emNumero));
+      const mostrar = () => { destaque.hidden = o.csosn !== '900'; };
+      c.csosn.entrada.addEventListener('change', mostrar); mostrar(); nos.push(destaque);
+    }
   } else {
-    nos.push(novo('cst', { rotulo: 'Situação do ICMS (CST)', ajuda: 'O contador confirma, produto a produto.', opcoes: escolher(CST) }));
-    const aliquota = novo('aliquota', { rotulo: 'Alíquota do ICMS (%)', ajuda: 'A do estado para este produto.', atributos: curto(7, decimal) }, emNumero);
+    nos.push(novo('cst', { rotulo: 'Situação do ICMS (CST)', ajuda: 'O contador confirma, produto a produto.', opcoes: escolher(nfe ? CST_NFE : CST) }));
+    const aliquota = novo('aliquota', { rotulo: 'Alíquota do ICMS (%)', ajuda: nfe ? 'A de dentro do estado. Para fora, o app usa a da lei.' : 'A do estado para este produto.', atributos: curto(7, decimal) }, emNumero);
     const reducao = novo('reducao', { rotulo: 'Redução da base (%)', atributos: curto(7, decimal) }, emNumero);
-    const mostrar = () => { aliquota.hidden = o.cst !== '00' && o.cst !== '20'; reducao.hidden = o.cst !== '20'; };
+    const mostrar = () => { aliquota.hidden = !['00', '20', '90'].includes(o.cst); reducao.hidden = o.cst !== '20' && o.cst !== '90'; };
     c.cst.entrada.addEventListener('change', mostrar); mostrar();
     nos.push(h('div', { class: 'linha' }, aliquota, reducao));
     for (const [sigla, nome] of [['pis', 'PIS'], ['cofins', 'Cofins']]) {
       nos.push(h('div', { class: 'linha' },
-        novo(`${sigla}Cst`, { rotulo: `${nome}: situação (CST)`, opcoes: escolher(PIS) }),
-        novo(`${sigla}Aliquota`, { rotulo: `${nome}: alíquota (%)`, ajuda: 'Só em 01, 49 e 99.', atributos: curto(7, decimal) }, emNumero)));
+        novo(`${sigla}Cst`, { rotulo: `${nome}: situação (CST)`, opcoes: escolher(entrada ? PIS_ENTRADA : PIS) }),
+        novo(`${sigla}Aliquota`, { rotulo: `${nome}: alíquota (%)`, ajuda: entrada ? 'Pode ser zero.' : 'Só em 01, 49 e 99.', atributos: curto(7, decimal) }, emNumero)));
     }
   }
   if (crt === '3') {
@@ -74,7 +85,7 @@ function mercadoria(o, crt, aoMudar) {
         novo('cClassTrib', { rotulo: 'Classificação (cClassTrib)', ajuda: '6 números que começam pelo CST.', atributos: curto(6, { inputmode: 'numeric' }) }),
         novo('ibsReducao', { rotulo: 'Redução do IBS/CBS (%)', ajuda: 'Só no CST 200.', atributos: curto(7, decimal) }, emNumero)));
   }
-  nos.push(novo('cfop', { rotulo: 'CFOP', opcoes: CFOPS }));
+  nos.push(novo('cfop', nfe ? { rotulo: 'Este produto é', opcoes: ORIGEM_DA_VENDA } : { rotulo: 'CFOP', opcoes: CFOPS }));
   return { nos, campos: c };
 }
 

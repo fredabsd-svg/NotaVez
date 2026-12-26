@@ -303,7 +303,9 @@ export async function tela() {
         h('section', { class: 'folha ini-apoio', 'aria-label': 'Emitido e atalhos' },
           emitido(dados),
           dados.emitidas && pn?.limiteAnual && p.opSimpNac === '2' ? cartaoLimite(pn) : null,
-          h('ul', { class: 'folha-parte atalhos' }, h('li', {}, h('a', { class: 'item item-seta', href: '#/perfil' }, icone(ICONES.ajustes),
+          h('ul', { class: 'folha-parte atalhos' }, h('li', {}, h('a', { class: 'item item-seta', href: '#/sefaz' }, icone(ICONES.documento),
+            h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, 'Nota de produto (NF-e)'), h('div', { class: 'item-sub' }, 'Também NFC-e, CT-e e NFCom')))),
+          h('li', {}, h('a', { class: 'item item-seta', href: '#/perfil' }, icone(ICONES.ajustes),
             h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, 'Dados da empresa'), h('div', { class: 'item-sub' }, 'Regime, certificado e endereço')))))),
         contaNoPe())),
   };

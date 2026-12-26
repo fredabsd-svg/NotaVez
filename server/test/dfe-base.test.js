@@ -1,4 +1,4 @@
-// O que é comum a NFC-e, CT-e e NFCom: isolamento entre contas, backup e restauração, exclusão, protocolo no XML certo e o que
+// O que é comum a NF-e, NFC-e, CT-e e NFCom: isolamento entre contas, backup e restauração, exclusão, protocolo no XML certo e o que
 // acontece quando a SEFAZ autoriza uma nota que parecia não ter chegado. SEFAZ simulada; nada vai à de verdade.
 process.env.NODE_ENV = 'test';
 
@@ -49,12 +49,12 @@ async function conta() {
 }
 const envios = (chave) => sefaz.estado.pedidos.filter((p) => p.servico === 'autorizacao' && p.chave === chave).length;
 
-test('os três modelos estão ligados à base, e a revisão mostra o que o app calculou', async () => {
-  assert.deepEqual(Object.keys(MODELOS).sort(), ['57', '62', '65']);
+test('os quatro modelos estão ligados à base, e a revisão mostra o que o app calculou', async () => {
+  assert.deepEqual(Object.keys(MODELOS).sort(), ['55', '57', '62', '65']);
   for (const m of Object.values(MODELOS)) for (const f of ['normalizar', 'validar', 'validarConfig', 'resumo', 'previa', 'montar', 'pedidoAutorizacao', 'pedidoConsulta', 'pedidoCancelamento', 'lerAutorizacao', 'lerConsulta', 'lerEvento', 'juntar', 'pdf']) assert.equal(typeof m[f], 'function', `${m.nome}.${f}`);
   const e = await conta();
   const c = await e.ok('GET', '/api/dfe/configuracao');
-  assert.deepEqual(c.modelos.map((m) => m.nome), ['NFC-e', 'CT-e', 'NFCom']);
+  assert.deepEqual(c.modelos.map((m) => m.nome), ['NF-e', 'NFC-e', 'CT-e', 'NFCom']);
   const d = await e.criar();
   const r = await e.ok('GET', `/api/dfe/documentos/${d.id}/revisao`);
   assert.deepEqual(r.erros, []);
@@ -145,7 +145,7 @@ test('backup: leva configuração, notas e produtos; restaurar não desfaz nota 
   assert.equal(depois.situacao, 'emitida', 'no backup era rascunho; a nota já existe na SEFAZ');
   assert.equal(depois.numero, 2);
   assert.equal((await e.ok('GET', '/api/dfe/produtos/65')).produtos.length, 1);
-  assert.equal((await e.ok('GET', '/api/dfe/configuracao')).modelos[0].ativa, true);
+  assert.equal((await e.ok('GET', '/api/dfe/configuracao')).modelos.find((m) => m.modelo === '65').ativa, true);
   assert.equal((await e.emitir((await e.criar()).id)).body.documento.numero, 3);
 });
 
@@ -172,7 +172,7 @@ test('próximo número: respeita quem já emitia em outro sistema e nunca volta'
   assert.equal((await e.emitir((await e.criar()).id)).body.documento.numero, 1500);
   const r = await configurar(1500);
   assert.equal(r.status, 422); assert.equal(r.body.erros[0].campo, 'proximoNumero');
-  assert.equal((await e.ok('GET', '/api/dfe/configuracao')).modelos[0].proximoNumero, 1501);
+  assert.equal((await e.ok('GET', '/api/dfe/configuracao')).modelos.find((m) => m.modelo === '65').proximoNumero, 1501);
 });
 
 test('trocar de testes para produção: a nota de teste recusada larga o número de teste; número de produção nunca vira teste', async () => {

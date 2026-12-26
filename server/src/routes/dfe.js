@@ -1,4 +1,4 @@
-// NFC-e, CT-e e NFCom da empresa ativa: configuração, rascunho, revisão, emissão, cancelamento e arquivos.
+// NF-e, NFC-e, CT-e e NFCom da empresa ativa: configuração, rascunho, revisão, emissão, cancelamento e arquivos.
 import { exigirPrestador } from './perfil.js';
 
 export async function rotasDfe(app) {
@@ -32,8 +32,9 @@ export async function rotasDfe(app) {
     return { documento: await dfe.verificar(p, id(req)) };
   });
   app.post('/documentos/:id/cancelar', async (req) => { const p = exigirPrestador(req); await limites.consumir(`dfe-cancelar:${req.usuario.id}`, 60, 3600_000); return { documento: await dfe.cancelar(req.usuario.id, p, id(req), { justificativa: req.body?.justificativa, confirmado: req.body?.confirmado === true }) }; });
+  app.post('/documentos/:id/corrigir', async (req) => { const p = exigirPrestador(req); await limites.consumir(`dfe-corrigir:${req.usuario.id}`, 60, 3600_000); return { documento: await dfe.corrigir(req.usuario.id, p, id(req), { texto: req.body?.texto, confirmado: req.body?.confirmado === true }) }; });
   app.get('/documentos/:id/xml', async (req, reply) => {
-    const { nome, xml } = await dfe.xml(exigirPrestador(req), id(req), { evento: req.query?.evento === '1' });
+    const { nome, xml } = await dfe.xml(exigirPrestador(req), id(req), { evento: req.query?.evento === '1', correcao: /^\d{1,2}$/.test(req.query?.correcao || '') ? Number(req.query.correcao) : null });
     return reply.header('Content-Type', 'application/xml; charset=utf-8').header('Content-Disposition', `attachment; filename="${nome}"`).send(xml);
   });
   app.get('/documentos/:id/pdf', async (req, reply) => {

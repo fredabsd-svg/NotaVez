@@ -9,8 +9,10 @@ import { buscaRecolhivel, filtrosDaLista, ordemMantida, maisAcoes } from './hist
 import nfce from './sefaz-nfce.js';
 import cte from './sefaz-cte.js';
 import nfcom from './sefaz-nfcom.js';
+import nfe from './sefaz-nfe.js';
 
-const MODELOS = { 65: nfce, 57: cte, 62: nfcom };
+const MODELOS = { 55: nfe, 65: nfce, 57: cte, 62: nfcom };
+const TITULO = 'NF-e e outras notas';
 const FILTROS = [['', 'Todas'], ['emitida', 'Emitidas'], ['rascunho', 'Rascunhos'], ['pendente', 'Sem resposta'], ['rejeitada', 'Recusadas'], ['cancelada', 'Canceladas']];
 // O CT-e é masculino; a NFC-e e a NFCom, femininas.
 const art = (v, a = 'a') => (v.artigo === 'o' ? { a: 'o', A: 'O', Nova: 'Novo', Nenhuma: 'Nenhum', da: 'do', desta: 'deste', esta: 'este', ligada: 'ligado', desligada: 'desligado', outra: 'outro' }[a] : a);
@@ -94,7 +96,7 @@ function apresentacao(config) {
 export async function lista(_, query) {
   const config = await api('GET', '/api/dfe/configuracao');
   const ligados = config.modelos.filter((m) => m.configurada);
-  if (!ligados.length) return { titulo: 'NFC-e, CT-e e NFCom', aba: 'sefaz', voltar: true, node: apresentacao(config) };
+  if (!ligados.length) return { titulo: TITULO, aba: 'sefaz', voltar: true, node: apresentacao(config) };
   const atual = ligados.find((m) => m.modelo === query.modelo) || ligados.find((m) => m.ativa) || ligados[0];
   const vista = MODELOS[atual.modelo];
   const situacao = FILTROS.some(([v]) => v === query.situacao) ? query.situacao : '';
@@ -132,7 +134,7 @@ export async function lista(_, query) {
   const troca = config.modelos.length > 1 ? h('div', { class: 'troca-recebidas', role: 'group', 'aria-label': 'Tipo de nota' },
     config.modelos.map((m) => h('a', { href: m.configurada ? `#/sefaz?modelo=${m.modelo}` : `#/sefaz/configurar/${m.modelo}`, 'aria-current': m.modelo === atual.modelo ? 'page' : null }, m.nome))) : null;
   return {
-    titulo: 'NFC-e, CT-e e NFCom', aba: 'sefaz',
+    titulo: TITULO, aba: 'sefaz',
     abertura: { tipo: 'lista', peca: 'notas', acoes: [atual.ativa ? h('a', { class: 'btn btn-primario', href: `#/sefaz/nova/${atual.modelo}` }, icone(ICONES.mais), `${art(vista, 'Nova')} ${atual.nome}`) : null,
       maisAcoes(vista.produtos ? h('a', { class: 'btn', href: `#/sefaz/produtos/${atual.modelo}` }, vista.produtos) : null, h('a', { class: 'btn', href: `#/sefaz/configurar/${atual.modelo}` }, 'Configuração'))].filter(Boolean) },
     node: h('div', {},
@@ -181,7 +183,7 @@ export async function configurar({ modelo }) {
       if (err instanceof ErroApi && err.dados?.erros) distribuirErros(err.dados.erros, campos, soltos); else { soltos.replaceChildren(err.message); soltos.hidden = false; }
     } finally { botao.disabled = config.pendencias.length > 0; }
   } },
-  folha({ titulo: 'Dados da empresa para a SEFAZ', quieto: 'Valem para NFC-e, CT-e e NFCom' }, h('div', { class: 'folha-corpo' }, nome, fantasia, h('div', { class: 'linha' }, ie, crt), h('div', { class: 'linha' }, fone, im), ...end.nos)),
+  folha({ titulo: 'Dados da empresa para a SEFAZ', quieto: 'Valem para todas as notas desta área' }, h('div', { class: 'folha-corpo' }, nome, fantasia, h('div', { class: 'linha' }, ie, crt), h('div', { class: 'linha' }, fone, im), ...end.nos)),
   proprio.nos?.length ? folha({ titulo: `O que é próprio ${art(vista, 'da')} ${m.nome}` }, h('div', { class: 'folha-corpo' }, proprio.nos)) : null,
   folha({ titulo: 'Ambiente e numeração' }, h('div', { class: 'folha-corpo' }, ambiente, h('div', { class: 'linha' }, serie, proximo))),
   soltos, botao,
@@ -236,6 +238,9 @@ async function editar(d) {
     if (!confirm('Excluir este rascunho?')) return;
     try { clearTimeout(relogio); mudou = false; await api('DELETE', `/api/dfe/documentos/${d.id}`); ir(`/sefaz?modelo=${d.modelo}`, { substituir: true }); } catch (e) { aviso(e.message, 7000); }
   } }, 'Excluir rascunho') : null;
+  // O erro de um campo some assim que a pessoa mexe nele.
+  const limpar = (e) => { for (const c of new Set(Object.values(f.campos()))) if (c?.contains?.(e.target)) c.erro?.(''); };
+  for (const tipo of ['input', 'change']) f.node.addEventListener(tipo, limpar);
   return { titulo: d.numero ? `${vista.nome} nº ${d.numero}` : `${art(vista, 'Nova')} ${vista.nome}`, aba: 'sefaz', voltar: true, tarefa: true, node: h('div', { class: 'formulario-sefaz' },
     d.situacao === 'rejeitada' ? listaErros(d) : null, (d.numero ? d.ambiente : m.ambiente) === 'homologacao' ? alerta('neutro', 'Ambiente de testes: esta nota não terá valor fiscal.') : null,
     f.node, soltos, situacao, h('div', { class: 'acoes-registro' }, revisar, excluir)) };
@@ -308,6 +313,28 @@ function detalhe(d) {
       botaoCancelar.disabled = false; botaoCancelar.textContent = `Cancelar ${art(vista, 'esta')} ${vista.nome}`;
     }
   } }, motivo, h('label', { class: 'caixa', for: 'dfe-cancelar' }, certeza, h('span', {}, 'Entendo que o cancelamento é definitivo.')), botaoCancelar);
+  // Carta de correção (só a NF-e tem).
+  const cartas = d.correcoes || []; const incerta = cartas.find((x) => ['incerta', 'enviando'].includes(x.situacao)); const vale = cartas.filter((x) => x.situacao === 'registrada').at(-1);
+  const correcao = campo({ rotulo: 'O que precisa ser corrigido', area: true, ajuda: 'De 15 a 1.000 letras.', valor: (incerta || vale)?.texto || '', atributos: { maxlength: 1000, rows: 4, readonly: incerta ? true : null } });
+  const certezaCorrecao = h('input', { type: 'checkbox', id: 'dfe-corrigir' });
+  const rotuloCorrecao = incerta ? 'Conferir com a SEFAZ' : 'Enviar carta de correção';
+  const botaoCorrecao = h('button', { class: 'btn btn-primario', type: 'submit' }, rotuloCorrecao);
+  const formCorrecao = h('form', { novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    if (correcao.entrada.value.trim().length < 15) { correcao.erro('Escreva a correção, com pelo menos 15 letras.'); correcao.entrada.focus(); return; }
+    if (!certezaCorrecao.checked) { aviso('Marque a confirmação para enviar.'); certezaCorrecao.focus(); return; }
+    botaoCorrecao.disabled = true; botaoCorrecao.textContent = 'Enviando à SEFAZ…'; correcao.erro('');
+    try { await api('POST', `/api/dfe/documentos/${d.id}/corrigir`, { texto: correcao.entrada.value.trim(), confirmado: true }); aviso('Carta de correção registrada na SEFAZ.', 6000); reabrir(); } catch (err) {
+      if (err.dados?.campos?.texto) correcao.erro(err.dados.campos.texto); else aviso(err.message, 9000);
+      if (err.dados?.codigo === 'SEFAZ_INCERTO') { reabrir(); return; }
+      botaoCorrecao.disabled = false; botaoCorrecao.textContent = rotuloCorrecao;
+    }
+  } }, h('p', { class: 'suave' }, vista.correcao || ''), incerta ? alerta('atencao', 'A última carta ficou sem resposta e pode ter sido registrada. Confira antes de escrever outra.') : null, correcao,
+  h('label', { class: 'caixa', for: 'dfe-corrigir' }, certezaCorrecao, h('span', {}, 'Conferi: não muda valor, quantidade, imposto, data nem o cliente.')), botaoCorrecao);
+  const ultima = cartas.at(-1);
+  const folhaCorrecoes = cartas.length ? folha({ titulo: 'Cartas de correção', quieto: 'Vale a mais nova' }, h('div', { class: 'folha-corpo' }, ultima.situacao === 'recusada' ? alerta('erro', `A última carta não foi aceita: ${ultima.motivo || 'sem detalhe'}`) : null,
+    h('ul', { class: 'lista-simples resumo-cartas' }, cartas.filter((x) => x.situacao === 'registrada').reverse().map((x) => h('li', {}, h('strong', {}, `Carta ${x.sequencia}`), h('span', { class: 'nota-sub' }, `${dataHora(x.em)}${x.protocolo ? ` · protocolo ${x.protocolo}` : ''}`), h('p', {}, x.texto),
+      h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', 'aria-label': `Baixar o XML da carta ${x.sequencia}`, onclick: () => abrirArquivo(`/api/dfe/documentos/${d.id}/xml?correcao=${x.sequencia}`, 'correcao.xml') }, 'Baixar XML')))))) : null;
   const limite = d.limiteCancelamento ? new Date(d.limiteCancelamento) : null;
   const arquivos = d.situacao === 'emitida' || d.situacao === 'cancelada' ? folha({ titulo: 'Arquivos' }, h('div', { class: 'folha-corpo acoes-registro' },
     h('button', { class: `btn${d.situacao === 'emitida' ? ' btn-primario' : ''}`, type: 'button', onclick: () => abrirArquivo(`/api/dfe/documentos/${d.id}/pdf`, 'nota.pdf', { abrir: true }) }, icone(ICONES.documento), vista.verPdf),
@@ -328,9 +355,10 @@ function detalhe(d) {
           c?.situacao === 'registrado' ? par('Cancelada em', `${dataHora(c.em)}${c.protocolo ? ` · protocolo ${c.protocolo}` : ''}`) : null, c?.situacao === 'registrado' ? par('Motivo', c.justificativa) : null,
           d.chaveAcesso ? h('div', { class: 'largo' }, h('dt', {}, 'Chave de acesso'), h('dd', {}, h('span', { class: 'chave' }, chaveFormatada(d.chaveAcesso)), h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: (e) => copiarTexto(d.chaveAcesso, e.currentTarget) }, icone(ICONES.copiar), 'Copiar chave'))) : null))),
     h('div', { class: 'coluna coluna-apoio' }, pendente ? verificar : null, arquivos,
+      d.podeCorrigir ? h('details', { class: 'folha', open: !!incerta }, h('summary', {}, vale ? 'Nova carta de correção' : 'Carta de correção'), h('div', { class: 'folha-corpo' }, formCorrecao)) : null,
       d.situacao === 'emitida' ? h('details', { class: 'folha', open: c?.situacao === 'incerto' }, h('summary', {}, 'Cancelar esta nota'), h('div', { class: 'folha-corpo' },
         limite ? h('p', { class: 'suave' }, limite > new Date() ? `Prazo normal: até ${dataHora(d.limiteCancelamento)}.` : `O prazo normal terminou em ${dataHora(d.limiteCancelamento)}. A SEFAZ pode recusar.`) : null, h('p', { class: 'suave' }, vista.sobreCancelar), formCancelar)) : null),
-    h('div', { class: 'coluna' }, folha({ titulo: 'O que foi enviado' }, h('div', { class: 'folha-corpo resumo-sefaz' }, vista.resumo(d.rascunho)))))) };
+    h('div', { class: 'coluna' }, folhaCorrecoes, folha({ titulo: 'O que foi enviado' }, h('div', { class: 'folha-corpo resumo-sefaz' }, vista.resumo(d.rascunho)))))) };
 }
 
 // ----------------------------------------------------------------- produtos
