@@ -1,14 +1,14 @@
-import { h, campo, aviso, dataHora } from '../ui.js';
+import { h, anexar, campo, aviso, dataHora, folha } from '../ui.js';
 import { api } from '../api.js';
 import { sair } from '../app.js';
 import { cartaoCodigoRecuperacao } from './entrar.js';
 
 // Código de recuperação: troca a senha sem e-mail. Gerar um novo invalida o anterior.
 function codigoRecuperacao(conta) {
-  const caixa = h('section', { class: 'cartao', 'aria-labelledby': 'titulo-recuperacao' });
+  const caixa = h('section', { class: 'folha-parte folha-corpo', 'aria-labelledby': 'titulo-recuperacao' });
   const senha = campo({ rotulo: 'Senha atual', tipo: 'password', atributos: { autocomplete: 'current-password' } });
   const botao = h('button', { class: 'btn', type: 'submit' }, conta.temCodigoRecuperacao ? 'Gerar um código novo' : 'Gerar código de recuperação');
-  const form = h('form', { novalidate: true, onsubmit: async (e) => {
+  const form = h('form', { class: 'formulario', novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
     botao.disabled = true;
     try {
@@ -17,7 +17,7 @@ function codigoRecuperacao(conta) {
     } catch (err) { senha.erro(err.message); } finally { botao.disabled = false; }
   } }, senha, botao);
   caixa.append(
-    h('h2', { id: 'titulo-recuperacao', style: 'margin-top:0' }, 'Código de recuperação de senha'),
+    h('h3', { id: 'titulo-recuperacao' }, 'Código de recuperação de senha'),
     h('p', { class: 'suave' }, conta.temCodigoRecuperacao
       ? 'Você já tem um código. Gere outro se perdeu o anterior (o antigo deixa de valer).'
       : 'Você ainda não tem um código. Com ele, você cria uma senha nova em "Esqueci a minha senha" sem precisar de e-mail.'),
@@ -29,14 +29,14 @@ function codigoRecuperacao(conta) {
 function acessoGovbr(conta) {
   if (conta.govbr) {
     if (conta.semSenha || !conta.email) {
-      return h('section', { class: 'cartao cartao-ok' }, h('strong', {}, 'Conta gov.br vinculada'),
+      return h('section', { class: 'folha-parte folha-corpo' }, h('h3', {}, 'Conta gov.br vinculada'),
         h('p', {}, 'Você entra com o botão "Entrar com gov.br".'),
         conta.semSenha && conta.email ? h('p', { class: 'suave' }, 'Esta conta ainda não tem senha. Para criar uma, saia e use "Esqueci a minha senha". Isso desvincula o gov.br: depois, vincule de novo aqui.') : null);
     }
     const senha = campo({ rotulo: 'Senha atual, para desvincular', tipo: 'password', atributos: { autocomplete: 'current-password' } });
-    return h('section', { class: 'cartao cartao-ok' }, h('strong', {}, 'Conta gov.br vinculada'),
+    return h('section', { class: 'folha-parte folha-corpo' }, h('h3', {}, 'Conta gov.br vinculada'),
       h('p', {}, 'Você pode entrar com o botão "Entrar com gov.br".'),
-      h('form', { novalidate: true, onsubmit: async (e) => {
+      h('form', { class: 'formulario', novalidate: true, onsubmit: async (e) => {
         e.preventDefault();
         if (!confirm('Desvincular o gov.br? Você continuará entrando com usuário e senha.')) return;
         try { await api('DELETE', '/api/conta/govbr', { senha: senha.entrada.value }); aviso('gov.br desvinculado.'); location.reload(); } catch (err) { senha.erro(err.message); }
@@ -44,9 +44,9 @@ function acessoGovbr(conta) {
   }
   if (!conta.govbrDisponivel) return null;
   const senha = campo({ rotulo: 'Senha atual, para vincular', tipo: 'password', atributos: { autocomplete: 'current-password' } });
-  return h('section', { class: 'cartao' }, h('strong', {}, 'Entrar também com gov.br'),
+  return h('section', { class: 'folha-parte folha-corpo' }, h('h3', {}, 'Entrar também com gov.br'),
     h('p', {}, 'Vincule sua conta gov.br para entrar sem senha. Se você ainda não tem usuário CPF/CNPJ, o CPF confirmado pelo gov.br passa a ser o seu usuário.'),
-    h('form', { novalidate: true, onsubmit: async (e) => {
+    h('form', { class: 'formulario', novalidate: true, onsubmit: async (e) => {
       e.preventDefault();
       try { location.href = (await api('POST', '/api/conta/govbr/vincular', { senha: senha.entrada.value })).url; } catch (err) { senha.erro(err.message); }
     } }, senha, h('button', { class: 'btn btn-govbr', type: 'submit' }, 'Vincular minha conta ', h('strong', {}, 'gov.br'))));
@@ -54,14 +54,14 @@ function acessoGovbr(conta) {
 
 // Trocar a senha estando logado: as outras sessões caem e o código de recuperação antigo é trocado.
 function trocarSenha(conta) {
-  const caixa = h('section', { class: 'cartao', 'aria-labelledby': 'titulo-senha' });
+  const caixa = h('section', { class: 'folha-parte folha-corpo', 'aria-labelledby': 'titulo-senha' });
   const atual = campo({ rotulo: 'Senha atual', tipo: 'password', atributos: { autocomplete: 'current-password' } });
   const nova = campo({ rotulo: 'Nova senha', ajuda: 'Mínimo de 8 caracteres.', tipo: 'password', atributos: { autocomplete: 'new-password' } });
   const repetir = campo({ rotulo: 'Repita a nova senha', tipo: 'password', atributos: { autocomplete: 'new-password' } });
   const botao = h('button', { class: 'btn', type: 'submit' }, 'Trocar a senha');
-  caixa.append(h('h2', { id: 'titulo-senha', style: 'margin-top:0' }, 'Trocar a senha'),
+  caixa.append(h('h3', { id: 'titulo-senha' }, 'Trocar a senha'),
     h('p', { class: 'suave' }, 'Os outros aparelhos saem da conta. Você recebe um código de recuperação novo, e o antigo deixa de valer.'),
-    h('form', { novalidate: true, onsubmit: async (e) => {
+    h('form', { class: 'formulario', novalidate: true, onsubmit: async (e) => {
       e.preventDefault();
       atual.erro(''); nova.erro(''); repetir.erro('');
       if (nova.entrada.value !== repetir.entrada.value) { repetir.erro('As senhas precisam ser iguais.'); return; }
@@ -78,22 +78,21 @@ function trocarSenha(conta) {
 // Aparelhos com a conta aberta: quando entraram, último uso e como encerrar.
 function sessoesAbertas(sessoes) {
   if (!sessoes) return null;
-  const caixa = h('section', { class: 'cartao', 'aria-labelledby': 'titulo-sessoes' });
   const encerrar = async (url, feito) => {
     try { await api('DELETE', url); aviso(feito); location.reload(); } catch (e) { aviso(e.message, 7000); }
   };
   const outras = sessoes.filter((s) => !s.atual);
-  caixa.append(h('h2', { id: 'titulo-sessoes', style: 'margin-top:0' }, 'Sessões abertas'),
-    h('p', { class: 'suave' }, 'Cada linha é um aparelho ou navegador em que a conta está aberta. Não reconheceu? Encerre e troque a senha. Confira também o gov.br, o e-mail de envio, o OneDrive e o assistente: trocar a senha não mexe neles.'),
-    h('ul', { class: 'sessoes' }, sessoes.map((s) => h('li', {},
-      h('p', {}, h('strong', {}, s.atual ? 'Este aparelho' : 'Outro aparelho ou navegador'), h('br'),
-        `Entrou em ${dataHora(s.criadaEm)}. ${s.ultimoUsoEm ? `Último uso em ${dataHora(s.ultimoUsoEm)}.` : 'Sem registro do último uso.'}`),
-      s.atual ? null : h('button', { class: 'btn btn-pequeno', type: 'button', 'aria-label': `Encerrar a sessão aberta em ${dataHora(s.criadaEm)}`,
-        onclick: () => encerrar(`/api/conta/sessoes/${encodeURIComponent(s.id)}`, 'Sessão encerrada.') }, 'Encerrar')))),
-    outras.length ? h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: () => {
-      if (confirm('Encerrar todas as outras sessões? Elas precisarão entrar de novo.')) encerrar('/api/conta/sessoes', 'Outras sessões encerradas.');
-    } }, 'Encerrar todas as outras') : null);
-  return caixa;
+  return folha({ titulo: 'Sessões abertas' },
+    h('div', { class: 'folha-corpo' },
+      h('p', { class: 'suave' }, 'Cada linha é um aparelho ou navegador em que a conta está aberta. Não reconheceu? Encerre e troque a senha. Confira também o gov.br, o e-mail de envio, o OneDrive e o assistente: trocar a senha não mexe neles.'),
+      h('ul', { class: 'sessoes' }, sessoes.map((s) => h('li', {},
+        h('p', {}, h('strong', {}, s.atual ? 'Este aparelho' : 'Outro aparelho ou navegador'), h('br'),
+          `Entrou em ${dataHora(s.criadaEm)}. ${s.ultimoUsoEm ? `Último uso em ${dataHora(s.ultimoUsoEm)}.` : 'Sem registro do último uso.'}`),
+        s.atual ? null : h('button', { class: 'btn btn-pequeno', type: 'button', 'aria-label': `Encerrar a sessão aberta em ${dataHora(s.criadaEm)}`,
+          onclick: () => encerrar(`/api/conta/sessoes/${encodeURIComponent(s.id)}`, 'Sessão encerrada.') }, 'Encerrar')))),
+      outras.length ? h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: () => {
+        if (confirm('Encerrar todas as outras sessões? Elas precisarão entrar de novo.')) encerrar('/api/conta/sessoes', 'Outras sessões encerradas.');
+      } }, 'Encerrar todas as outras') : null));
 }
 
 export async function tela(_, query = {}) {
@@ -107,7 +106,7 @@ export async function tela(_, query = {}) {
   const concordo = h('input', { type: 'checkbox', id: 'exclusao-confirmada', required: true });
   const erro = h('p', { role: 'alert', class: 'erro-campo', hidden: true });
   const botao = h('button', { type: 'submit', class: 'btn btn-perigo' }, 'Excluir minha conta e dados');
-  const formulario = h('form', { onsubmit: async (e) => {
+  const formulario = h('form', { class: 'formulario', onsubmit: async (e) => {
     e.preventDefault();
     if (!concordo.checked || !senha.entrada.value) return;
     botao.disabled = true;
@@ -120,48 +119,60 @@ export async function tela(_, query = {}) {
     finally { botao.disabled = false; }
   } }, senha, h('label', { class: 'caixa', for: 'exclusao-confirmada' }, concordo, h('span', {}, 'Entendo que a exclusão remove minha conta e os dados guardados neste serviço.')), erro, botao);
   const linha = (rotulo, valor) => (valor ? h('div', {}, h('dt', {}, rotulo), h('dd', {}, valor)) : null);
-  const node = h('div', {},
-    h('dl', { class: 'dados cartao' },
-      linha('Nome', conta.nome),
-      linha('Usuário (CPF/CNPJ)', conta.documentoFormatado ? `${conta.documentoFormatado}${conta.documentoVerificado ? ' · confirmado pelo gov.br' : ''}` : null),
-      linha('E-mail', conta.email || 'Não informado')),
-    acessoGovbr(conta),
-    conta.semSenha || (conta.govbr && !conta.email) ? null : trocarSenha(conta),
-    conta.semSenha || (conta.govbr && !conta.email) ? null : codigoRecuperacao(conta),
-    sessoesAbertas(abertas?.sessoes),
-    h('section', { class: 'cartao' }, h('h2', { style: 'margin-top:0' }, 'E-mail para enviar notas'),
+  const comSenha = !(conta.semSenha || (conta.govbr && !conta.email));
+  const acesso = [comSenha ? trocarSenha(conta) : null, comSenha ? codigoRecuperacao(conta) : null, acessoGovbr(conta)].filter(Boolean);
+  const parte = (titulo, ...filhos) => anexar(h('section', { class: 'folha-parte folha-corpo' }), h('h3', {}, titulo), ...filhos);
+  const integracoes = folha({ titulo: 'Cópias e integrações', rodape: h('a', { class: 'link', href: '#/instalar' }, 'Instalar na tela inicial') },
+    parte('E-mail para enviar notas',
       envio.config?.configurado
         ? h('p', {}, 'As notas saem por ', h('strong', {}, envio.config.remetenteEmail),
           envio.config.provedorNome ? ` (conta ${envio.config.provedorNome} conectada)` : envio.config.remetenteNome ? ` (como "${envio.config.remetenteNome}")` : ' (com o nome da empresa da nota)', '.')
         : h('p', {}, 'Entre com a sua conta Google ou Microsoft (ou use usuário e senha) para o botão "Enviar ao cliente" mandar a nota com o PDF e o XML.'),
       h('a', { class: `btn ${envio.config?.configurado ? '' : 'btn-primario'}`, href: '#/email' }, envio.config?.configurado ? 'Alterar e-mail de envio' : 'Configurar e-mail de envio')),
-    h('section', { class: 'cartao' }, h('h2', { style: 'margin-top:0' }, 'Salvar no OneDrive'),
+    parte('Salvar no OneDrive',
       // Depois de recuperar a conta, é aqui que se vê para onde as cópias estão indo.
       onedrive?.estado?.conectado ? h('p', {}, 'Conectado à conta ', h('strong', {}, onedrive.estado.conta || 'Microsoft'),
         onedrive.estado.ativo ? '. O envio está ligado.' : '. O envio está desligado.', ' Não reconhece? Desconecte.') : null,
       h('p', {}, 'De hora em hora, o XML e o PDF das notas de todas as empresas vão para o seu OneDrive, numa pasta por empresa, tipo de nota e mês.'),
       h('a', { class: 'btn', href: '#/onedrive' }, 'Abrir Salvar no OneDrive')),
-    h('section', { class: 'cartao' }, h('h2', { style: 'margin-top:0' }, 'Backup e Restauração'),
+    parte('Backup e Restauração',
       h('p', {}, 'Baixe uma cópia completa e cifrada de tudo desta conta (empresas, certificados, notas e XML, clientes, serviços e configurações) e restaure quando precisar.'),
-      h('a', { class: 'btn btn-primario', href: '#/backup' }, 'Abrir Backup e Restauração')),
-    h('button', { class: 'btn', type: 'button', onclick: sair }, 'Sair da conta'),
-    h('p', { class: 'suave' }, 'Ao sair, o app volta para a tela de usuário (CPF, CNPJ ou e-mail) e senha.'),
-    h('a', { class: 'btn btn-texto', href: '#/instalar' }, 'Instalar na tela inicial'),
-    h('h2', {}, 'Excluir conta'),
-    h('p', {}, 'Antes de excluir, baixe os documentos de que precisa. A conta, sessões, perfil, clientes, serviços, rascunhos, notas, registros associados e certificado A1 serão apagados do banco ativo do serviço.'),
-    h('p', {}, 'Se a busca de NF-e foi ativada em alguma empresa, o certificado A1 dela, a senha e o cadastro enviados à ACBr continuam lá: aqui só a busca é desligada. Para pedir a remoção, fale com o responsável indicado na página de privacidade.'),
-    h('p', {}, 'Notas em envio ou com resultado incerto precisam ser verificadas primeiro. Excluir aqui não cancela documentos já emitidos nem apaga registros mantidos pelos sistemas fiscais oficiais.'),
-    h('p', {}, 'Os dados locais desta conta serão removidos deste navegador quando possível. Outros aparelhos precisam se conectar para reconhecer a sessão revogada; limpe o armazenamento deles para apagar cópias locais.'),
-    h('a', { class: 'btn btn-texto', href: '/privacidade.html' }, 'Consultar privacidade e retenção'),
-    // Conta criada pelo gov.br não tem senha: confirma a exclusão entrando de novo no gov.br.
-    conta.govbr && (conta.semSenha || !conta.email)
-      ? h('div', {}, h('label', { class: 'caixa', for: 'exclusao-confirmada' }, concordo, h('span', {}, 'Entendo que a exclusão remove minha conta e os dados guardados neste serviço.')),
-        h('button', { type: 'button', class: 'btn btn-perigo', onclick: async (e) => {
-          const botao = e.currentTarget; // depois do await, currentTarget já é null
-          if (!concordo.checked) { aviso('Marque a confirmação para continuar.'); return; }
-          botao.disabled = true;
-          try { location.href = (await api('POST', '/api/conta/govbr/excluir', {})).url; } catch (err) { aviso(err.message, 7000); botao.disabled = false; }
-        } }, 'Confirmar com gov.br e excluir'))
-      : h('div', {}, formulario, h('a', { class: 'btn btn-texto', href: '/recuperar-conta.html' }, 'Esqueci minha senha')));
+      h('a', { class: 'btn', href: '#/backup' }, 'Abrir Backup e Restauração')));
+  const marcarExclusao = () => h('label', { class: 'caixa', for: 'exclusao-confirmada' }, concordo, h('span', {}, 'Entendo que a exclusão remove minha conta e os dados guardados neste serviço.'));
+  const excluir = folha({ titulo: 'Excluir conta', classe: 'folha-perigo' },
+    h('div', { class: 'folha-corpo excluir-conta' },
+      h('div', { class: 'texto-leitura' },
+        h('p', {}, 'Antes de excluir, baixe os documentos de que precisa. A conta, sessões, perfil, clientes, serviços, rascunhos, notas, registros associados e certificado A1 serão apagados do banco ativo do serviço.'),
+        h('p', {}, 'Se a busca de NF-e foi ativada em alguma empresa, o certificado A1 dela, a senha e o cadastro enviados à ACBr continuam lá: aqui só a busca é desligada. Para pedir a remoção, fale com o responsável indicado na página de privacidade.'),
+        h('p', {}, 'Notas em envio ou com resultado incerto precisam ser verificadas primeiro. Excluir aqui não cancela documentos já emitidos nem apaga registros mantidos pelos sistemas fiscais oficiais.'),
+        h('p', {}, 'Os dados locais desta conta serão removidos deste navegador quando possível. Outros aparelhos precisam se conectar para reconhecer a sessão revogada; limpe o armazenamento deles para apagar cópias locais.'),
+        h('a', { class: 'link', href: '/privacidade.html' }, 'Consultar privacidade e retenção')),
+      // Conta criada pelo gov.br não tem senha: confirma a exclusão entrando de novo no gov.br.
+      conta.govbr && (conta.semSenha || !conta.email)
+        ? h('div', {}, marcarExclusao(),
+          h('button', { type: 'button', class: 'btn btn-perigo', onclick: async (e) => {
+            const botao = e.currentTarget; // depois do await, currentTarget já é null
+            if (!concordo.checked) { aviso('Marque a confirmação para continuar.'); return; }
+            botao.disabled = true;
+            try { location.href = (await api('POST', '/api/conta/govbr/excluir', {})).url; } catch (err) { aviso(err.message, 7000); botao.disabled = false; }
+          } }, 'Confirmar com gov.br e excluir'))
+        : h('div', {}, formulario, h('a', { class: 'link', href: '/recuperar-conta.html' }, 'Esqueci minha senha'))));
+  // Uma folha por assunto, em duas colunas; a exclusão fica à parte, no fim.
+  const node = h('div', { class: 'assuntos' },
+    h('div', { class: 'colunas colunas-iguais' },
+      anexar(h('div', { class: 'coluna' }),
+        folha({ titulo: 'Seus dados' },
+          h('div', { class: 'folha-corpo' }, h('dl', { class: 'dados' },
+            linha('Nome', conta.nome),
+            linha('Usuário (CPF/CNPJ)', conta.documentoFormatado ? `${conta.documentoFormatado}${conta.documentoVerificado ? ' · confirmado pelo gov.br' : ''}` : null),
+            linha('E-mail', conta.email || 'Não informado')))),
+        acesso.length ? folha({ titulo: comSenha ? 'Senha e recuperação' : 'Acesso' }, acesso) : null),
+      anexar(h('div', { class: 'coluna' }),
+        sessoesAbertas(abertas?.sessoes),
+        integracoes,
+        folha({ titulo: 'Sair' }, h('div', { class: 'folha-corpo' },
+          h('p', { class: 'suave' }, 'Ao sair, o app volta para a tela de usuário (CPF, CNPJ ou e-mail) e senha.'),
+          h('button', { class: 'btn', type: 'button', onclick: sair }, 'Sair da conta'))))),
+    excluir);
   return { titulo: 'Conta', aba: 'conta', node };
 }

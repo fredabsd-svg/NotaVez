@@ -1,6 +1,6 @@
 // Assistente de IA: a conversa. Cada conversa é de uma empresa; a resposta aparece ao vivo, com o raciocínio e cada
 // consulta. A configuração (provedor, chave, modo de emissão) fica em assistente-config.js.
-import { h, anexar, campo, aviso, moeda, icone, ICONES, semAcento, dataHora } from '../ui.js';
+import { h, anexar, campo, aviso, moeda, icone, ICONES, semAcento, dataHora, peca } from '../ui.js';
 import { api, apiAoVivo, ErroApi } from '../api.js';
 import { estado, ir, entrarNaEmpresa } from '../app.js';
 import { avatarEmpresa } from '../trocar-empresa.js';
@@ -43,9 +43,8 @@ function telaSemConfig() {
   return {
     titulo: 'Assistente', aba: 'assistente',
     node: h('div', {},
-      h('section', { class: 'cartao ia-boas-vindas' },
-        h('div', { class: 'ia-avatar grande', 'aria-hidden': 'true' }, icone(ICONE_IA)),
-        h('h2', {}, 'Assistente fiscal com IA'),
+      h('section', { class: 'vazio ia-boas-vindas' }, peca('assistente'),
+        h('h2', { class: 'vazio-titulo' }, 'Assistente fiscal com IA'),
         h('p', {}, 'Converse em português para emitir notas, tirar dúvidas de tributação (ISS, Simples, MEI, Presumido, retenções, IBS/CBS) e consultar o faturamento. O assistente lê os dados da empresa e usa as mesmas regras do app.'),
         h('p', { class: 'suave' }, 'Funciona com Anthropic (Claude), OpenAI, xAI (Grok), OpenRouter, DeepSeek, Qwen, Kimi, GLM, MiniMax, Doubao, ERNIE e outros compatíveis. Você usa a sua própria chave de API.'),
         h('a', { class: 'btn btn-primario', href: '#/assistente/configurar' }, 'Configurar o assistente'))),
@@ -77,7 +76,12 @@ export async function tela({ id } = {}) {
   const pagina = () => document.scrollingElement;
   let colado = true;
   const noFim = () => pagina().scrollHeight - window.innerHeight - window.scrollY < 120;
-  const irAoFim = () => { colado = true; window.scrollTo(0, pagina().scrollHeight); };
+  const irAoFim = () => {
+    colado = true; window.scrollTo(0, pagina().scrollHeight);
+    // Confirmação mais alta que a tela: para no começo dela, onde estão o valor, o cliente e a empresa.
+    const cartao = confirmacoes.firstElementChild;
+    if (cartao && cartao.getBoundingClientRect().top < 0) { cartao.scrollIntoView({ block: 'start' }); colado = false; paraOFim.hidden = false; }
+  };
   const acompanhar = () => { if (colado && telaNode.isConnected) window.scrollTo(0, pagina().scrollHeight); };
   const paraOFim = h('button', { class: 'ia-para-o-fim', type: 'button', hidden: true, 'aria-label': 'Ir para o fim da conversa', onclick: irAoFim }, icone('M12 5v14M6 13l6 6 6-6'));
   const aoRolar = () => { if (!telaNode.isConnected) { window.removeEventListener('scroll', aoRolar); return; } colado = noFim(); paraOFim.hidden = colado; };
@@ -172,7 +176,7 @@ export async function tela({ id } = {}) {
     for (const c of base) { const k = verOutras ? c.empresaId || '-' : periodo(c.atualizadoEm); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(c); }
     if (!base.length) return [h('p', { class: 'suave ia-historico-vazio' }, t ? 'Nenhuma conversa com esse texto.' : 'As conversas desta empresa aparecem aqui.')];
     return [...grupos].map(([k, cs]) => h('section', {},
-      verOutras ? h('h4', { class: 'ia-historico-empresa' }, cs[0].empresaNome ? avatarEmpresa({ id: k, nome: cs[0].empresaNome }) : null, h('span', {}, cs[0].empresaNome || (k === '-' ? 'Sem empresa' : 'Empresa removida'))) : h('h4', {}, k),
+      verOutras ? h('h3', { class: 'ia-historico-empresa' }, cs[0].empresaNome ? avatarEmpresa({ id: k, nome: cs[0].empresaNome }) : null, h('span', {}, cs[0].empresaNome || (k === '-' ? 'Sem empresa' : 'Empresa removida'))) : h('h3', {}, k),
       h('ul', {}, cs.map(linhaConversa))));
   }
   function criarPainel() {
@@ -201,7 +205,7 @@ export async function tela({ id } = {}) {
     h('div', { class: 'troca-topo' }, h('h2', { tabindex: '-1', autofocus: true }, 'Conversas'), h('button', { class: 'troca-fechar', type: 'button', 'aria-label': 'Fechar', onclick: () => painelCelular.close() }, icone(ICONE_FECHAR))),
     criarPainel());
   painelCelular.addEventListener('click', (e) => { if (e.target === painelCelular) painelCelular.close(); });
-  const lateral = h('aside', { class: 'ia-lateral', 'aria-label': 'Conversas' }, criarPainel());
+  const lateral = h('aside', { class: 'ia-lateral', 'aria-label': 'Conversas' }, h('h2', { class: 'visualmente-oculto' }, 'Conversas'), criarPainel());
   function subirNoHistorico(c) {
     const linha = { id: c.id, titulo: c.titulo, empresaId: c.empresaId, empresaNome: c.empresaNome, atualizadoEm: c.atualizadoEm || new Date().toISOString() };
     conversas = [linha, ...conversas.filter((x) => x.id !== c.id)];
@@ -275,7 +279,9 @@ export async function tela({ id } = {}) {
   // Desliga o microfone sem deixar um resultado atrasado escrever de novo na caixa.
   const calarDitado = () => { if (ditado) { ditado.onresult = null; ditado.abort(); } };
   const rotuloMicrofone = h('span', {}, 'Falar');
-  const microfone = h('button', { class: 'ia-ferramenta', type: 'button', title: 'Falar em vez de digitar', 'aria-label': 'Ditar mensagem pelo microfone', 'aria-pressed': 'false', hidden: !Reconhecimento,
+  // O nome que o leitor de tela e o controle por voz usam começa pelo texto que se vê.
+  const rotularMicrofone = (visivel, acao) => { rotuloMicrofone.textContent = visivel; microfone.setAttribute('aria-label', `${visivel}: ${acao}`); };
+  const microfone = h('button', { class: 'ia-ferramenta', type: 'button', title: 'Falar em vez de digitar', 'aria-label': 'Falar: ditar mensagem pelo microfone', 'aria-pressed': 'false', hidden: !Reconhecimento,
     onclick: () => {
       if (ditado) { ditado.stop(); return; }
       ditado = new Reconhecimento();
@@ -299,8 +305,8 @@ export async function tela({ id } = {}) {
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') aviso('Permita o uso do microfone para este site nas configurações do navegador.', 6000);
         else if (ev.error !== 'aborted' && ev.error !== 'no-speech') aviso('O ditado parou. Toque no microfone para falar de novo.');
       };
-      ditado.onend = () => { ditado = null; microfone.classList.remove('gravando'); rotuloMicrofone.textContent = 'Falar'; microfone.setAttribute('aria-pressed', 'false'); soltar(); if (document.body.contains(entrada)) entrada.focus(); };
-      try { ditado.start(); microfone.classList.add('gravando'); rotuloMicrofone.textContent = 'Ouvindo…'; microfone.setAttribute('aria-pressed', 'true'); } catch { ditado = null; soltar(); }
+      ditado.onend = () => { ditado = null; microfone.classList.remove('gravando'); rotularMicrofone('Falar', 'ditar mensagem pelo microfone'); microfone.setAttribute('aria-pressed', 'false'); soltar(); if (document.body.contains(entrada)) entrada.focus(); };
+      try { ditado.start(); microfone.classList.add('gravando'); rotularMicrofone('Ouvindo…', 'parar o ditado'); microfone.setAttribute('aria-pressed', 'true'); } catch { ditado = null; soltar(); }
     } }, icone(ICONE_MICROFONE), rotuloMicrofone);
 
   // ---------------- modelo e raciocínio, num painel só

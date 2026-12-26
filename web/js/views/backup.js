@@ -63,7 +63,7 @@ async function baixarBackup(b, prog) {
 export async function tela() {
   const dados = await api('GET', '/api/backup');
   const PARTE = dados.limites?.parte || 1_900_000;
-  const node = h('div', { class: 'bk' });
+  const node = h('div', { class: 'bk colunas colunas-leitura' });
   // Conta com senha: ela é pedida para criar, baixar e restaurar (o arquivo leva os certificados digitais).
   const pedeSenha = !!dados.pedeSenhaConta;
   const campoConta = () => campo({ rotulo: 'Senha da sua conta', tipo: 'password', ajuda: 'A mesma que você usa para entrar no app.', atributos: { autocomplete: 'current-password' } });
@@ -92,8 +92,9 @@ export async function tela() {
   const botaoCriar = h('button', { class: 'btn btn-primario', type: 'submit' }, icone(ICONES.baixar), 'Criar backup agora');
   const progCriar = andamento();
   const resultadoCriar = h('div', { 'aria-live': 'polite' });
-  const formCriar = h('form', { class: 'cartao bk-bloco', novalidate: true },
+  const formCriar = h('form', { class: 'folha folha-corpo formulario bk-bloco', novalidate: true },
     h('h2', {}, 'Criar backup agora'),
+    h('ol', { class: 'passos-numerados' }, h('li', {}, 'Escolha uma senha para o arquivo.'), h('li', {}, 'Toque em "Criar backup agora".'), h('li', {}, 'Guarde o arquivo fora deste aparelho.')),
     h('p', {}, 'Leva tudo desta conta: empresas e parâmetros fiscais, certificados digitais (das empresas e do escritório), clientes, serviços, notas emitidas e rascunhos, notas tomadas, os XML oficiais, a posição da busca na Receita, a configuração e as conversas do assistente e o histórico de auditoria.'),
     h('p', { class: 'suave' }, 'O arquivo sai cifrado (AES-256) com a senha que você escolher. O servidor confere o backup antes de entregá-lo, e o aparelho confere de novo o arquivo baixado.'),
     cSenha, cConfirma, pedeSenha ? cContaC : null, botaoCriar, progCriar.node, resultadoCriar);
@@ -137,10 +138,11 @@ export async function tela() {
   const botaoConferir = h('button', { class: 'btn btn-primario', type: 'submit' }, 'Conferir arquivo');
   const progR = andamento();
   const previa = h('div', { 'aria-live': 'polite' });
-  const formR = h('form', { class: 'cartao bk-bloco', novalidate: true },
+  const formR = h('form', { class: 'folha folha-corpo formulario bk-bloco', novalidate: true },
     h('h2', {}, 'Restaurar backup'),
     h('p', { class: 'cartao cartao-alerta' }, h('strong', {}, 'A restauração substitui todos os dados desta conta pelos do backup. '),
       'Antes de trocar, o app confere o arquivo inteiro e guarda um backup de segurança do estado atual. Se algo falhar no meio, nada muda.'),
+    h('ol', { class: 'passos-numerados' }, h('li', {}, 'Escolha o arquivo e digite a senha dele.'), h('li', {}, 'Veja o que vai mudar.'), h('li', {}, 'Confirme digitando RESTAURAR.')),
     h('label', { for: 'bk-arquivo' }, 'Arquivo de backup (.nsbackup)'), entrada,
     cSenhaR, botaoConferir, progR.node, previa);
   formR.addEventListener('submit', async (e) => {
@@ -312,7 +314,7 @@ export async function tela() {
   }
 
   // ---------------------------------------------------------- histórico
-  const historico = h('ul', { class: 'lista bk-historico' });
+  const historico = h('ul', { class: 'lista-simples bk-historico' });
   function item(b) {
     const marcas = [
       b.verificadoEm ? h('span', { class: 'marcador marcador-ok' }, 'Conferido') : null,
@@ -356,9 +358,11 @@ export async function tela() {
   }
   mostrarHistorico(dados.backups);
 
-  node.append(situacao, ...(emAndamento ? [emAndamento] : []), formCriar, formR,
-    h('section', { class: 'bk-bloco' }, h('h2', {}, 'Histórico'),
-      h('p', { class: 'suave' }, `O servidor guarda o arquivo dos ${dados.limites?.manterManuais || 5} backups mais recentes e dos ${dados.limites?.manterSeguranca || 3} últimos backups de segurança; os anteriores ficam só no histórico. Mantenha sempre uma cópia baixada.`),
-      historico));
+  // O estado atual primeiro; o histórico ao lado, no computador.
+  node.append(h('div', { class: 'coluna' }, situacao, ...(emAndamento ? [emAndamento] : []), formCriar, formR),
+    h('div', { class: 'coluna' }, h('section', { class: 'folha' },
+      h('header', { class: 'folha-cab' }, h('h2', {}, 'Histórico')),
+      h('p', { class: 'folha-corpo suave' }, `O servidor guarda o arquivo dos ${dados.limites?.manterManuais || 5} backups mais recentes e dos ${dados.limites?.manterSeguranca || 3} últimos backups de segurança; os anteriores ficam só no histórico. Mantenha sempre uma cópia baixada.`),
+      historico)));
   return { titulo: 'Backup e Restauração', aba: 'conta', voltar: true, node };
 }

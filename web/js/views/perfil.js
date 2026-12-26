@@ -1,4 +1,4 @@
-import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, dataHora, buscaComSugestoes, plural, recarregarTela, dataDeInstante } from '../ui.js';
+import { h, anexar, campo, mostrarErros, aviso, mascaraDocumento, dataHora, buscaComSugestoes, plural, recarregarTela, dataDeInstante, folha } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { buscarMunicipio } from '../store.js';
 import { estado, carregarConta, ir } from '../app.js';
@@ -7,11 +7,12 @@ import { consultaAutomatica } from '../cnpj.js';
 import { levarAoCampo } from '../corrigir.js';
 
 function checklist(eleg) {
-  return h('ul', { class: 'check' }, eleg.itens.map((i) => h('li', {},
+  // O que falta vem primeiro.
+  return h('ul', { class: 'check' }, [...eleg.itens].sort((a, b) => Number(a.ok) - Number(b.ok)).map((i) => h('li', {},
     h('span', { class: i.ok ? 'ok' : 'nao', 'aria-hidden': 'true' }, i.ok ? '✓' : '✕'),
     h('span', {}, h('span', { class: 'sr' }, i.ok ? 'Concluído: ' : 'Pendente: '), h('strong', {}, i.titulo),
-      i.comoResolver ? h('span', { class: 'suave', style: 'display:block' }, i.comoResolver) : null,
-      i.aviso ? h('span', { class: 'suave', style: 'display:block' }, i.aviso) : null))));
+      i.comoResolver ? h('span', { class: 'ajuda' }, i.comoResolver) : null,
+      i.aviso ? h('span', { class: 'ajuda' }, i.aviso) : null))));
 }
 
 // Certificado vencido ou perto de vencer não se apresenta em verde como "ativo".
@@ -24,7 +25,8 @@ export function situacaoValidade(validoAte) {
 // Formulário dos dados fiscais de uma empresa: edição da empresa ativa e
 // cadastro de uma nova. `salvarDados(corpo)` faz a chamada e o que vem depois.
 // `ambientePadrao`: onde a empresa nova nasce (produção, quando o servidor está liberado).
-export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePadrao = 'producao_restrita', textoBotao = 'Salvar dados da empresa', salvarDados }) {
+// `passos`: no cadastro, as partes viram dois passos (o CNPJ e a conferência).
+export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePadrao = 'producao_restrita', textoBotao = 'Salvar dados da empresa', salvarDados, passos = false }) {
   const cnpj = campo({ rotulo: 'CNPJ da empresa', valor: mascaraDocumento(p.documento || ''), atributos: { inputmode: 'text', autocapitalize: 'characters', autocomplete: 'off' }, oninput: (e) => { e.target.value = mascaraDocumento(e.target.value); } });
   const nome = campo({ rotulo: 'Nome ou razão social', ajuda: 'Só para exibição no app (a nota usa o nome do cadastro do CNPJ).', valor: p.nome || '', atributos: { maxlength: 300 } });
   let municipioIbge = p.municipioIbge || '';
@@ -60,8 +62,8 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
     ajuda: 'Usada só quando o cliente retém o ISS. Entre 1,8% e 5% (regras oficiais E0621 e E0595).',
     atributos: { inputmode: 'decimal', placeholder: 'Ex.: 2,00' },
   });
-  const blocoSimples = h('fieldset', { class: 'cartao', style: 'margin:12px 0' },
-    h('legend', { class: 'rotulo', style: 'margin:0' }, 'Simples Nacional'), regApTribSN, pTotTribSN, aliqIssSN);
+  const blocoSimples = h('fieldset', { class: 'subgrupo' },
+    h('legend', { class: 'rotulo' }, 'Simples Nacional'), regApTribSN, pTotTribSN, aliqIssSN);
   // ----- Lucro Presumido / Real -----
   const apuracao = campo({ rotulo: 'Forma de tributação do IRPJ', valor: p.apuracao || 'presumido', opcoes: [['presumido', 'Lucro Presumido'], ['real', 'Lucro Real']] });
   const cstPisCofins = campo({
@@ -89,8 +91,8 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
   const mostrarAliqPisCofins = () => { aliqPis.hidden = aliqCofins.hidden = padroes.hidden = avisoPadrao.hidden = cstPisCofins.entrada.value !== '01'; };
   cstPisCofins.entrada.addEventListener('change', mostrarAliqPisCofins);
   mostrarAliqPisCofins();
-  const blocoFederais = h('fieldset', { class: 'cartao', style: 'margin:12px 0' },
-    h('legend', { class: 'rotulo', style: 'margin:0' }, 'Lucro Presumido ou Real'),
+  const blocoFederais = h('fieldset', { class: 'subgrupo' },
+    h('legend', { class: 'rotulo' }, 'Lucro Presumido ou Real'),
     apuracao, cstPisCofins, aliqPis, aliqCofins, avisoPadrao, padroes, pTotFed, pTotMun, aliqIss);
 
   const mostrarSimples = () => {
@@ -183,9 +185,21 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
       trocarSeAutomatico(fone, 'fone', d.fone);
     },
   });
-  const atualizarDaReceita = null; // o botão "Buscar dados do CNPJ" da consulta faz isso
+  // Campos do tamanho do dado que recebem.
+  for (const c of [cnpj, fone, im, serie, pTotTribSN, aliqIssSN, aliqPis, aliqCofins, pTotFed, pTotMun, aliqIss]) c.classList.add('medida-p');
+  for (const c of [municipio, regime, regApTribSN, apuracao, cstPisCofins, email, ambiente]) c.classList.add('medida-m');
+  nome.classList.add('medida-g');
+  const parte = (titulo, ...filhos) => h('div', { class: 'folha-parte folha-corpo' }, h(passos ? 'h2' : 'h3', {}, titulo), filhos);
+  const identificacao = [nome, municipio];
+  const tributos = [regime, blocoSimples, blocoFederais];
+  const contato = h('div', { class: 'linha' }, email, fone);
+  const avancadas = h('details', {}, h('summary', {}, 'Opções avançadas'), im, serie);
+  // No cadastro, o CNPJ é um passo e o resto é a conferência; na edição, uma parte por assunto.
+  const partes = passos
+    ? [parte('CNPJ', cnpj, consulta, divergencia), parte('Confira os dados', identificacao, tributos, contato, ambiente, avancadas)]
+    : [parte('Identificação', cnpj, consulta, divergencia, nome), parte('Endereço e contato', municipio, contato), parte('Regime tributário', tributos), parte('Ambiente da emissão', ambiente, avancadas)];
   const formPerfil = h('form', {
-    novalidate: true,
+    class: 'formulario-partes', novalidate: true,
     onsubmit: async (e) => {
       e.preventDefault();
       salvarPerfil.disabled = true;
@@ -205,7 +219,7 @@ export function formularioEmpresa({ p = {}, producaoLiberada = false, ambientePa
         else { erroPerfil.textContent = err.message; erroPerfil.hidden = false; }
       } finally { salvarPerfil.disabled = false; }
     },
-  }, cnpj, consulta, divergencia, atualizarDaReceita, nome, municipio, regime, blocoSimples, blocoFederais, email, fone, h('details', {}, h('summary', {}, 'Opções avançadas'), im, serie, ambiente), erroPerfil, salvarPerfil);
+  }, partes, h('div', { class: 'folha-rodape' }, erroPerfil, salvarPerfil));
   return formPerfil;
 }
 
@@ -232,19 +246,25 @@ function situacaoNaReceita(dados) {
   return h('div', {}, texto, conferir);
 }
 
+// Quem assina e até quando: o vencimento é a informação que mais importa do certificado.
+// Vencido ou perto de vencer ganha a cor do aviso; em dia, fica no papel.
+export const blocoValidade = (validade, ...conteudo) => h('div', { class: `certificado-atual${validade.classe === 'cartao-ok' ? '' : ` cartao ${validade.classe}`}` }, conteudo);
+export const validoAte = (iso) => h('p', { class: 'certificado-validade' }, 'válido até ', h('strong', {}, dataDeInstante(iso)));
+
 // Procuração em uso: quem assina e como a empresa concede a procuração na Receita.
 function cartaoProcuracao(dados) {
   const pr = dados.procurador;
   const validade = pr ? situacaoValidade(pr.validoAte) : null;
-  return h('section', { class: `cartao ${pr ? validade.classe : 'cartao-alerta'}` },
-    pr ? h('div', {}, validade.vencido ? h('p', {}, h('strong', {}, 'Certificado do escritório vencido. '), 'Envie o novo em Certificado do escritório para voltar a emitir.') : null,
-      h('strong', {}, 'Assina pelo escritório: '), pr.titular, h('p', { class: 'suave' }, `${pr.documentoFormatado} · válido até ${dataDeInstante(pr.validoAte)}`))
-      : h('p', {}, h('strong', {}, 'Falta o certificado do escritório. '), 'Envie em Certificado do escritório.'),
+  return h('div', { class: 'folha-parte folha-corpo' },
+    pr ? blocoValidade(validade, validade.vencido ? h('p', {}, h('strong', {}, 'Certificado do escritório vencido. '), 'Envie o novo em Certificado do escritório para voltar a emitir.') : null,
+      h('p', {}, h('strong', {}, 'Assina pelo escritório: '), pr.titular), validoAte(pr.validoAte), h('p', { class: 'suave' }, pr.documentoFormatado))
+      : h('p', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Falta o certificado do escritório. '), 'Envie em Certificado do escritório.'),
     situacaoNaReceita(dados),
     h('p', {}, 'A empresa precisa conceder a procuração no ', h('strong', {}, 'Portal de Serviços da Receita'), ' (servicos.receitafederal.gov.br) › "Nova Autorização": informar o ',
       pr ? `${pr.documentoFormatado} ` : 'CPF/CNPJ do procurador ', 'como procurador, a vigência e escolher o serviço ', h('strong', {}, 'NFS-e'), '. A Receita confere a procuração a cada envio.'),
-    pr ? h('button', { class: 'btn btn-pequeno', type: 'button', onclick: (e) => copiarTexto(pr.documentoFormatado.replace(/\W/g, ''), e.currentTarget) }, 'Copiar CPF/CNPJ do procurador') : null,
-    h('a', { class: 'btn btn-pequeno btn-texto', href: '#/procurador' }, 'Certificado do escritório'));
+    h('div', { class: 'acoes' },
+      pr ? h('button', { class: 'btn btn-pequeno', type: 'button', onclick: (e) => copiarTexto(pr.documentoFormatado.replace(/\W/g, ''), e.currentTarget) }, 'Copiar CPF/CNPJ do procurador') : null,
+      h('a', { class: 'btn btn-pequeno btn-texto', href: '#/procurador' }, 'Certificado do escritório')));
 }
 
 // Redesenha a tela sem recarregar a página, para a confirmação continuar à vista; a barra do topo acompanha.
@@ -271,7 +291,7 @@ export function formularioCertificado({ url, ajuda, textoBotao = 'Enviar certifi
   const erroCert = h('div', { class: 'erro-campo', role: 'alert', hidden: true });
   const enviar = h('button', { class: 'btn btn-primario', type: 'submit' }, textoBotao);
   return h('form', {
-    novalidate: true,
+    class: 'formulario', novalidate: true,
     onsubmit: async (e) => {
       e.preventDefault();
       erroCert.hidden = true;
@@ -287,7 +307,7 @@ export function formularioCertificado({ url, ajuda, textoBotao = 'Enviar certifi
         senha.entrada.value = '';
         aoEnviar();
       } catch (err) {
-        erroCert.replaceChildren(err.message, ...(err.dados?.problemas || []).map((x) => h('span', { style: 'display:block' }, `• ${x}`)));
+        erroCert.replaceChildren(err.message, ...(err.dados?.problemas || []).map((x) => h('span', { class: 'ajuda' }, `• ${x}`)));
         erroCert.hidden = false;
       } finally {
         enviar.disabled = false;
@@ -313,11 +333,12 @@ function escolhaAssinatura(dados, daTela) {
     }
   };
   const opcao = (ativa, titulo, sub) => h('button', { class: 'item', type: 'button', 'aria-pressed': String(ativa === usaProc), onclick: () => definir(ativa) },
-    h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo', style: 'white-space:normal' }, titulo), h('div', { class: 'item-sub', style: 'white-space:normal' }, sub)));
+    h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, titulo), h('div', { class: 'item-sub' }, sub)));
   const procuracao = opcao(true, 'Certificado do escritório (procuração eletrônica)', 'Um só certificado, o do escritório ou do contador, para todas as empresas que concederam a procuração NFS-e na Receita.');
   const proprio = opcao(false, 'Certificado A1 desta empresa', 'O e-CNPJ da própria empresa assina e envia as notas.');
   // Conta com certificado do escritório trabalha por procuração: essa opção vem primeiro.
-  return h('div', { role: 'group', 'aria-label': 'Como esta empresa assina as notas' }, ...(dados.procurador ? [procuracao, proprio] : [proprio, procuracao]));
+  return h('div', { class: 'folha-parte folha-corpo' }, h('h3', {}, 'Como esta empresa assina as notas'),
+    h('div', { class: 'escolha', role: 'group', 'aria-label': 'Como esta empresa assina as notas' }, ...(dados.procurador ? [procuracao, proprio] : [proprio, procuracao])));
 }
 
 export async function tela(_params, query = {}) {
@@ -342,7 +363,7 @@ export async function tela(_params, query = {}) {
 
   const validade = cert ? situacaoValidade(cert.validoAte) : null;
   const statusCert = cert
-    ? h('div', { class: `cartao ${validade.classe}` }, h('strong', {}, `Certificado ${validade.palavra}`), h('p', {}, cert.titular), h('p', { class: 'suave' }, `Válido até ${dataDeInstante(cert.validoAte)} · ${cert.emissor}`),
+    ? blocoValidade(validade, h('p', {}, h('strong', {}, `Certificado ${validade.palavra}`)), h('p', {}, cert.titular), validoAte(cert.validoAte), h('p', { class: 'suave' }, cert.emissor),
       h('button', {
         class: 'btn btn-texto btn-perigo', type: 'button',
         onclick: async () => {
@@ -356,6 +377,19 @@ export async function tela(_params, query = {}) {
   const recusada = usaProc && dados.receita?.recusadaEm;
   const idEmpresa = estado.conta?.prestadorId; // a empresa desta tela, e não a que estiver aberta na hora do toque
   const certPendente = !!dados.perfil && dados.elegibilidade.pendencias.some((i) => i.id === 'certificado');
+  const corpo = (...filhos) => h('div', { class: 'folha-parte folha-corpo' }, filhos);
+  const dadosFiscais = folha({ titulo: 'Dados fiscais' }, formPerfil);
+  const certificado = folha({ titulo: 'Certificado digital', atributos: { id: 'certificado' } },
+    // Primeiro quem assina e até quando; depois a escolha e o envio.
+    usaProc ? cartaoProcuracao(dados) : statusCert ? corpo(statusCert) : null,
+    dados.perfil ? escolhaAssinatura(dados, node) : null,
+    corpo(!dados.perfil ? h('p', { class: 'suave' }, 'Salve o perfil primeiro.')
+      : usaProc ? h('details', {}, h('summary', {}, 'Certificado próprio desta empresa (opcional)'), statusCert, formCert)
+        : cert ? h('details', { open: validade.vencido }, h('summary', {}, 'Trocar certificado'), formCert) : formCert,
+    h('details', {}, h('summary', {}, 'Por que preciso do certificado?'),
+      h('p', {}, 'A Receita só aceita notas enviadas por aplicativos quando são assinadas com um certificado digital ICP-Brasil: o do próprio CNPJ (e-CNPJ) ou, desde 1º/11/2026, o de um procurador com procuração eletrônica NFS-e da empresa. O login gov.br e o usuário e senha do Portal servem para o Emissor Nacional no site, não para outros aplicativos.'),
+      h('p', {}, 'Aceitamos o modelo A1 (arquivo). O modelo A3 (cartão ou token) não pode ser usado por um servidor.'),
+      h('p', {}, 'Sem certificado, você pode continuar preparando rascunhos e emitir pelo Emissor Nacional.'))));
   anexar(node,
     recusada ? h('section', { class: 'cartao cartao-erro', role: 'alert' },
       h('strong', {}, 'A Receita recusou a consulta por procuração desta empresa'),
@@ -368,22 +402,10 @@ export async function tela(_params, query = {}) {
         h('summary', {}, h('span', { class: 'ok', 'aria-hidden': 'true' }, '✓'), h('strong', {}, recusada ? 'Dados prontos para emitir' : 'Tudo pronto para emitir'),
           h('span', { class: 'suave' }, plural(dados.elegibilidade.itens.length, 'item conferido', 'itens conferidos'))),
         checklist(dados.elegibilidade))
-      : h('section', { class: 'cartao' }, h('h2', { style: 'font-size:19px;margin-top:0' }, 'O que falta para emitir'), checklist(dados.elegibilidade)),
+      : folha({ titulo: 'O que falta para emitir', classe: 'folha-falta' }, h('div', { class: 'folha-corpo' }, checklist(dados.elegibilidade))),
     // Sem certificado (nem procuração), ele é o primeiro passo: vem antes dos dados fiscais.
-    certPendente ? null : [h('h2', { class: 'secao' }, 'Dados fiscais'), formPerfil],
-    h('h2', { id: 'certificado', class: 'secao' }, 'Certificado digital'),
-    h('details', { class: 'cartao' }, h('summary', {}, 'Por que preciso do certificado?'),
-      h('p', {}, 'A Receita só aceita notas enviadas por aplicativos quando são assinadas com um certificado digital ICP-Brasil: o do próprio CNPJ (e-CNPJ) ou, desde 1º/11/2026, o de um procurador com procuração eletrônica NFS-e da empresa. O login gov.br e o usuário e senha do Portal servem para o Emissor Nacional no site, não para outros aplicativos.'),
-      h('p', {}, 'Aceitamos o modelo A1 (arquivo). O modelo A3 (cartão ou token) não pode ser usado por um servidor.'),
-      h('p', {}, 'Sem certificado, você pode continuar preparando rascunhos e emitir pelo Emissor Nacional.')),
-    dados.perfil ? escolhaAssinatura(dados, node) : null,
-    usaProc ? cartaoProcuracao(dados) : null,
-    usaProc ? null : statusCert,
-    !dados.perfil ? h('p', { class: 'suave' }, 'Salve o perfil primeiro.')
-      : usaProc ? h('details', {}, h('summary', {}, 'Certificado próprio desta empresa (opcional)'), statusCert, formCert)
-        : cert ? h('details', { open: validade.vencido }, h('summary', {}, 'Trocar certificado'), formCert) : formCert,
-    certPendente ? [h('h2', { class: 'secao' }, 'Dados fiscais'), formPerfil] : null,
-    h('h2', { class: 'secao' }, 'Empresa'),
+    h('div', { class: `colunas colunas-empresa${certPendente ? ' certificado-primeiro' : ''}` }, certPendente ? [certificado, dadosFiscais] : [dadosFiscais, certificado]),
+    folha({ titulo: 'Empresa', classe: 'folha-perigo' }, h('div', { class: 'folha-corpo' },
     h('button', {
       class: 'btn btn-texto btn-perigo', type: 'button',
       onclick: async () => {
@@ -396,7 +418,7 @@ export async function tela(_params, query = {}) {
           ir('/empresas', { substituir: true });
         } catch (err) { aviso(err.message, 8000); }
       },
-    }, 'Remover empresa da conta'),
+    }, 'Remover empresa da conta')))
   );
   // Vindo de um erro de certificado: a tela abre na seção do certificado.
   if (query.secao === 'certificado') levarAoCampo(node.querySelector('#certificado'));
