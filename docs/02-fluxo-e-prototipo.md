@@ -89,7 +89,7 @@ A seção de tributação mostra ISS (retenção e alíquota só quando exigida)
 |---|---|---|
 | 25 | **Empresas** da conta: busca, filtros e o que precisa de atenção em cada uma | ![](prototipo/25-empresas.png) |
 | 26 | Início no tema escuro (segue o aparelho) | ![](prototipo/26-inicio-escuro.png) |
-| 27 | Início no computador: menu com a empresa aberta, o que está parado na carteira, notas recentes e o emitido no mês | ![](prototipo/27-inicio-computador.png) |
+| 27 | Início no computador: menu com a empresa aberta, o que falta resolver nela, notas recentes e o emitido no mês | ![](prototipo/27-inicio-computador.png) |
 | 28 | Notas no computador: colunas alinhadas, como tabela | ![](prototipo/28-notas-computador.png) |
 
 ### DANFSe (NT 008)
@@ -102,13 +102,14 @@ O DANFSe é gerado pelo servidor a partir do XML oficial da NFS-e. Abaixo, o do 
 
 ## 2.4 Navegação
 
-- Celular: abas fixas **Início · Notas · Nova nota · Tomadas · Mais**; "Mais" abre Clientes, Serviços, Assistente, Empresas, Conta, NF-e recebidas e Dados da empresa. Nova nota e revisão deixam a ação principal fixa logo acima das abas. Nas listas, o que é menos usado (importar, exportar, baixar em lote, buscar na Receita) fica em "Mais ações".
+- Celular: abas fixas **Início · Notas · Nova nota · Tomadas · Mais**; "Mais" abre Pendências (com mais de uma empresa), Clientes, Serviços, Assistente, Empresas, Conta, NF-e recebidas e Dados da empresa. Nova nota e revisão deixam a ação principal fixa logo acima das abas. Nas listas, o que é menos usado (importar, exportar, baixar em lote, buscar na Receita) fica em "Mais ações".
 - Computador (≥ 900 px): menu lateral com todas as áreas e, no alto dele, a empresa aberta (nome, CNPJ, procuração e ambiente); listas viram tabelas que ordenam pelo título da coluna, e o número de colunas acompanha a largura.
-- Início: com mais de uma empresa, a fila "Na carteira hoje" junta o que está parado em todas (nota pendente ou rejeitada, procuração recusada, sem certificado, rascunho), com o botão que abre a empresa certa.
+- Início: só a empresa aberta (o que falta resolver nela, clonar, notas recentes e o emitido).
+- Pendências: com mais de uma empresa, o menu (no celular, "Mais") traz a tela que junta o que está parado em todas: nota pendente ou rejeitada, procuração ou certificado e rascunhos, com filtro por tipo e o botão que abre a empresa certa. O número ao lado do nome é o de empresas que pedem atenção. Fora dessa tela e da lista de Empresas, nada de outra empresa aparece.
 - Revisão no celular: "Emitir nota" só liga depois que a nota inteira passou pela tela; até lá, o botão diz o que falta ver e leva ao trecho.
 - E-mail ao cliente: antes de enviar, um diálogo mostra para quem vai, o assunto e os anexos.
 - Filtros e competência ficam no endereço (`#/notas?situacao=emitida&mes=2026-10`); voltar de um detalhe devolve a lista na mesma posição. O filtro "Canceladas" só aparece para quem tem nota cancelada.
-- Troca de empresa: a barra da empresa (no computador, no alto da barra lateral) ou Ctrl/⌘ + K abre um painel sobre a tela, com busca por nome, CNPJ ou cidade e as abertas há pouco. Escolhida a empresa, a pessoa continua na mesma área e com o mesmo período e situação da lista (Notas de novembro de uma → Notas de novembro da outra). Cada empresa tem uma cor fixa nas iniciais. "Voltar" para um registro da empresa anterior mostra a área da empresa de agora. Com uma nota a caminho da Receita, o app não troca de empresa. Cada aba do navegador guarda a sua empresa.
+- Troca de empresa: a barra da empresa (no computador, no alto da barra lateral) ou Ctrl/⌘ + K abre um painel sobre a tela, com busca por nome, CNPJ ou cidade e as abertas há pouco. Escolhida a empresa, a pessoa continua na mesma área e com o mesmo período e situação da lista (Notas de novembro de uma → Notas de novembro da outra). "Voltar" para um registro da empresa anterior mostra a área da empresa de agora. Com uma nota a caminho da Receita, o app não troca de empresa. Cada aba do navegador guarda a sua empresa.
 - Escritório por procuração: Empresas começa pelo cartão do certificado do escritório (validade e quantas empresas o usam); a empresa nova já vem marcada "por procuração" e abre pronta para a primeira nota; a barra da empresa mostra "por procuração"; a revisão da nota diz quem assina. Se a Receita recusar a consulta por procuração, a empresa ganha o marcador "Procuração recusada pela Receita" e o Início avisa antes da emissão.
 - Ambiente: produção é o normal e não leva selo; só o ambiente de testes aparece ("Testes"). Com a produção liberada, Empresas oferece "Passar para produção" às que ainda estão em testes.
 - Escritório: em Empresas, "Buscar notas de todas na Receita" consulta todas as empresas com certificado válido em segundo plano e mostra o andamento; em Certificado do escritório, a lista "Empresas atendidas por procuração" liga ou desliga a procuração em várias de uma vez.

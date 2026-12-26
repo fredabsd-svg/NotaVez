@@ -14,6 +14,7 @@ import * as historico from './views/historico.js';
 import * as perfil from './views/perfil.js';
 import * as instalar from './views/instalar.js';
 import * as empresas from './views/empresas.js';
+import * as pendencias from './views/pendencias.js';
 import * as tomadas from './views/tomadas.js';
 import * as nfeRecebidas from './views/nfe-recebidas.js';
 import * as onedrive from './views/onedrive.js';
@@ -24,7 +25,7 @@ import * as assistenteConfig from './views/assistente-config.js';
 import * as empresasLote from './views/empresas-lote.js';
 import * as backup from './views/backup.js';
 import * as email from './views/email.js';
-import { abrirTroca, fecharTroca, ATALHO } from './trocar-empresa.js';
+import { abrirTroca, fecharTroca, mostrarContagem, ATALHO } from './trocar-empresa.js';
 import { periodoDaRota, paramsDaRota } from './periodo.js';
 
 const rotas = [
@@ -49,6 +50,7 @@ const rotas = [
   ['/perfil', perfil.tela],
   ['/instalar', instalar.tela],
   ['/empresas', empresas.lista],
+  ['/pendencias', pendencias.tela],
   ['/empresas/nova', empresas.nova],
   ['/empresas/lote', empresasLote.tela],
   ['/backup', backup.tela],
@@ -95,7 +97,7 @@ function lembrarEmpresa(id) {
 }
 
 // Telas que funcionam sem uma empresa escolhida.
-const SEM_EMPRESA = new Set(['/entrar', '/conta', '/instalar', '/empresas', '/empresas/nova', '/empresas/lote', '/backup', '/email', '/onedrive', '/procurador', '/assistente', '/assistente/configurar']);
+const SEM_EMPRESA = new Set(['/entrar', '/conta', '/instalar', '/empresas', '/pendencias', '/empresas/nova', '/empresas/lote', '/backup', '/email', '/onedrive', '/procurador', '/assistente', '/assistente/configurar']);
 const semEmpresa = (caminho) => SEM_EMPRESA.has(caminho) || caminho.startsWith('/assistente/');
 
 // `emitindo`: há uma nota a caminho da Receita nesta aba (não é hora de trocar de empresa).
@@ -137,6 +139,7 @@ const ABERTURAS = {
   '/notas': { tipo: 'lista', peca: 'carimbo', nome: 'Notas' }, '/tomadas': { tipo: 'lista', peca: 'escaninho', nome: 'Notas tomadas' },
   '/nfe-recebidas': { tipo: 'lista', peca: 'nfe', nome: 'Notas tomadas', titulo: 'Notas tomadas' }, '/empresas': { tipo: 'lista', peca: 'fichario', nome: 'Empresas' },
   '/clientes': { tipo: 'lista', peca: 'clientes', nome: 'Clientes' }, '/servicos': { tipo: 'lista', peca: 'servicos', nome: 'Serviços salvos' },
+  '/pendencias': { tipo: 'lista', peca: 'ampulheta', nome: 'Pendências' },
 };
 const aberturaDaRota = (caminho) => ABERTURAS[caminho] || { tipo: 'trabalho' };
 const no = (id) => document.getElementById(id);
@@ -169,14 +172,17 @@ function mostrarAbertura(a) {
 }
 
 // ----- "Mais" (celular): o que não cabe na barra de baixo, numa folha que sobe -----
-const NO_MAIS = [['/clientes', 'clientes', 'Clientes'], ['/servicos', 'servicos', 'Serviços'], ['/assistente', 'assistente', 'Assistente'],
+const NO_MAIS = [['/pendencias', 'pendencias', 'Pendências'], ['/clientes', 'clientes', 'Clientes'], ['/servicos', 'servicos', 'Serviços'], ['/assistente', 'assistente', 'Assistente'],
   ['/empresas', 'empresas', 'Empresas'], ['/conta', 'conta', 'Conta'], ['/nfe-recebidas', null, 'NF-e recebidas', ICONES.recebida], ['/perfil', null, 'Dados da empresa', ICONES.ajustes]];
+// "Pendências" junta todas as empresas: com uma só, o Início já mostra tudo.
+const variasEmpresas = () => (estado.conta?.empresas || 0) > 1;
 let folhaMais = null;
 function abrirMais() {
   if (folhaMais?.open) return;
   const aqui = `/${(location.hash.slice(2) || '').split(/[/?]/)[0]}`;
-  const itens = NO_MAIS.map(([rota, aba, rotulo, desenho]) => h('li', {}, h('a', { href: `#${rota}`, 'aria-current': aqui === rota ? 'page' : null, onclick: () => folhaMais.close() },
-    aba ? document.querySelector(`.abas a[data-aba="${aba}"] svg`).cloneNode(true) : icone(desenho), rotulo)));
+  const itens = NO_MAIS.filter(([, aba]) => aba !== 'pendencias' || variasEmpresas()).map(([rota, aba, rotulo, desenho]) => h('li', {}, h('a', { href: `#${rota}`, 'aria-current': aqui === rota ? 'page' : null, onclick: () => folhaMais.close() },
+    aba ? document.querySelector(`.abas a[data-aba="${aba}"] svg`).cloneNode(true) : icone(desenho), rotulo,
+    aba === 'pendencias' ? document.querySelector('#aba-pendencias .aba-conta').cloneNode(true) : null)));
   folhaMais = dialogo({
     titulo: 'Mais', baixo: true,
     conteudo: [h('ul', { class: 'menu-folha' }, itens,
@@ -326,6 +332,8 @@ async function renderizar() {
   empresa.classList.toggle('fora-da-empresa', !naEmpresa);
   no('conectado').textContent = estado.conta?.documentoFormatado || estado.conta?.email || 'você';
   mostrarEmpresa();
+  no('aba-pendencias').hidden = !variasEmpresas();
+  mostrarContagem();
   // js/arranque.js usa isto para a moldura já abrir com (ou sem) o menu, sem pular.
   try { localStorage.setItem('nss-menu', estado.conta?.prestadorId ? '1' : '0'); } catch { /* segue sem guardar */ }
   if (NO_MAIS.some(([, aba]) => aba && aba === tela.aba) || tela.aba === 'perfil') no('mais').setAttribute('aria-current', 'true');

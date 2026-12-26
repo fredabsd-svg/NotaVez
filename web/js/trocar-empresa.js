@@ -1,7 +1,7 @@
 // Troca rápida de empresa: um painel sobre a tela atual (clique na empresa aberta ou Ctrl/⌘ + K).
 // A lista abre na hora com a última cópia em memória e se atualiza por trás. A pessoa continua na
 // mesma área (e no mesmo período) em que estava: Notas de novembro de uma → Notas de novembro da outra.
-import { h, aviso, icone, iniciais, plural, semAcento, dataDeInstante, seloSituacao } from './ui.js';
+import { h, aviso, icone, iniciais, plural, semAcento, dataDeInstante } from './ui.js';
 import { api } from './api.js';
 import { comCache } from './store.js';
 import { estado, entrarNaEmpresa, cancelarTroca, empresasRecentes, destinoDaTroca } from './app.js';
@@ -18,7 +18,7 @@ const nfeVencendo = (e) => !!e.certificadoNfeValidoAte && new Date(e.certificado
 export const precisaAtencao = (e) => e.pendentes > 0 || e.rejeitadas > 0 || nfeVencendo(e) || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm || venceEmBreve(e);
 
 // Todos os motivos de uma empresa, na ordem de urgência: quem tem dois problemas mostra os dois.
-// [situação do selo, texto, tipo] — o tipo é o que a fila do Início usa para juntar as linhas.
+// [situação do selo, texto, tipo] — o tipo é o que a tela Pendências usa para juntar as linhas.
 export function motivosDaEmpresa(e) {
   return [
     e.pendentes ? ['pendente', plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'pendente'] : null,
@@ -56,8 +56,15 @@ export function filtrarEmpresas(empresas, termo) {
 
 // ----- lista em memória, por conta -----
 let copia = null; // { usuarioId, empresas }
-export function lembrarLista(empresas) { if (estado.conta) copia = { usuarioId: estado.conta.usuarioId, empresas }; }
+export function lembrarLista(empresas) { if (estado.conta) copia = { usuarioId: estado.conta.usuarioId, empresas }; mostrarContagem(); }
 const listaEmMemoria = () => (copia && copia.usuarioId === estado.conta?.usuarioId ? copia.empresas : null);
+// Quantas empresas pedem atenção, ao lado de "Pendências" no menu. Sem a lista desta conta, não mostra número.
+export function mostrarContagem() {
+  const el = document.querySelector('#aba-pendencias .aba-conta');
+  const n = (listaEmMemoria() || []).filter(precisaAtencao).length;
+  el.hidden = !n;
+  el.replaceChildren(h('span', { 'aria-hidden': 'true' }, String(n)), h('span', { class: 'visualmente-oculto' }, ` (${plural(n, 'empresa', 'empresas')})`));
+}
 async function buscarLista() {
   const usuario = estado.conta?.usuarioId;
   const { empresas } = await comCache('empresas', () => api('GET', '/api/empresas'));
@@ -140,8 +147,8 @@ export function abrirTroca() {
     const el = h('div', { class: 'troca-item', role: 'option', id: `troca-op-${n}`, 'aria-selected': 'false' },
       h('span', { class: 'troca-nome' }, e.nome || 'Empresa sem nome'),
       h('span', { class: 'troca-sub' }, e.documentoFormatado, e.municipio ? ` · ${e.municipio.nome} - ${e.municipio.uf}` : null),
-      h('span', { class: 'troca-motivos' }, e.id === atual ? h('span', { class: 'selo selo-neutro' }, 'Aberta agora') : null,
-        motivosDaEmpresa(e).map(([situacao, texto]) => seloSituacao(situacao, texto))));
+      // Só o que ajuda a achar a empresa: o que está parado em cada uma fica em Pendências.
+      e.id === atual ? h('span', { class: 'troca-motivos' }, h('span', { class: 'selo selo-neutro' }, 'Aberta agora')) : null);
     const o = { empresa: e, el };
     el.addEventListener('click', () => escolher(o));
     // O ponteiro e as setas usam o mesmo destaque: nunca há duas linhas realçadas.
@@ -159,11 +166,8 @@ export function abrirTroca() {
       // Sem busca: as abertas há pouco primeiro. Abrir o painel e apertar Enter volta à empresa anterior.
       const recentes = empresas.length > 5 ? empresasRecentes().filter((id) => id !== atual).map((id) => empresas.find((e) => e.id === id)).filter(Boolean).slice(0, 4) : [];
       if (recentes.length) grupos.push(['Abertas há pouco', recentes]);
-      // Depois, quem precisa de atenção; o resto, por nome.
-      const outras = porNome.filter((e) => !recentes.includes(e));
-      const atencao = outras.filter(precisaAtencao);
-      grupos.push([`Precisam de atenção (${atencao.length})`, atencao]);
-      grupos.push([recentes.length || atencao.length ? 'Demais empresas' : null, outras.filter((e) => !atencao.includes(e))]);
+      // O resto, por nome.
+      grupos.push([recentes.length ? 'Demais empresas' : null, porNome.filter((e) => !recentes.includes(e))]);
     }
     opcoes = [];
     lista.replaceChildren(...grupos.filter(([, es]) => es.length).map(([titulo, es], g) => {

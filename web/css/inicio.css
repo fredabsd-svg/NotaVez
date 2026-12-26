@@ -1,4 +1,4 @@
-/* Início, Empresas (lista, cadastro em lote e o que é só delas na carteira). */
+/* Início, Empresas (lista, troca e cadastro em lote) e Pendências. */
 
 /* ---------- Início: a abertura ---------- */
 .ini .frase { max-width: none; width: 100%; }
@@ -15,15 +15,9 @@
 .ini-avisos { display: flex; flex-direction: column; gap: var(--e2); }
 .ini-avisos .cartao { margin: 0; }
 .ini-fila .fila-item > .btn { min-width: 6.5rem; }
-.ini-fila .ini-nome { text-decoration: underline; text-underline-offset: 3px; }
-@media (min-width: 56.25em) {
-  .ini-fila .fila-item:not(.fila-grupo) { grid-template-columns: 10rem minmax(0, 11rem) minmax(0, 1fr) auto; }
-  .ini-fila .fila-curta .fila-item:not(.fila-grupo) { grid-template-columns: 10rem minmax(0, 1fr) auto; }
-  .ini-fila .fila-grupo { grid-template-columns: 10rem minmax(0, 1fr); }
-}
 .ini-recentes ul { list-style: none; margin: 0; padding: 0; }
 .ini-recentes li { border-top: 1px solid var(--fio); }
-.ini-recentes .ln-cliente, .ini-fila .fila-quem, .ini-fila .fila-motivo { overflow-wrap: anywhere; }
+.ini-recentes .ln-cliente, .ini-fila .fila-motivo { overflow-wrap: anywhere; }
 /* O nome do cliente fica com o que sobra; número, data, situação e valor só com o que precisam. */
 @media (min-width: 56.25em) {
   .ini-recentes .linha-nota.compacta { grid-template-columns: minmax(0, 1fr) minmax(0, 6rem) minmax(0, 8rem) minmax(0, 7rem); column-gap: var(--e3); }
@@ -33,28 +27,20 @@
   .ini-recentes .linha-nota.compacta { grid-template-columns: minmax(0, 1fr) minmax(0, 5.5rem) minmax(0, 5.5rem) minmax(0, 8rem) minmax(0, 7rem); }
   .ini-recentes .linha-nota.compacta .ln-meta > .ln-num { display: block; }
 }
-@media (min-width: 106.25em) {
-  .ini-fila .fila-item:not(.fila-grupo) { grid-template-columns: 10rem minmax(0, 18rem) minmax(0, 1fr) auto; }
-  .ini-fila .fila-curta .fila-item:not(.fila-grupo) { grid-template-columns: 10rem minmax(0, 1fr) auto; }
-}
 
 .ini-apoio > * + * { border-top: 1px solid var(--fio); }
 /* Letra muito grande: a fila empilha como no celular e o total diminui, sem cortar o número no meio. */
 .ini-fila, .ini-apoio { container-type: inline-size; }
 @container (max-width: 40em) {
-  .ini-fila .fila-item:not(.fila-grupo) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "selo btn" "quem btn" "motivo motivo"; }
-  .ini-fila .fila-curta .fila-item:not(.fila-grupo) { grid-template-areas: "selo btn" "motivo btn"; }
-  .ini-fila .fila-item:not(.fila-grupo) > .selo { grid-area: selo; white-space: normal; }
-  .ini-fila .fila-quem { grid-area: quem; }
+  .ini-fila .fila-item { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "selo btn" "motivo btn"; }
+  .ini-fila .fila-item > .selo { grid-area: selo; white-space: normal; }
   .ini-fila .fila-motivo { grid-area: motivo; }
-  .ini-fila .fila-item:not(.fila-grupo) > .btn { grid-area: btn; align-self: center; }
-  .ini-fila .fila-grupo { grid-template-columns: minmax(0, 1fr); }
+  .ini-fila .fila-item > .btn { grid-area: btn; align-self: center; }
 }
 @container (max-width: 15em) { .ini-emitido .ini-total { font-size: var(--t22); } }
 .ini-emitido { display: flex; flex-direction: column; gap: var(--e2); }
 .ini-emitido > * { margin: 0; }
 .ini-emitido h2 { font-size: var(--t16); text-transform: none; }
-.ini-emitido .ini-quem { margin-top: calc(-1 * var(--e1)); font-size: var(--t13); font-weight: 700; }
 .ini-total { font: 800 var(--t40)/1.05 var(--f-titulo); letter-spacing: -.02em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .ini-total { margin: 0; }
 .ini-ano { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 var(--e3); }
@@ -123,36 +109,25 @@
   .ini-colunas .folha-cab { min-height: 34px; padding-block: 0; }
   .ini-colunas .coluna { gap: var(--e2); }
   .ini-fila .fila-item { padding-block: 2px; }
-  .ini-fila .fila-grupo :is(a, button) { min-height: 28px; }
 }
 
 @media (max-width: 56.1875em) {
   .ini-clonar > span:last-child { flex-direction: column; }
-  .ini-colunas .fila-grupo > ul { column-gap: var(--e5); }
-  /* Escritório: etiquetas curtas lado a lado e o carimbo no canto, sobre um fio de tampo; clonar fica logo abaixo,
-     no papel. */
-  .abertura-inicio.ini-escritorio { min-height: 96px; padding-bottom: 18px; background: linear-gradient(var(--parede) calc(100% - 10px), var(--tampo) 0); }
-  .abertura-inicio.ini-escritorio::after { content: ""; position: absolute; pointer-events: none; width: 52px; height: 80px; right: var(--e2); bottom: 5px; background: url(../img/pecas/carimbo-p.webp) right bottom / contain no-repeat; filter: drop-shadow(-3px 3px 2px var(--sombra-contato)); }
-  .ini-escritorio .abertura-texto { padding-right: 68px; }
-  .abertura-inicio.ini-escritorio .parados { flex-direction: row; align-items: center; }
-  .ini-escritorio .so-largo { display: none; }
-  .ini-escritorio .so-estreito { display: inline !important; }
-  .ini-escritorio .abertura-acoes { display: none; }
   .abertura.ini + main .ini-clonar-mesa { display: flex; justify-content: flex-start; margin: 0; text-align: left; }
-  /* Uma empresa só: o total do mês abre a tela, com o carimbo em pé ao lado; o que está parado vem logo abaixo. */
-  .abertura-inicio.ini-uma:has(.ini-resumo) { min-height: 146px; padding-bottom: var(--e4); background: linear-gradient(var(--parede) calc(100% - 22px), var(--tampo) 0); }
-  .abertura-inicio.ini-uma:has(.ini-resumo)::after { content: ""; position: absolute; pointer-events: none; width: 88px; height: 134px; right: var(--e2); bottom: 6px; background: url(../img/pecas/carimbo-p.webp) right bottom / contain no-repeat; filter: drop-shadow(-3px 3px 3px var(--sombra-contato)); }
-  .ini-uma:has(.ini-resumo) .abertura-texto { padding-right: 104px; }
-  .ini-uma:has(.ini-resumo) :is(.parados, .ini-nada, .abertura-acoes) { display: none; }
-  .ini-uma .ini-resumo { display: block; }
+  /* O total do mês abre a tela, com o carimbo em pé ao lado; o que está parado vem logo abaixo. */
+  .abertura-inicio.ini:has(.ini-resumo) { min-height: 146px; padding-bottom: var(--e4); background: linear-gradient(var(--parede) calc(100% - 22px), var(--tampo) 0); }
+  .abertura-inicio.ini:has(.ini-resumo)::after { content: ""; position: absolute; pointer-events: none; width: 88px; height: 134px; right: var(--e2); bottom: 6px; background: url(../img/pecas/carimbo-p.webp) right bottom / contain no-repeat; filter: drop-shadow(-3px 3px 3px var(--sombra-contato)); }
+  .ini:has(.ini-resumo) .abertura-texto { padding-right: 104px; }
+  .ini:has(.ini-resumo) :is(.parados, .ini-nada, .abertura-acoes) { display: none; }
+  .ini .ini-resumo { display: block; }
   .ini-resumo p { margin: 0; font-size: var(--t14); line-height: 1.4; }
   .ini-resumo .ini-total { font: 800 var(--t40)/1.1 var(--f-titulo); color: var(--na-parede); }
   .ini-resumo p + p + p { margin-top: var(--e2); font-size: var(--t13); }
   .ini-resumo .medidor { height: 8px; margin: var(--e1) 0 0; background: var(--borda-parede); }
   .ini-resumo .medidor-fill { background: var(--latao); }
   /* O total do mês já está no alto: na folha ficam o mês anterior, as barras e o ano. */
-  .ini-uma:has(.ini-resumo) + main .ini-emitido .ini-do-mes { display: none; }
-  .ini-uma:has(.ini-resumo) + main .ini-emitido .ini-por-mes { display: inline; }
+  .ini:has(.ini-resumo) + main .ini-emitido .ini-do-mes { display: none; }
+  .ini:has(.ini-resumo) + main .ini-emitido .ini-por-mes { display: inline; }
 }
 
 /* ---------- Empresas: certificado na parede; ferramentas, tabela densa e rodapé numa folha só ---------- */
@@ -233,7 +208,7 @@
   .emp-tabela tr.linha-aberta td:first-child { box-shadow: none; }
 }
 
-/* Carteira (Ctrl K): sem as iniciais coloridas, o nome e os motivos ocupam a linha. */
+/* Troca de empresa (Ctrl K): sem as iniciais coloridas, o nome ocupa a linha. */
 .troca-item { grid-template-columns: minmax(0, 1fr); }
 .troca-item > * { grid-column: 1; }
 
@@ -305,3 +280,15 @@
 
 /* Cores forçadas: as barras dos meses são só cor de fundo e sumiriam. */
 @media (forced-colors: active) { .barra-fill, .barra-mes.atual .barra-fill { background: CanvasText; } }
+
+/* ---------- Pendências: um bloco por problema, com todas as empresas ---------- */
+.pendencias { display: flex; flex-direction: column; gap: var(--e3); max-width: 72rem; }
+.pendencias > .folha { margin: 0; }
+.pend-grupo .folha-cab h2 { display: flex; }
+.pend-grupo .fila-item { grid-template-columns: minmax(0, 20rem) minmax(0, 1fr) auto; }
+.pend-grupo .fila-quem { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e2); overflow-wrap: anywhere; }
+.pend-grupo .fila-motivo { overflow-wrap: anywhere; }
+@media (max-width: 56.1875em) {
+  .pend-grupo .fila-item { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "quem btn" "motivo btn"; }
+  .pend-grupo .fila-quem { grid-area: quem; }
+}

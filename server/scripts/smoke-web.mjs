@@ -154,7 +154,7 @@ try {
   // Início: o que está parado, clonar e as notas recentes; o que foi emitido (por competência) e o limite do MEI ficam à vista.
   await page.goto(`${base}/#/`);
   await page.getByRole('heading', { name: 'Notas recentes' }).waitFor();
-  await page.getByText('Nenhuma nota pendente ou rejeitada nesta empresa.').or(page.locator('.parados')).first().waitFor({ state: 'attached' });
+  await page.getByText('Nenhuma nota pendente ou rejeitada.').or(page.locator('.parados')).first().waitFor({ state: 'attached' });
   await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByText('Notas de teste, sem validade').waitFor();
   await page.getByRole('link', { name: /150,00 em 1 nota emitida/ }).click();
@@ -373,6 +373,35 @@ try {
   await aba2.reload();
   await aba2.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
   await aba2.close();
+  // O que está parado em outra empresa aparece só em Pendências: nem no Início da empresa aberta, nem na troca.
+  await page.route('**/api/empresas', async (r) => {
+    const resposta = await r.fetch(); const corpo = await resposta.json();
+    for (const e of corpo.empresas) if (e.nome === 'EMPRESA FICTICIA SMOKE MEI') Object.assign(e, { pendentes: 1, rejeitadas: 2 });
+    await r.fulfill({ response: resposta, json: corpo });
+  });
+  await page.goto(`${base}/#/`);
+  await page.getByRole('heading', { name: 'CONSULTORIA FICTICIA LTDA' }).waitFor({ state: 'attached' });
+  await page.locator('#aba-pendencias .aba-conta:not([hidden])').waitFor({ state: 'attached' }); // a lista das empresas já chegou
+  assert.doesNotMatch(await page.locator('#conteudo').textContent(), /SMOKE MEI/, 'o Início não mostra pendência de outra empresa');
+  await page.locator('#empresa-ativa').click();
+  await troca.getByRole('option', { name: /SMOKE MEI/ }).waitFor();
+  assert.doesNotMatch(await troca.textContent(), /pendente|rejeitada|atenção/i, 'a troca só ajuda a achar a empresa');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Mais', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Mais' }).getByRole('link', { name: /^Pendências/ }).click();
+  await page.waitForFunction(() => location.hash === '#/pendencias');
+  await page.getByRole('heading', { name: 'Pendências' }).waitFor();
+  await page.locator('.pend-grupo').first().waitFor();
+  assert.equal(await page.locator('.fila-pendente').filter({ hasText: 'SMOKE MEI' }).count(), 1);
+  assert.equal(await page.locator('.fila-rejeitada').filter({ hasText: 'SMOKE MEI' }).count(), 1);
+  // Abrir uma pendência entra na empresa certa, já na lista filtrada; "Voltar" devolve à tela Pendências.
+  await page.locator('.fila-pendente').getByRole('button', { name: /^Verificar EMPRESA FICTICIA SMOKE MEI/ }).click();
+  await page.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
+  assert.match(page.url(), /#\/notas\?situacao=pendente$/);
+  await page.evaluate(() => history.back());
+  await page.getByRole('heading', { name: 'Pendências' }).waitFor();
+  await page.unroute('**/api/empresas');
+  await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id); }, ids['CONSULTORIA FICTICIA LTDA']);
   // Troca de empresa com o resumo demorando: nada da empresa anterior fica na parede enquanto a resposta não chega.
   await page.goto(`${base}/#/`);
   await page.waitForFunction(() => document.getElementById('titulo').textContent === 'CONSULTORIA FICTICIA LTDA');
@@ -548,7 +577,7 @@ try {
   await page.getByText('Responsável fictício de teste', { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.violacoesCsp), []);
   assert.deepEqual(erros, []);
-  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, assistente ao vivo (raciocínio, consultas, Parar, conversas por empresa), troca rápida de empresa (mesma área e mês, teclado, Voltar), busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
+  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, assistente ao vivo (raciocínio, consultas, Parar, conversas por empresa), troca rápida de empresa (mesma área e mês, teclado, Voltar), pendências das outras empresas só na tela delas, busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
 } catch (e) {
   if (page) {
     await mkdir('test-results', { recursive: true });
