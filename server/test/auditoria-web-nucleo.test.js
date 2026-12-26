@@ -31,7 +31,8 @@ globalThis.fetch = async (url, opts) => {
   if (caminho === '/api/conta' && opts.method === 'DELETE') return Response.json({ erro: 'Senha incorreta. A conta não foi excluída.' }, { status: 401 });
   if (caminho === '/api/municipios-falsos') return Response.json({});
   if (caminho === '/api/tabelas/completas/municipios') {
-    return Response.json({ versao: '1', municipios: [{ ibge: '1', nome: 'Ji-Paraná', uf: 'RO' }, { ibge: '2', nome: "Santa Bárbara d'Oeste", uf: 'SP' }, { ibge: '3', nome: 'Embu-Guaçu', uf: 'SP' }] });
+    return Response.json({ versao: '1', municipios: [{ ibge: '1', nome: 'Ji-Paraná', uf: 'RO' }, { ibge: '2', nome: "Santa Bárbara d'Oeste", uf: 'SP' }, { ibge: '3', nome: 'Embu-Guaçu', uf: 'SP' },
+      { ibge: '2923407', nome: 'Palmas de Monte Alto', uf: 'BA' }, { ibge: '4117602', nome: 'Palmas', uf: 'PR' }, { ibge: '1721000', nome: 'Palmas', uf: 'TO' }] });
   }
   if (caminho === '/api/tabelas/versoes') return Response.json({ tabelas: { anexoA: '1' } });
   const id = caminho.split('/')[3];
@@ -171,6 +172,15 @@ test('A199: cidade com hífen ou apóstrofo é achada pelo nome inteiro, com ou 
   assert.deepEqual(await nomes('Santa Bárbara d’Oeste'), ["Santa Bárbara d'Oeste"]);
   assert.deepEqual(await nomes('embu-guacu/sp'), ['Embu-Guaçu']);
   assert.deepEqual(await nomes('embu-guacu/ro'), []);
+});
+
+test('cidade: o nome exato vem primeiro e, entre iguais, a do estado da empresa', async () => {
+  const lista = async (q) => (await store.buscarMunicipio(q)).map((m) => `${m.nome}/${m.uf}`);
+  await store.definirConta({ ...A, empresaMunicipioIbge: '1721000' });
+  assert.deepEqual(await lista('palmas'), ['Palmas/TO', 'Palmas/PR', 'Palmas de Monte Alto/BA']);
+  await store.definirConta({ ...A, empresaMunicipioIbge: '4106902' });
+  assert.deepEqual(await lista('palmas'), ['Palmas/PR', 'Palmas/TO', 'Palmas de Monte Alto/BA']);
+  await store.definirConta(A);
 });
 
 test('A195: quando não há mais nada a enviar, a tela diz "conta", não "sem internet"', async (t) => {

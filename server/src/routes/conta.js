@@ -54,7 +54,7 @@ export async function rotasConta(app) {
     const prestador = req.empresaPedida || empresas === 1 ? req.prestador : null;
     const t = await auth.titular(req.usuario.id);
     return { usuarioId: req.usuario.id, prestadorId: prestador?.id ?? null, email: t.email, temPerfil: !!prestador, empresas, empresaNome: prestador?.nome ?? null,
-      empresaDocumentoFormatado: prestador?.documento ? formatarDocumento(prestador.tipoDocumento, prestador.documento) : null, empresaAmbiente: prestador?.ambiente ?? null,
+      empresaDocumentoFormatado: prestador?.documento ? formatarDocumento(prestador.tipoDocumento, prestador.documento) : null, empresaAmbiente: prestador?.ambiente ?? null, empresaMunicipioIbge: prestador?.municipioIbge ?? null,
       // Empresa atendida por procuração (assina e consulta com o certificado do escritório): a barra da empresa diz isso.
       empresaPorProcuracao: !!prestador?.usaProcuracao,
       nome: t.nome, documentoFormatado: t.documentoFormatado, documentoVerificado: t.documentoVerificado, govbr: t.govbr, semSenha: t.semSenha, temCodigoRecuperacao: t.temCodigoRecuperacao, govbrDisponivel: app.ctx.govbr.configurado };

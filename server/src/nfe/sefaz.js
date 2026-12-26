@@ -5,23 +5,17 @@
 //
 // A conexão usa o certificado A1 da própria empresa (TLS mútuo): a SEFAZ não aceita procuração neste serviço. Aqui só há
 // o pedido e a resposta; as regras de espera (uma hora sem nota nova, 20 consultas pontuais por hora) ficam em busca-sefaz.js.
-import https from 'node:https';
-import tls from 'node:tls';
-import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { XMLParser } from 'fast-xml-parser';
 import { ErroApp } from '../util/erros.js';
 import { assinarEventoNfe } from '../fiscal/assinatura.js';
+import { abrirConexao, esc, inteiroDe, lerResposta, textoDe } from '../dfe/transporte.js';
 
 export const enderecosSefaz = JSON.parse(readFileSync(new URL('./sefaz-enderecos.json', import.meta.url), 'utf8'));
 
 const NS = 'http://www.portalfiscal.inf.br/nfe';
 const WSDL = `${NS}/wsdl`;
-const TAMANHO_MAX_RESPOSTA = 40 * 1024 * 1024;
 const TAMANHO_MAX_DOCUMENTO = 12 * 1024 * 1024;
-// Erros de rede que garantem que o pedido não chegou à SEFAZ.
-const ANTES_DO_ENVIO = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
 // Rejeições do certificado apresentado (NT 2014.002, item 3.8, e regras H04 e H05).
 const REJEICOES_CERTIFICADO = new Set([280, 281, 283, 284, 285, 286, 472, 473, 593]);
 
@@ -36,8 +30,6 @@ export class ErroSefaz extends ErroApp {
 }
 export const ehRejeicaoDeCertificado = (cStat) => REJEICOES_CERTIFICADO.has(cStat);
 
-const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const envelope = (corpo) => `<?xml version="1.0" encoding="utf-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body>${corpo}</soap12:Body></soap12:Envelope>`;
 export const nsuCom15 = (n) => String(n).padStart(15, '0');
 
 // Data e hora de Brasília com o fuso, como pede o leiaute (AAAA-MM-DDThh:mm:ss-03:00).
@@ -65,20 +57,6 @@ export function montarEvento({ ambiente, cnpj, chave, tipo, justificativa = null
 }
 
 // ---------------------------------------------------------------- leitura das respostas
-const leitor = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', textNodeName: '#', removeNSPrefix: true, parseTagValue: false, parseAttributeValue: false,
-  trimValues: true, isArray: (nome) => nome === 'docZip' || nome === 'retEvento' });
-function achar(no, nome) {
-  if (!no || typeof no !== 'object') return undefined;
-  if (Object.hasOwn(no, nome)) return no[nome];
-  for (const v of Object.values(no)) { const r = achar(v, nome); if (r !== undefined) return r; }
-  return undefined;
-}
-const inteiro = (v) => (/^\d+$/.test(String(v ?? '')) ? Number(v) : null);
-const textoDe = (v) => (v === undefined || v === null ? null : typeof v === 'object' ? textoDe(v['#']) : String(v));
-function lerResposta(texto, raiz) {
-  if (!texto || /<!DOCTYPE/i.test(texto)) return null;
-  try { return achar(leitor.parse(texto), raiz) ?? null; } catch { return null; }
-}
 // Documento da distribuição: GZip em Base64. Ilegível = null (quem chama guarda o NSU para tentar de novo).
 function abrirDocumento(base64) {
   try {
@@ -89,32 +67,23 @@ function abrirDocumento(base64) {
 
 export function lerDistribuicao(texto) {
   const r = lerResposta(texto, 'retDistDFeInt');
-  const cStat = inteiro(textoDe(r?.cStat));
+  const cStat = inteiroDe(r?.cStat);
   if (cStat === null) return null;
   return {
-    cStat, motivo: textoDe(r.xMotivo) || '', ultNSU: inteiro(textoDe(r.ultNSU)), maxNSU: inteiro(textoDe(r.maxNSU)),
+    cStat, motivo: textoDe(r.xMotivo) || '', ultNSU: inteiroDe(r.ultNSU), maxNSU: inteiroDe(r.maxNSU),
     documentos: (r.loteDistDFeInt?.docZip ?? []).map((d) => ({
-      nsu: inteiro(typeof d === 'object' ? d['@NSU'] : null), esquema: String((typeof d === 'object' && d['@schema']) || '').replace(/\.xsd$/i, '').slice(0, 60), xml: abrirDocumento(textoDe(d) || ''),
+      nsu: inteiroDe(typeof d === 'object' ? d['@NSU'] : null), esquema: String((typeof d === 'object' && d['@schema']) || '').replace(/\.xsd$/i, '').slice(0, 60), xml: abrirDocumento(textoDe(d) || ''),
     })),
   };
 }
 export function lerRetornoEvento(texto) {
   const r = lerResposta(texto, 'retEnvEvento');
-  if (inteiro(textoDe(r?.cStat)) === null) return null;
+  if (inteiroDe(r?.cStat) === null) return null;
   const inf = r.retEvento?.[0]?.infEvento;
   return {
-    lote: { cStat: inteiro(textoDe(r.cStat)), motivo: textoDe(r.xMotivo) || '' },
-    evento: inf ? { cStat: inteiro(textoDe(inf.cStat)), motivo: textoDe(inf.xMotivo) || '', protocolo: textoDe(inf.nProt), registradoEm: textoDe(inf.dhRegEvento), chave: textoDe(inf.chNFe), tipo: textoDe(inf.tpEvento) } : null,
+    lote: { cStat: inteiroDe(r.cStat), motivo: textoDe(r.xMotivo) || '' },
+    evento: inf ? { cStat: inteiroDe(inf.cStat), motivo: textoDe(inf.xMotivo) || '', protocolo: textoDe(inf.nProt), registradoEm: textoDe(inf.dhRegEvento), chave: textoDe(inf.chNFe), tipo: textoDe(inf.tpEvento) } : null,
   };
-}
-
-// Autoridades aceitas para o servidor da SEFAZ: as do Node e as raízes da ICP-Brasil (o governo já usou as duas).
-let _autoridades;
-function autoridades() {
-  if (_autoridades) return _autoridades;
-  const icp = JSON.parse(readFileSync(new URL('../data/icp-brasil.json', import.meta.url), 'utf8')).certificados
-    .map((b64) => new X509Certificate(Buffer.from(b64, 'base64'))).filter((c) => c.subject === c.issuer).map((c) => c.toString());
-  return (_autoridades = [...tls.rootCertificates, ...icp]);
 }
 
 // `enderecos` e `ca` são trocados nos testes por uma SEFAZ simulada. Sem `ligada`, nada sai daqui (testes e demonstração).
@@ -122,33 +91,15 @@ export function criarSefaz({ enderecos = enderecosSefaz, ca = null, ligada = tru
   // Sessão com o certificado de uma empresa. Feche com `fechar()`: a chave privada não fica na memória além do uso.
   function abrir({ chavePem, certPem, cadeiaPem = [], ambiente, cnpj, uf }) {
     if (!ligada) throw new ErroSefaz('desligada', 'A busca direta na SEFAZ está desligada neste servidor (demonstração ou testes).');
-    const agente = new https.Agent({ key: chavePem, cert: [certPem, ...cadeiaPem].join('\n'), ca: ca ?? autoridades(), keepAlive: true, maxSockets: 3, minVersion: 'TLSv1.2' });
-
-    const enviar = (servico, acao, corpo) => new Promise((resolve) => {
-      const dados = Buffer.from(envelope(corpo), 'utf8');
-      let conectado = false;
-      let relogio = null;
-      const fim = (r) => { clearTimeout(relogio); resolve(r); };
-      const req = https.request(new URL(enderecos[ambiente][servico]), { method: 'POST', agent: agente,
-        headers: { 'Content-Type': `application/soap+xml; charset=utf-8; action="${acao}"`, 'Content-Length': dados.length } }, (res) => {
-        const partes = []; let total = 0;
-        res.on('data', (p) => { total += p.length; if (total > TAMANHO_MAX_RESPOSTA) req.destroy(new Error('Resposta grande demais')); else partes.push(p); });
-        res.on('end', () => fim({ status: res.statusCode, texto: Buffer.concat(partes).toString('utf8') }));
-        res.on('error', (e) => fim({ erro: e, conectado: true }));
-      });
-      req.on('socket', (s) => { if (!s.connecting && s.encrypted) conectado = true; else s.once('secureConnect', () => { conectado = true; }); });
-      req.on('error', (e) => fim({ erro: e, conectado }));
-      relogio = setTimeout(() => req.destroy(Object.assign(new Error('Tempo de resposta esgotado'), { code: 'ETIMEDOUT' })), timeoutMs);
-      req.end(dados);
-    });
-    const naoChegou = (r) => r.erro && !r.conectado && (ANTES_DO_ENVIO.has(r.erro.code) || /SSL|TLS|CERT|EPROTO/i.test(`${r.erro.code} ${r.erro.message}`));
+    const conexao = abrirConexao({ chavePem, certPem, cadeiaPem, ca, timeoutMs });
+    const enviar = (servico, acao, corpo) => conexao.enviar(enderecos[ambiente][servico], acao, corpo);
     const certificadoRecusado = () => new ErroSefaz('certificado', 'A SEFAZ não aceitou o certificado digital da empresa nesta conexão. Confira se o A1 é do próprio CNPJ, está válido e não foi revogado.');
 
     // Consulta (não altera nada na SEFAZ). Devolve o cStat e os documentos; quem chama decide o que fazer com cada resposta.
     async function consultar(tipo, valor) {
       const r = await enviar('distribuicao', `${WSDL}/NFeDistribuicaoDFe/nfeDistDFeInteresse`,
         `<nfeDistDFeInteresse xmlns="${WSDL}/NFeDistribuicaoDFe"><nfeDadosMsg>${montarDistribuicao({ ambiente, cnpj, uf, tipo, valor })}</nfeDadosMsg></nfeDistDFeInteresse>`);
-      if (r.erro) throw new ErroSefaz('comunicacao', 'A SEFAZ não respondeu. O app tenta de novo sozinho.', { enviado: !naoChegou(r) });
+      if (r.erro) throw new ErroSefaz('comunicacao', 'A SEFAZ não respondeu. O app tenta de novo sozinho.', { enviado: !r.naoChegou });
       const lido = lerDistribuicao(r.texto);
       if (lido) return lido;
       if (r.status === 403) throw certificadoRecusado();
@@ -160,7 +111,7 @@ export function criarSefaz({ enderecos = enderecosSefaz, ca = null, ligada = tru
     async function manifestar({ chave, tipo, justificativa }) {
       const r = await enviar('evento', `${WSDL}/NFeRecepcaoEvento4/nfeRecepcaoEventoNF`,
         `<nfeDadosMsg xmlns="${WSDL}/NFeRecepcaoEvento4">${montarEvento({ ambiente, cnpj, chave, tipo, justificativa }, { chavePem, certPem })}</nfeDadosMsg>`);
-      if (r.erro && naoChegou(r)) throw new ErroSefaz('comunicacao', 'Não foi possível conectar à SEFAZ. Nada foi enviado: tente de novo em alguns minutos.');
+      if (r.naoChegou) throw new ErroSefaz('comunicacao', 'Não foi possível conectar à SEFAZ. Nada foi enviado: tente de novo em alguns minutos.');
       const lido = r.erro ? null : lerRetornoEvento(r.texto);
       if (!lido && r.status === 403) throw certificadoRecusado();
       if (!lido) throw new ErroSefaz('incerto', 'A SEFAZ não respondeu a tempo. A manifestação pode ter sido registrada: envie a mesma de novo em alguns minutos para conferir (a SEFAZ não registra duas vezes).', { enviado: true });
@@ -171,7 +122,7 @@ export function criarSefaz({ enderecos = enderecosSefaz, ca = null, ligada = tru
       // 135/136: registrado agora. 573: já estava registrado (envio repetido ou feito fora do app).
       return { registrado: !!e && [135, 136, 573].includes(cStat), jaEstava: cStat === 573, cStat, motivo, protocolo: e?.protocolo ?? null, registradoEm: e?.registradoEm ?? null };
     }
-    return { consultar, manifestar, fechar: () => agente.destroy() };
+    return { consultar, manifestar, fechar: conexao.fechar };
   }
   return { abrir, ligada };
 }

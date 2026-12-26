@@ -220,7 +220,7 @@ export function situacaoSelo(n) {
   if (n.situacao === 'emitida' && n.importadaConferida === false) {
     return h('span', { class: 'selo selo-simulacao situacao' }, desenhoSituacao('simulacao'), `${n.rotulo || PALAVRAS.emitida} · não conferida`);
   }
-  return h('span', { class: `selo selo-${n.situacao} situacao s-${n.situacao}` }, desenhoSituacao(n.situacao), n.rotulo || n.situacao);
+  return h('span', { class: `selo selo-${n.situacao} situacao s-${n.situacao}` }, desenhoSituacao(n.situacao), n.rotulo || PALAVRAS[n.situacao] || n.situacao);
 }
 
 export function carregando(texto = 'Carregando…') {

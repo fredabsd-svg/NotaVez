@@ -1,0 +1,10 @@
+{
+  "_nota": "Regras com vigência por data de emissão (AAAA-MM-DD). A data de emissão decide.",
+  "ibsCbs": [
+    { "de": "2026-01-01", "ate": "2026-12-31", "pIBSUF": "0.1000", "pIBSMun": "0.00", "pCBS": "0.9000", "fonte": "LC 214/2025, art. 343 e 346; NFCom NT 2026.005 v1.02 (rejeição 326)" },
+    { "de": "2027-01-01", "ate": "2028-12-31", "pIBSUF": "0.0500", "pIBSMun": "0.0500", "pCBS": "10.4000", "fonte": "IT 2026.002 v2.00 (CBS 10,4% em 2027); NFCom NT 2027.001 v1.00 (IBS 0,05% + 0,05%). Comunicado conjunto RFB/CGIBS de 24/12/2026: desde 01/01/2027 destacam-se as alíquotas reais (CBS 10,4% e IBS 0,1%), como teste e sem cobrança até 28/02/2027" }
+  ],
+  "totalDoDocumentoSomaIbsCbs": { "de": "2027-03-01", "fonte": "NFCom NT 2027.001 v1.00 (até lá vTotDFe = vNF)" },
+  "pisCofins": { "ate": "2027-02-28", "fonte": "EC 132/2023; comunicado conjunto RFB/CGIBS de 24/12/2026: PIS e Cofins continuam até 28/02/2027" },
+  "simplesSemAtualizacao": { "de": "2027-03-01", "fonte": "NFCom NT 2026.005 v1.02: grupo gTribSN obrigatório para o Simples (rejeições 1101 e 1103)" }
+}

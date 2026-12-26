@@ -1,0 +1,8 @@
+{
+  "fonte": "NT CT-e 2025.001 v1.14b, 2026.004 v1.02 e 2027.001 v1.00 (até 28/02/2027 a SEFAZ aceita as duas). Comunicado conjunto RFB/CGIBS de 24/12/2026: desde 01/01/2027 destacam-se as alíquotas reais (CBS 10,4% e IBS 0,1%), como teste e sem cobrança até 28/02/2027; a cobrança começa em 01/03/2027 (src/fiscal/regras/vigencia.js). IBS de 2027: LC 214/2025, art. 344 (0,05% estadual e 0,05% municipal). Conferido em 26/12/2026. Percentuais.",
+  "vigencias": [
+    { "de": "2026-01-01", "ate": "2026-12-31", "pIBSUF": "0.1000", "pIBSMun": "0.0000", "pCBS": "0.9000", "somaNoTotal": false },
+    { "de": "2027-01-01", "ate": "2027-02-28", "pIBSUF": "0.0500", "pIBSMun": "0.0500", "pCBS": "10.4000", "somaNoTotal": false },
+    { "de": "2027-03-01", "ate": "2027-12-31", "pIBSUF": "0.0500", "pIBSMun": "0.0500", "pCBS": "10.4000", "somaNoTotal": true }
+  ]
+}

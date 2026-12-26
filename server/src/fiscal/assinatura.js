@@ -20,11 +20,13 @@ export function assinarPedidoEvento(xml, { chavePem, certPem }) {
   return assinarElemento(xml, 'infPedReg', { chavePem, certPem });
 }
 
-// Evento da NF-e (manifestação do destinatário): o leiaute da NF-e ainda fixa RSA-SHA1 e SHA-1 (xmldsig-core-schema_v1.01);
-// com SHA-256 a SEFAZ recusa por falha de esquema.
-export function assinarEventoNfe(xml, { chavePem, certPem }) {
-  return assinarElemento(xml, 'infEvento', { chavePem, certPem }, { assinatura: 'http://www.w3.org/2000/09/xmldsig#rsa-sha1', digest: 'http://www.w3.org/2000/09/xmldsig#sha1', c14n: C14N });
+// Documentos e eventos da SEFAZ (NF-e, NFC-e, CT-e, NFCom): o leiaute deles ainda fixa RSA-SHA1 e SHA-1
+// (xmldsig-core-schema_v1.01); com SHA-256 a SEFAZ recusa por falha de esquema.
+const ALG_SEFAZ = { assinatura: 'http://www.w3.org/2000/09/xmldsig#rsa-sha1', digest: 'http://www.w3.org/2000/09/xmldsig#sha1', c14n: C14N };
+export function assinarElementoSefaz(xml, elemento, { chavePem, certPem }) {
+  return assinarElemento(xml, elemento, { chavePem, certPem }, ALG_SEFAZ);
 }
+export const assinarEventoNfe = (xml, material) => assinarElementoSefaz(xml, 'infEvento', material);
 
 function assinarElemento(xml, elemento, { chavePem, certPem }, alg = ALG) {
   const sig = new SignedXml({
@@ -39,7 +41,9 @@ function assinarElemento(xml, elemento, { chavePem, certPem }, alg = ALG) {
     transforms: ['http://www.w3.org/2000/09/xmldsig#enveloped-signature', alg.c14n],
     digestAlgorithm: alg.digest,
   });
-  sig.computeSignature(xml, { location: { reference: `//*[local-name(.)='${elemento}']`, action: 'after' } });
+  // Na DPS a <Signature> é irmã logo depois do elemento assinado; nos documentos da SEFAZ ela é a última do documento
+  // (depois do suplemento com o QR Code).
+  sig.computeSignature(xml, { location: alg === ALG_SEFAZ ? { reference: `//*[local-name(.)='${elemento}']/..`, action: 'append' } : { reference: `//*[local-name(.)='${elemento}']`, action: 'after' } });
   return sig.getSignedXml();
 }
 

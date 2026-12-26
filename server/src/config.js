@@ -33,6 +33,7 @@ export const ambientesSefin = JSON.parse(
 );
 
 let _chave;
+const cnpjRespTec = (process.env.NOTAVEZ_RESPTEC_CNPJ || '').toUpperCase().replace(/[.\-/\s]/g, '');
 export const config = {
   // Lida só quando usada (scripts que não guardam dados não precisam dela).
   get chaveMestra() { return (_chave ??= chaveMestra()); },
@@ -94,6 +95,9 @@ export const config = {
   },
   cookieSeguro: !dev,
   versaoAplicativo: 'NotaSemStress-0.1.0',
+  // Responsável técnico pelo sistema emissor (grupo infRespTec): algumas SEFAZ exigem na NFC-e, no CT-e e na NFCom.
+  respTec: /^[0-9A-Z]{12}\d{2}$/.test(cnpjRespTec) ? { cnpj: cnpjRespTec, contato: process.env.NOTAVEZ_RESPTEC_CONTATO || '',
+    email: process.env.NOTAVEZ_RESPTEC_EMAIL || '', fone: (process.env.NOTAVEZ_RESPTEC_FONE || '').replace(/\D/g, '') } : null,
   // Série da DPS: faixa 00001–49999 é reservada a "aplicativo próprio" (Anexo I, leiaute campo serie).
   serieDpsPadrao: '1',
   // Tempo mínimo entre um envio incerto e o reenvio (evita corrida com o processamento).

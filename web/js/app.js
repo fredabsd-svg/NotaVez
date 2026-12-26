@@ -17,6 +17,7 @@ import * as empresas from './views/empresas.js';
 import * as pendencias from './views/pendencias.js';
 import * as tomadas from './views/tomadas.js';
 import * as nfeRecebidas from './views/nfe-recebidas.js';
+import * as sefaz from './views/sefaz.js';
 import * as onedrive from './views/onedrive.js';
 import * as assistida from './views/assistida.js';
 import * as procurador from './views/procurador.js';
@@ -60,6 +61,13 @@ const rotas = [
   ['/tomadas/:id', tomadas.detalhe],
   ['/nfe-recebidas', nfeRecebidas.lista],
   ['/nfe-recebidas/:id', nfeRecebidas.detalhe],
+  ['/sefaz', sefaz.lista],
+  ['/sefaz/configurar/:modelo', sefaz.configurar],
+  ['/sefaz/nova/:modelo', sefaz.nova],
+  ['/sefaz/nota/:id', sefaz.nota],
+  ['/sefaz/nota/:id/revisao', sefaz.revisao],
+  ['/sefaz/produtos/:modelo', sefaz.produtos],
+  ['/sefaz/produtos/:modelo/:id', sefaz.produto],
   ['/onedrive', onedrive.tela],
   ['/assistente', assistente.tela],
   ['/assistente/configurar', assistenteConfig.configurar],
@@ -67,7 +75,7 @@ const rotas = [
 ];
 // Áreas que existem em qualquer empresa: ao trocar de empresa, a pessoa continua na mesma área
 // (das notas tomadas de uma para as notas tomadas da outra), em vez de voltar ao Início.
-export const AREAS_DA_EMPRESA = ['/', '/notas', '/tomadas', '/nfe-recebidas', '/clientes', '/servicos', '/perfil', '/assistente'];
+export const AREAS_DA_EMPRESA = ['/', '/notas', '/tomadas', '/nfe-recebidas', '/sefaz', '/clientes', '/servicos', '/perfil', '/assistente'];
 export const areaDe = (caminho) => { const a = `/${String(caminho || '').split('/')[1] || ''}`; return AREAS_DA_EMPRESA.includes(a) ? a : '/'; };
 // Fechar o mês de dezenas de empresas: a troca leva junto o período e a situação escolhidos na lista.
 // Busca digitada e o registro aberto ficam para trás: são daquela empresa.
@@ -78,14 +86,15 @@ export function destinoDaTroca(hash) {
   const query = Object.fromEntries(new URLSearchParams(qs || ''));
   const manter = area === '/notas' ? { ...(query.situacao ? { situacao: query.situacao } : {}), ...paramsDaRota(periodoDaRota(query)) }
     : area === '/tomadas' ? paramsDaRota(periodoDaRota(query))
-      : area === '/nfe-recebidas' ? Object.fromEntries(['situacao', 'vence'].filter((k) => query[k]).map((k) => [k, query[k]])) : {};
+      : area === '/nfe-recebidas' ? Object.fromEntries(['situacao', 'vence'].filter((k) => query[k]).map((k) => [k, query[k]]))
+        : area === '/sefaz' ? Object.fromEntries(['modelo', 'situacao', 'mes'].filter((k) => query[k]).map((k) => [k, query[k]])) : {};
   const p = new URLSearchParams(manter).toString();
   return `${area}${p ? `?${p}` : ''}`;
 }
 // Lista de onde vem um registro aberto ("/nota/abc" é das notas); vazio se o caminho não é de um registro.
 const listaDo = (caminho) => { const area = areaDe(String(caminho).replace(/^\/nota\//, '/notas/')); return area !== '/' && area !== caminho ? area : ''; };
 // Telas de um registro que pertence a uma empresa: não existem na outra.
-const REGISTRO_DA_EMPRESA = /^\/(nota|notas|clientes|servicos|tomadas|nfe-recebidas)\/(?!novo$)[^/]+/;
+const REGISTRO_DA_EMPRESA = /^\/(nota|notas|clientes|servicos|tomadas|nfe-recebidas|sefaz)\/(?!novo$)[^/]+/;
 
 // Empresas abertas há pouco neste aparelho (só os identificadores), para a troca rápida do escritório.
 const chaveRecentes = () => `nss-empresas-recentes:${estado.conta?.usuarioId || ''}`;
@@ -138,6 +147,7 @@ const ABERTURAS = {
   '/': { tipo: 'inicio' }, '/entrar': { tipo: 'entrada' },
   '/notas': { tipo: 'lista', peca: 'carimbo', nome: 'Notas' }, '/tomadas': { tipo: 'lista', peca: 'escaninho', nome: 'Notas tomadas' },
   '/nfe-recebidas': { tipo: 'lista', peca: 'nfe', nome: 'Notas tomadas', titulo: 'Notas tomadas' }, '/empresas': { tipo: 'lista', peca: 'fichario', nome: 'Empresas' },
+  '/sefaz': { tipo: 'lista', peca: 'notas', nome: 'NFC-e, CT-e e NFCom' },
   '/clientes': { tipo: 'lista', peca: 'clientes', nome: 'Clientes' }, '/servicos': { tipo: 'lista', peca: 'servicos', nome: 'Serviços salvos' },
   '/pendencias': { tipo: 'lista', peca: 'ampulheta', nome: 'Pendências' },
 };
@@ -173,7 +183,7 @@ function mostrarAbertura(a) {
 
 // ----- "Mais" (celular): o que não cabe na barra de baixo, numa folha que sobe -----
 const NO_MAIS = [['/pendencias', 'pendencias', 'Pendências'], ['/clientes', 'clientes', 'Clientes'], ['/servicos', 'servicos', 'Serviços'], ['/assistente', 'assistente', 'Assistente'],
-  ['/empresas', 'empresas', 'Empresas'], ['/conta', 'conta', 'Conta'], ['/nfe-recebidas', null, 'NF-e recebidas', ICONES.recebida], ['/perfil', null, 'Dados da empresa', ICONES.ajustes]];
+  ['/empresas', 'empresas', 'Empresas'], ['/conta', 'conta', 'Conta'], ['/sefaz', 'sefaz', 'NFC-e, CT-e e NFCom'], ['/nfe-recebidas', null, 'NF-e recebidas', ICONES.recebida], ['/perfil', null, 'Dados da empresa', ICONES.ajustes]];
 // "Pendências" junta todas as empresas: com uma só, o Início já mostra tudo.
 const variasEmpresas = () => (estado.conta?.empresas || 0) > 1;
 let folhaMais = null;

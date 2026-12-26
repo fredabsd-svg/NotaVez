@@ -18,7 +18,8 @@ import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 
 // 2: e-mail das notas (configuração de envio da conta e histórico de envios de cada nota).
 // 3: NF-e recebidas (configuração da busca pela ACBr, documentos lidos com o XML e manifestações do destinatário).
-export const ESQUEMA = 3;
+// 4: NFC-e, CT-e e NFCom (dados da empresa, configuração, documentos e produtos).
+export const ESQUEMA = 4;
 const T = 'texto'; const I = 'inteiro'; const C = 'cifrado'; const CJ = 'cifrado-json'; const CB = 'cifrado-binario';
 const col = (nome, tipo = T, obrigatoria = false, padrao = null) => ({ nome, tipo, obrigatoria, padrao });
 const texto = (v) => (v === null || v === undefined || v === '' ? null : typeof v === 'string' ? v : Buffer.from(v.$b64, 'base64').toString('utf8'));
@@ -83,6 +84,20 @@ export const TABELAS = [
       col('justificativa_cifrada', C), col('situacao', T, true), col('acbr_id'), col('codigo_status', I), col('motivo_status'), col('numero_protocolo'),
       col('data_registro'), col('automatica', I, true, 0), col('criado_em', T, true), col('atualizado_em', T, true)],
     indices: { chave_indice: (l) => indiceCego(texto(l.chave_cifrada)) } },
+  // NFC-e, CT-e e NFCom. A numeração por CNPJ é do servidor (ver aplicarPlano): sobe até o maior número dos documentos.
+  { nome: 'dfe_emitentes', escopo: 'empresa', ordem: 'prestador_id', ignorar: [],
+    colunas: [col('prestador_id', T, true), col('dados_cifrados', CJ, true), col('atualizado_em', T, true)] },
+  { nome: 'dfe_config', escopo: 'empresa', ordem: 'prestador_id, modelo', ignorar: [],
+    colunas: [col('prestador_id', T, true), col('modelo', T, true), col('ativa', I, true, 0), col('ambiente', T, true, 'homologacao'), col('serie', I, true, 1), col('dados_cifrados', CJ),
+      col('criado_em', T, true), col('atualizado_em', T, true)] },
+  { nome: 'dfe_documentos', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice'],
+    colunas: [col('id', T, true), col('prestador_id', T, true), col('modelo', T, true), col('ambiente', T, true), col('situacao', T, true), col('serie', I), col('numero', I), col('codigo'),
+      col('chave_cifrada', C), col('rascunho_cifrado', CJ, true), col('destinatario_cifrado', CJ), col('valor'), col('emitido_em'), col('xml_cifrado', C), col('xml_anterior_cifrado', CJ), col('xml_autorizado_cifrado', C), col('protocolo'),
+      col('autorizado_em'), col('erros_json'), col('tentativas', I, true, 0), col('enviado_em'), col('processamento_ate'), col('proxima_verificacao_em'), col('cancelamento_cifrado', CJ), col('origem_id'),
+      col('versao', I, true, 1), col('criado_em', T, true), col('atualizado_em', T, true)],
+    indices: { chave_indice: (l) => (texto(l.chave_cifrada) ? indiceCego(texto(l.chave_cifrada)) : null) } },
+  { nome: 'dfe_produtos', escopo: 'empresa', ordem: 'id', ignorar: [],
+    colunas: [col('id', T, true), col('prestador_id', T, true), col('modelo', T, true), col('codigo', T, true), col('dados_cifrados', CJ, true), col('usado_em'), col('criado_em', T, true), col('atualizado_em', T, true)] },
   { nome: 'certificados_procurador', escopo: 'conta', ordem: 'id', ignorar: ['usuario_id'],
     colunas: [col('id', T, true), col('pfx_cifrado', CB, true), col('senha_cifrada', C, true), col('titular'), col('tipo_documento'),
       col('documento_cifrado', C), col('emissor'), col('valido_de'), col('valido_ate'), col('criado_em', T, true), col('removido_em')] },
@@ -177,7 +192,7 @@ export async function exportarConta(db, usuarioId, { app = '0', agora = new Date
       let linhas;
       if (t.nome === 'prestadores') linhas = prestadoresBrutos;
       else if (t.escopo === 'conta') linhas = await db.all(`SELECT * FROM ${t.nome} WHERE usuario_id = ? ORDER BY ${t.ordem}`, usuarioId);
-      else linhas = await db.all(`SELECT * FROM ${t.nome} WHERE ${empresaDe} ORDER BY ${t.ordem}${t.nome === 'distribuicao_dfe' ? ', ambiente, documento_indice' : t.ordem === 'id' || t.nome === 'nfe_distribuicao' ? '' : ', id'}`, usuarioId);
+      else linhas = await db.all(`SELECT * FROM ${t.nome} WHERE ${empresaDe} ORDER BY ${t.ordem}${t.nome === 'distribuicao_dfe' ? ', ambiente, documento_indice' : t.ordem === 'id' || ['nfe_distribuicao', 'dfe_emitentes', 'dfe_config'].includes(t.nome) ? '' : ', id'}`, usuarioId);
       tabelas[t.nome] = linhas.map((bruta) => {
         const l = {};
         for (const c of t.colunas) {
@@ -286,11 +301,11 @@ export function validarConteudo(conteudo, { sentinelaAtual = indiceCego(SENTINEL
       vistos.add(k);
     }
   };
-  for (const t of ['prestadores', 'certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'nfe_documentos', 'nfe_manifestacoes', 'certificados_procurador', 'ia_conversas']) unicos(t, (l) => l.id);
+  for (const t of ['prestadores', 'certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'nfe_documentos', 'nfe_manifestacoes', 'dfe_documentos', 'dfe_produtos', 'certificados_procurador', 'ia_conversas']) unicos(t, (l) => l.id);
   if (tb.ia_config.length > 1) throw erro('Backup inválido: mais de uma configuração do assistente.');
   if (tb.email_config.length > 1) throw erro('Backup inválido: mais de uma configuração de e-mail.');
   const empresas = new Set(tb.prestadores.map((p) => p.id));
-  for (const t of ['certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'distribuicao_dfe', 'nfe_distribuicao', 'nfe_documentos', 'nfe_manifestacoes']) {
+  for (const t of ['certificados', 'clientes', 'servicos', 'notas', 'notas_emails', 'notas_tomadas', 'distribuicao_dfe', 'nfe_distribuicao', 'nfe_documentos', 'nfe_manifestacoes', 'dfe_emitentes', 'dfe_config', 'dfe_documentos', 'dfe_produtos']) {
     for (const l of tb[t]) if (!empresas.has(l.prestador_id)) throw erro(`Backup inválido: ${t} aponta para uma empresa que não está no backup.`);
   }
   const notasDe = new Map(tb.notas.map((n) => [n.id, n.prestador_id]));
@@ -299,6 +314,12 @@ export function validarConteudo(conteudo, { sentinelaAtual = indiceCego(SENTINEL
   unicos('notas', (l) => (texto(l.chave_cifrada) ? `${l.prestador_id}:${texto(l.chave_cifrada)}` : null));
   unicos('notas', (l) => (texto(l.id_dps_cifrado) ? `${l.ambiente}:${texto(l.id_dps_cifrado)}` : null));
   unicos('notas_tomadas', (l) => `${l.prestador_id}:${l.ambiente}:${texto(l.chave_cifrada)}`);
+  unicos('dfe_emitentes', (l) => l.prestador_id);
+  unicos('dfe_config', (l) => `${l.prestador_id}:${l.modelo}`);
+  unicos('dfe_documentos', (l) => (l.numero === null ? null : `${l.prestador_id}:${l.modelo}:${l.ambiente}:${l.serie}:${l.numero}`));
+  unicos('dfe_documentos', (l) => (texto(l.chave_cifrada) ? `${l.prestador_id}:${texto(l.chave_cifrada)}` : null));
+  unicos('dfe_produtos', (l) => `${l.prestador_id}:${l.modelo}:${l.codigo}`);
+  for (const l of tb.dfe_documentos) if (l.numero !== null && !(l.numero >= 1 && l.numero <= 999_999_999 && l.serie >= 0 && l.serie <= 999)) throw erro('Backup inválido: numeração de nota fora da faixa aceita.');
   // A fonte das NF-e decide quem é consultado: qualquer outra coisa no arquivo vale como a ACBr.
   for (const l of tb.nfe_distribuicao) if (l.fonte !== 'sefaz') l.fonte = 'acbr';
   // Backup de antes da trava: duas manifestações conclusivas em andamento na mesma nota não cabem no banco. Fica a mais nova;
@@ -426,6 +447,17 @@ export async function notasQueFicam(db, usuarioId, plano) {
   });
 }
 
+// O mesmo para NFC-e, CT-e e NFCom: fica a daqui sempre que já tiver número (o número pertence a ela).
+export async function dfesQueFicam(db, usuarioId, plano) {
+  const noBackup = new Map(plano.tabelas.dfe_documentos.map((n) => [n.id, n]));
+  const empresas = new Set(plano.tabelas.prestadores.map((p) => p.id));
+  const atuais = await db.all('SELECT d.id, d.prestador_id, d.situacao, d.xml_autorizado_cifrado IS NOT NULL AS com_xml FROM dfe_documentos d JOIN prestadores p ON p.id = d.prestador_id WHERE p.usuario_id = ? AND d.numero IS NOT NULL', usuarioId);
+  return atuais.filter((n) => {
+    const b = noBackup.get(n.id);
+    return empresas.has(n.prestador_id) && !(b && b.situacao === n.situacao && ['emitida', 'cancelada'].includes(b.situacao) && (b.xml_autorizado_cifrado || !n.com_xml));
+  });
+}
+
 // Contagens atuais da conta e o que se perderia (notas que estão no app e não no backup).
 export async function estadoAtual(db, usuarioId, plano = null) {
   const contar = async (sql) => Number((await db.get(sql, usuarioId))?.n || 0);
@@ -449,7 +481,7 @@ export async function estadoAtual(db, usuarioId, plano = null) {
     const empresasBackup = new Set(plano.tabelas.prestadores.map((p) => p.id));
     foraDoBackup = {
       // Já foram à Receita depois do backup: continuam como estão, em vez de voltar a rascunho.
-      mantidas: ficam.size,
+      mantidas: ficam.size + (await dfesQueFicam(db, usuarioId, plano)).length,
       notas: fora.length, emitidas: fora.filter((n) => ['emitida', 'cancelada'].includes(n.situacao)).length,
       emAberto: fora.filter((n) => ['pendente', 'enviando'].includes(n.situacao)).length,
       empresas: (await db.all('SELECT id, nome FROM prestadores WHERE usuario_id = ?', usuarioId)).filter((p) => !empresasBackup.has(p.id)).map((p) => p.nome || 'Empresa sem nome'),
@@ -473,7 +505,10 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
   // atravessam a restauração (nas empresas que continuam existindo).
   // As notas que já foram à Receita (e o histórico de e-mails delas) saem de lado antes de apagar, e voltam por cima do backup.
   const ficam = (await notasQueFicam(db, usuarioId, plano)).map((n) => n.id);
-  plano.mantidas = { notas: new Set(ficam), notas_emails: new Set(), substituidas: new Set() };
+  const dfes = (await dfesQueFicam(db, usuarioId, plano)).map((n) => n.id);
+  plano.mantidas = { notas: new Set(ficam), notas_emails: new Set(), substituidas: new Set(), dfes: new Set(dfes), dfesSubstituidos: new Set() };
+  await db.run('DROP TABLE IF EXISTS dfes_que_ficam');
+  await db.run('CREATE TEMP TABLE dfes_que_ficam ON COMMIT DROP AS SELECT d.* FROM dfe_documentos d WHERE d.id = ANY(?::text[])', dfes);
   await db.run('DROP TABLE IF EXISTS notas_que_ficam'); await db.run('DROP TABLE IF EXISTS emails_que_ficam');
   await db.run('CREATE TEMP TABLE notas_que_ficam ON COMMIT DROP AS SELECT n.* FROM notas n WHERE n.id = ANY(?::text[])', ficam);
   await db.run('CREATE TEMP TABLE emails_que_ficam ON COMMIT DROP AS SELECT e.* FROM notas_emails e WHERE e.nota_id = ANY(?::text[])', ficam);
@@ -500,6 +535,19 @@ export async function aplicarPlano(db, usuarioId, plano, { sondas } = {}) {
     await db.run('INSERT INTO notas_emails SELECT * FROM emails_que_ficam');
     for (const e of await db.all('SELECT id FROM emails_que_ficam')) plano.mantidas.notas_emails.add(e.id);
   }
+  if (dfes.length) {
+    // A versão do backup do mesmo documento (mesmo id, número ou chave) dá lugar à daqui.
+    const saem = (await db.all(`SELECT DISTINCT d.id FROM dfe_documentos d JOIN dfes_que_ficam f ON d.id = f.id OR (d.prestador_id = f.prestador_id AND (d.chave_indice = f.chave_indice
+      OR (d.modelo = f.modelo AND d.ambiente = f.ambiente AND d.serie = f.serie AND d.numero = f.numero))) JOIN prestadores p ON p.id = d.prestador_id WHERE p.usuario_id = ?`, usuarioId)).map((d) => d.id);
+    for (const id of saem) plano.mantidas.dfesSubstituidos.add(id);
+    await db.run('DELETE FROM dfe_documentos WHERE id = ANY(?::text[])', saem);
+    await db.run('INSERT INTO dfe_documentos SELECT * FROM dfes_que_ficam');
+  }
+  // Numeração: só sobe, até o maior número já usado nos documentos.
+  await db.run(`INSERT INTO dfe_numeracao (documento_indice, modelo, ambiente, serie, ultimo)
+    SELECT p.documento_indice, d.modelo, d.ambiente, d.serie, max(d.numero) FROM dfe_documentos d JOIN prestadores p ON p.id = d.prestador_id
+      WHERE p.usuario_id = ? AND d.numero IS NOT NULL AND p.documento_indice IS NOT NULL GROUP BY 1, 2, 3, 4
+    ON CONFLICT (documento_indice, modelo, ambiente, serie) DO UPDATE SET ultimo = GREATEST(dfe_numeracao.ultimo, LEAST(EXCLUDED.ultimo, dfe_numeracao.ultimo::bigint + ${SALTO_NUMERO_DPS}))`, usuarioId);
   const restauradas = new Set(tb.prestadores.map((p) => p.id));
   for (const c of cancelamentos.filter((x) => restauradas.has(x.prestador_id))) {
     await db.run('INSERT INTO cancelamentos_sem_nota (prestador_id, chave_indice, visto_em) VALUES (?,?,?) ON CONFLICT DO NOTHING', c.prestador_id, c.chave_indice, c.visto_em);
@@ -531,12 +579,14 @@ export async function verificarRestauracao(db, usuarioId, plano, { app } = {}) {
   const depois = await exportarConta(db, usuarioId, { app });
   const divergentes = [];
   // Notas mantidas (já foram à Receita) e as versões delas que o backup trazia: conferidas à parte, por contagem.
-  const m = plano.mantidas || { notas: new Set(), notas_emails: new Set(), substituidas: new Set() };
-  const fora = { notas: (l) => m.notas.has(l.id) || m.substituidas.has(l.id), notas_emails: (l) => m.notas_emails.has(l.id) };
+  const m = plano.mantidas || { notas: new Set(), notas_emails: new Set(), substituidas: new Set(), dfes: new Set(), dfesSubstituidos: new Set() };
+  const fora = { notas: (l) => m.notas.has(l.id) || m.substituidas.has(l.id), notas_emails: (l) => m.notas_emails.has(l.id), dfe_documentos: (l) => m.dfes.has(l.id) || m.dfesSubstituidos.has(l.id) };
+  const mantidasDe = { notas: m.notas.size, notas_emails: m.notas.size, dfe_documentos: m.dfes.size };
+  if (depois.tabelas.dfe_documentos.filter((n) => m.dfes.has(n.id)).length !== m.dfes.size) divergentes.push('notas já enviadas à SEFAZ');
   if (depois.tabelas.notas.filter((n) => m.notas.has(n.id)).length !== m.notas.size) divergentes.push('notas já enviadas à Receita');
   for (const nome of SUBSTITUIDAS) {
     const parte = (linhas) => { const l = linhas.filter((x) => !fora[nome](x)); return { linhas: l.length, sha256: hashLinhas(l) }; };
-    const comum = m.notas.size && fora[nome];
+    const comum = mantidasDe[nome] && fora[nome];
     const esperado = comum ? parte(plano.tabelas[nome]) : plano.esperado[nome];
     const obtido = comum ? parte(depois.tabelas[nome]) : depois.manifesto[nome];
     if (obtido.linhas !== esperado.linhas || obtido.sha256 !== esperado.sha256) divergentes.push(`${nome} (esperado ${esperado.linhas}, gravado ${obtido.linhas})`);
