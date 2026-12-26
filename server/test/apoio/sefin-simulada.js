@@ -3,8 +3,8 @@
 // com TLS mútuo, valida assinatura e XSD, e aplica algumas regras oficiais.
 // NÃO substitui os testes no ambiente oficial de produção restrita.
 import https from 'node:https';
-import forge from 'node-forge';
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { certServidor } from './certificado-teste.js';
 import { conferirAssinatura } from '../../src/fiscal/assinatura.js';
 import { validarXsd } from '../../src/fiscal/xsd.js';
 
@@ -12,21 +12,6 @@ import { validarXsd } from '../../src/fiscal/xsd.js';
 // Os testes da NT 009 trocam estado.leiaute e conferem a troca automática do app.
 process.env.NOTAVEZ_LEIAUTE_DPS ??= 'nt004';
 import { municipio, servicoNacional } from '../../src/fiscal/tabelas.js';
-
-function certServidor(caPem, caChavePem) {
-  const { pki } = forge;
-  const k = pki.rsa.generateKeyPair(2048);
-  const c = pki.createCertificate();
-  c.publicKey = k.publicKey;
-  c.serialNumber = '10';
-  c.validity.notBefore = new Date(Date.now() - 86400_000);
-  c.validity.notAfter = new Date(Date.now() + 86400_000);
-  c.setSubject([{ name: 'commonName', value: 'localhost' }]);
-  c.setIssuer(pki.certificateFromPem(caPem).subject.attributes);
-  c.setExtensions([{ name: 'subjectAltName', altNames: [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }] }]);
-  c.sign(pki.privateKeyFromPem(caChavePem), forge.md.sha256.create());
-  return { key: pki.privateKeyToPem(k.privateKey), cert: pki.certificateToPem(c) };
-}
 
 const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const tag = (xml, t) => xml.match(new RegExp(`<${t}>([^<]*)</${t}>`))?.[1];

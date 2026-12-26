@@ -1,9 +1,11 @@
 // NF-e recebidas (mercadorias) no app unificado: a empresa é a DESTINATÁRIA.
 //
-// A busca na SEFAZ é feita pela própria ACBr (distribuição automática, no intervalo configurado, respeitando o mínimo
-// de 1 hora: sem risco de "consumo indevido"). O app só LÊ o que a ACBr já baixou (consultas que não consomem
-// créditos) e guarda aqui, inclusive o XML (o primeiro download de cada XML é gratuito). A busca imediata na SEFAZ
-// e as manifestações consomem créditos da ACBr.
+// Cada empresa escolhe a fonte:
+// - 'sefaz': o app consulta o Ambiente Nacional diretamente, com o certificado da empresa e sem custo (busca-sefaz.js);
+// - 'acbr': a ACBr consulta a SEFAZ (distribuição automática, no intervalo configurado, respeitando o mínimo de 1 hora: sem
+//   risco de "consumo indevido"). O app só LÊ o que a ACBr já baixou (consultas que não consomem créditos) e guarda aqui,
+//   inclusive o XML (o primeiro download de cada XML é gratuito). A busca imediata na SEFAZ e as manifestações consomem
+//   créditos da ACBr.
 //
 // Chave de acesso, emitente e XML ficam cifrados; a chave tem índice cego para juntar nota, eventos e manifestações.
 // Nas telas e na API, a nota é identificada pelo id interno do documento (a chave não vai na URL nem nos registros).
@@ -15,7 +17,9 @@ import { municipio } from '../fiscal/tabelas.js';
 import { ErroApp, invalido, naoEncontrado } from '../util/erros.js';
 import { proximaTentativa } from '../util/espera.js';
 import { acbrConfigurada, ambienteAcbr, ErroAcbr } from './acbr.js';
-import { criarDesligamentos } from './desligamento.js';
+import { agendarDesligamentoAcbr, criarDesligamentos } from './desligamento.js';
+import { criarBuscaSefaz, ehDaSefaz, ESPERA_MS, lacunasDe } from './busca-sefaz.js';
+import { gerarDanfeNfe } from './danfe/index.js';
 import { lerCertificado } from '../fiscal/certificado.js';
 import { extrairCamposXml } from './xml.js';
 import {
@@ -30,6 +34,7 @@ export const ACEITE_ACBR_VERSAO = '2026-12-25';
 const POR_PAGINA_ACBR = 100;
 const INTERVALO_MINIMO_LEITURA_MS = 5 * 60_000;
 const XMLS_POR_VEZ = 4;
+const DIRETAS_POR_VEZ = 3;
 // Envio de manifestação sem resposta há mais que isto: a função foi encerrada no meio (ela dura no máximo 5 minutos).
 const ENVIO_INTERROMPIDO_MS = 10 * 60_000;
 const CONCLUSIVAS = CODIGOS_MANIFESTACAO.filter((c) => TIPOS_MANIFESTACAO[c].conclusiva);
@@ -58,13 +63,17 @@ const corta = (v, n) => (v === null || v === undefined ? null : String(v).slice(
 const emMs = (iso) => (iso ? Date.parse(iso) : null);
 const violacaoUnica = (e) => e?.code === '23505' || /duplicate key|unique constraint/i.test(String(e?.message || ''));
 
-export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadeia }) {
+export function criarNfeRecebidas({ db, repo, acbr, sefaz, consultarCnpj, conferirCadeia }) {
   // ------------------------------------------------------------------ configuração por empresa
   const linha = (prestadorId) => db.get('SELECT * FROM nfe_distribuicao WHERE prestador_id = ?', prestadorId);
 
-  async function pendencias(prestador) {
+  // A busca desta empresa já foi ativada alguma vez, na fonte dela?
+  const pronta = (l) => !!(l?.fonte === 'sefaz' ? l.configurada_em : l?.empresa_cadastrada_em);
+
+  async function pendencias(prestador, fonte) {
     const p = [];
-    if (!acbrConfigurada()) p.push({ id: 'servidor', texto: 'A integração com a ACBr API ainda não foi configurada neste servidor (ACBR_CLIENT_ID e ACBR_CLIENT_SECRET nas variáveis de ambiente do servidor).' });
+    if (fonte === 'sefaz' && !sefaz.ligada) p.push({ id: 'servidor', texto: 'A busca direta na SEFAZ está desligada neste servidor (demonstração ou testes).' });
+    if (fonte !== 'sefaz' && !acbrConfigurada()) p.push({ id: 'servidor', texto: 'A integração com a ACBr API ainda não foi configurada neste servidor (ACBR_CLIENT_ID e ACBR_CLIENT_SECRET nas variáveis de ambiente do servidor).' });
     if (prestador.tipoDocumento !== 'CNPJ') p.push({ id: 'cnpj', texto: 'A busca de NF-e recebidas é por CNPJ.' });
     const cert = await repo.certificadoAtivo(prestador.id);
     if (!cert) {
@@ -116,10 +125,16 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
   }
 
   async function estado(prestador) {
-    const [l, { lista, cert }] = await Promise.all([linha(prestador.id), pendencias(prestador)]);
+    const l = await linha(prestador.id);
+    // Empresa nova: direto na SEFAZ, sem custo. Quem já usava a ACBr continua nela até trocar.
+    const fonte = l?.configurada_em || l?.empresa_cadastrada_em ? l.fonte : sefaz.ligada ? 'sefaz' : 'acbr';
+    const { lista, cert } = await pendencias(prestador, fonte);
     const ambiente = l?.ambiente || 'producao';
+    const direta = fonte === 'sefaz';
     return {
       integracaoConfigurada: acbrConfigurada(),
+      fonte,
+      fontes: { sefaz: sefaz.ligada, acbr: acbrConfigurada() },
       configurada: !!l?.configurada_em,
       ativa: !!l?.ativa,
       // Notas de fornecedores existem na produção, mesmo que a empresa emita NFS-e em testes.
@@ -131,12 +146,17 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
       aceiteAcbrEm: l?.aceite_acbr_versao === ACEITE_ACBR_VERSAO ? l.aceite_acbr_em : null,
       empresaCadastradaEm: l?.empresa_cadastrada_em || null,
       certificadoEnviadoEm: l?.certificado_enviado_em || null,
-      certificadoDesatualizado: !!(l?.ativa && cert && l.certificado_enviado_id !== cert.id),
+      certificadoDesatualizado: !!(!direta && l?.ativa && cert && l.certificado_enviado_id !== cert.id),
+      // Só na busca direta: quando a SEFAZ aceita a próxima consulta deste CNPJ, notas que outro programa leu antes e ainda
+      // faltam aqui, e se a SEFAZ só começou a separar as notas agora (primeira consulta deste CNPJ).
+      proximaBuscaEm: direta && l ? await direto.esperaAte(prestador.id, ambiente) : null,
+      notasPorBuscar: direta ? lacunasDe(l).reduce((s, x) => s + x.ate - x.de, 0) : 0,
+      semFilaNaSefaz: direta && !!l?.ultima_sincronizacao_em && Number(l.ultimo_nsu) === 0,
       ultimaSincronizacaoEm: l?.ultima_sincronizacao_em || null,
       ultimoErro: l?.ultimo_erro_cifrado ? decifrar(l.ultimo_erro_cifrado) : null,
       ultimoErroEm: l?.ultimo_erro_em || null,
       pendencias: lista,
-      totais: l?.empresa_cadastrada_em ? await contarNotas(prestador, ambiente) : { notas: 0, pendentes: 0, vencendo: 0, vencidas: 0 },
+      totais: pronta(l) ? await contarNotas(prestador, ambiente) : { notas: 0, pendentes: 0, vencendo: 0, vencidas: 0 },
       prazos: { conclusivaDias: PRAZO_MANIFESTACAO_DIAS, cienciaDias: PRAZO_CIENCIA_DIAS },
     };
   }
@@ -216,6 +236,65 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
   }
   const desligamentos = criarDesligamentos({ db, acbr, configuracaoAcbr, publicar: publicarConfiguracao });
 
+  // Um CNPJ, uma busca. A conta ACBr é uma só no servidor (duas contas do app sobrescreveriam a configuração uma da outra), e
+  // na SEFAZ a fila de cada CNPJ também é uma só (duas leituras se atropelam e bloqueiam o CNPJ).
+  async function exigirExclusivo(prestador) {
+    const outro = await db.get(`SELECT 1 AS x FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
+      JOIN nfe_titulares t ON t.documento_indice = p.documento_indice AND t.usuario_id = p.usuario_id
+      WHERE d.ativa = 1 AND d.prestador_id <> ? AND p.documento_indice = (SELECT documento_indice FROM prestadores WHERE id = ?) LIMIT 1`, prestador.id, prestador.id);
+    if (outro) throw new ErroApp(409, 'Este CNPJ já está com a busca de NF-e ativa em outra empresa ou conta deste app.');
+  }
+
+  // Antes de sair da ACBr: lê o que ela já trouxe e vê em que ponto da fila da SEFAZ ela parou e quando consultou pela última
+  // vez. Assim a busca direta continua do mesmo ponto e respeita a espera de 1 hora. Sem resposta da ACBr, parte do que já foi lido.
+  async function despedirDaAcbr(prestador, l) {
+    const saida = { nsu: null, consultaEm: null };
+    if (!l?.empresa_cadastrada_em || l.fonte !== 'acbr' || !acbrConfigurada()) return saida;
+    try {
+      const lida = await sincronizar(prestador, { forcar: true, prazoMs: 25_000 });
+      const anteriores = (await acbr.chamar('GET', '/distribuicao/nfe', { query: { cpf_cnpj: prestador.documento, ambiente: ambienteAcbr(l.ambiente), $top: 10 } }))?.data ?? [];
+      const feitas = anteriores.filter((d) => d.status === 'concluido');
+      // Só pula para o ponto da ACBr se tudo o que ela trouxe já está aqui.
+      if (lida.situacao === 'concluida') saida.nsu = Math.max(0, ...feitas.map((d) => Number(d.ultimo_nsu) || 0)) || null;
+      saida.consultaEm = feitas.map((d) => isoOuNulo(d.data_hora_resposta || d.created_at)).filter(Boolean).sort().at(-1) ?? null;
+    } catch { /* a ACBr não respondeu: a SEFAZ informa o ponto da fila na primeira consulta */ }
+    return saida;
+  }
+
+  // Busca direta na SEFAZ: nada é cadastrado fora do app. Vindo da ACBr, a automação dela é desligada (duas leituras da mesma
+  // fila bloqueariam o CNPJ); se ela não responder agora, a rodada automática repete até conseguir.
+  async function configurarDireto(usuarioId, prestador, l, c) {
+    let daAcbr = { nsu: null, consultaEm: null };
+    if (c.ativa) {
+      const { lista } = await pendencias(prestador, 'sefaz');
+      if (lista.length) throw new ErroApp(422, lista.map((x) => x.texto).join(' '), { pendencias: lista });
+      await exigirExclusivo(prestador);
+      await exigirTitular(prestador);
+      if (l && l.fonte !== 'sefaz') { daAcbr = await despedirDaAcbr(prestador, l); l = await linha(prestador.id); }
+    }
+    const trocou = !!l && l.fonte !== 'sefaz';
+    const outroAmbiente = !!l && l.ambiente !== c.ambiente;
+    await db.transacao(async () => {
+      if (trocou) {
+        await agendarDesligamentoAcbr(db, { prestadorId: prestador.id });
+        // Em andamento na ACBr, que ninguém mais vai conferir: a próxima tentativa confere com a SEFAZ.
+        await db.run(`UPDATE nfe_manifestacoes SET situacao = 'erro', acbr_id = NULL, motivo_status = 'Em andamento na troca para a busca direta: será conferida com a SEFAZ no próximo envio.', atualizado_em = ?
+          WHERE prestador_id = ? AND situacao IN ('enviando', 'pendente')`, agora(), prestador.id);
+      }
+      await db.run(`INSERT INTO nfe_distribuicao (prestador_id, ambiente, fonte, criado_em, atualizado_em) VALUES (?,?,'sefaz',?,?) ON CONFLICT (prestador_id) DO NOTHING`, prestador.id, c.ambiente, agora(), agora());
+      // O NSU é de cada ambiente: trocou, continua do maior já guardado nele.
+      await db.run(`UPDATE nfe_distribuicao SET fonte = 'sefaz', ativa = ?, ambiente = ?, ciencia_automatica = ?, intervalo_horas = ?, configurada_em = ?,
+        ultimo_nsu = CASE WHEN ambiente = ? THEN GREATEST(ultimo_nsu, ?::bigint) ELSE COALESCE((SELECT max(nsu) FROM nfe_documentos x WHERE x.prestador_id = nfe_distribuicao.prestador_id AND x.ambiente = ?), 0) END
+        ${trocou || outroAmbiente ? ', cursor = NULL, sincronizando_ate = NULL, ultima_sincronizacao_em = NULL, nsu_lacunas = NULL' : ''},
+        ultimo_erro_cifrado = NULL, ultimo_erro_em = NULL, atualizado_em = ? WHERE prestador_id = ?`,
+      c.ativa ? 1 : 0, c.ambiente, c.cienciaAutomatica ? 1 : 0, c.intervaloHoras, agora(), c.ambiente, daAcbr.nsu ?? 0, c.ambiente, agora(), prestador.id);
+      if (daAcbr.consultaEm && !outroAmbiente) await direto.adiarAte(prestador.id, c.ambiente, new Date(Date.parse(daAcbr.consultaEm) + ESPERA_MS).toISOString());
+    });
+    if (trocou) await desligamentos.processar({ ateMs: Date.now() + 8_000 }).catch(() => {});
+    await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.configurada', entidade: 'prestador', entidadeId: prestador.id, detalhes: { fonte: 'sefaz', ...c } });
+    return estado(prestador);
+  }
+
   async function configurar(usuarioId, prestador, entrada = {}) {
     const c = {
       ativa: entrada.ativa === true,
@@ -225,23 +304,23 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     };
     if (!INTERVALOS_HORAS.includes(c.intervaloHoras)) throw invalido('Intervalo de busca inválido.', { intervaloHoras: 'Escolha um dos intervalos da lista.' });
     let l = await linha(prestador.id);
+    // Desligar não troca a fonte. Sem a fonte no pedido (aplicativo antigo ainda aberto), vale a que a empresa já usa.
+    const fonte = c.ativa && ['sefaz', 'acbr'].includes(entrada.fonte) ? entrada.fonte : l?.fonte ?? 'acbr';
+    if (fonte === 'sefaz') return configurarDireto(usuarioId, prestador, l, c);
     let cad = null;
     if (c.ativa) {
-      const { lista } = await pendencias(prestador);
+      const { lista } = await pendencias(prestador, 'acbr');
       if (lista.length) throw new ErroApp(422, lista.map((x) => x.texto).join(' '), { pendencias: lista });
       // A chave privada vai para um terceiro: sem autorização expressa, nada sai daqui.
       if (entrada.aceiteAcbr !== true) {
         throw invalido('Para buscar as NF-e, marque a autorização: o certificado A1 e a senha são enviados à ACBr API.',
           { aceiteAcbr: 'Marque a autorização para continuar.' });
       }
-      // A conta ACBr é uma só no servidor: o mesmo CNPJ ativo em duas contas do app sobrescreveria a configuração da outra.
-      const outro = await db.get(`SELECT 1 AS x FROM nfe_distribuicao d JOIN prestadores p ON p.id = d.prestador_id
-        JOIN nfe_titulares t ON t.documento_indice = p.documento_indice AND t.usuario_id = p.usuario_id
-        WHERE d.ativa = 1 AND d.prestador_id <> ? AND p.documento_indice = (SELECT documento_indice FROM prestadores WHERE id = ?) LIMIT 1`, prestador.id, prestador.id);
-      if (outro) throw new ErroApp(409, 'Este CNPJ já está com a busca de NF-e ativa em outra empresa ou conta deste app.');
+      await exigirExclusivo(prestador);
       await exigirTitular(prestador);
       cad = await dadosCadastro(prestador, l, entrada.email);
     }
+    const voltou = l?.fonte === 'sefaz'; // da busca direta para a ACBr
     if (!l) {
       await db.run(`INSERT INTO nfe_distribuicao (prestador_id, ambiente, criado_em, atualizado_em) VALUES (?,?,?,?) ON CONFLICT (prestador_id) DO NOTHING`,
         prestador.id, c.ambiente, agora(), agora());
@@ -282,11 +361,12 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     // O NSU é de cada ambiente: trocou de ambiente, a leitura recomeça (o que já foi lido não se repete) e a que estiver em
     // andamento perde a vez. Com um desligamento a caminho da ACBr, a configuração fica por confirmar (a leitura seguinte reenvia).
     await db.run(`UPDATE nfe_distribuicao SET ultimo_nsu = CASE WHEN ambiente = ? THEN ultimo_nsu ELSE 0 END, cursor = CASE WHEN ambiente = ? THEN cursor END,
-      sincronizando_ate = CASE WHEN ambiente = ? THEN sincronizando_ate END, acbr_confirmada_em = ?, ativa = ?, ambiente = ?, ciencia_automatica = ?, intervalo_horas = ?, configurada_em = ?,
+      sincronizando_ate = CASE WHEN ambiente = ? THEN sincronizando_ate END, fonte = 'acbr', nsu_lacunas = NULL, acbr_confirmada_em = ?, ativa = ?, ambiente = ?, ciencia_automatica = ?, intervalo_horas = ?, configurada_em = ?,
       ultimo_erro_cifrado = NULL, ultimo_erro_em = NULL, atualizado_em = ? WHERE prestador_id = ?`,
     c.ambiente, c.ambiente, c.ambiente, desligando ? null : agora(), c.ativa ? 1 : 0, c.ambiente, c.cienciaAutomatica ? 1 : 0, c.intervaloHoras, agora(), agora(), prestador.id);
+    if (voltou) await db.run('UPDATE nfe_distribuicao SET cursor = NULL, sincronizando_ate = NULL WHERE prestador_id = ?', prestador.id);
     if (c.ativa) await desligamentos.cancelar(prestador.id);
-    await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.configurada', entidade: 'prestador', entidadeId: prestador.id, detalhes: c });
+    await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.configurada', entidade: 'prestador', entidadeId: prestador.id, detalhes: { fonte: 'acbr', ...c } });
     return estado(prestador);
   }
 
@@ -318,8 +398,11 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     // Os que já estão aqui saem numa consulta só (a cada rodada, quase todos já estão).
     const ids = (docs || []).map(idAcbr).filter(Boolean);
     const conhecidos = new Set((ids.length ? await db.all('SELECT acbr_id FROM nfe_documentos WHERE prestador_id = ? AND acbr_id = ANY(?::text[])', prestadorId, ids) : []).map((x) => x.acbr_id));
+    // O que veio direto da SEFAZ (a empresa já esteve na outra fonte) tem o mesmo NSU: não entra de novo.
+    const nsus = (docs || []).map((d) => numeroOuNulo(d?.nsu)).filter((x) => x !== null);
+    const diretos = new Set((nsus.length ? await db.all("SELECT nsu FROM nfe_documentos WHERE prestador_id = ? AND ambiente = ? AND nsu = ANY(?::bigint[]) AND acbr_id LIKE 'sefaz:%'", prestadorId, ambiente, nsus) : []).map((x) => Number(x.nsu)));
     for (const d of docs || []) {
-      if (!d?.id || !d.schema || conhecidos.has(idAcbr(d))) continue;
+      if (!d?.id || !d.schema || conhecidos.has(idAcbr(d)) || diretos.has(d.nsu)) continue;
       const chave = d.chave_acesso && chaveAceita(chaveLimpa(d.chave_acesso)) ? chaveLimpa(d.chave_acesso) : null;
       const tipo = d.tipo_documento === 'evento' || d.tipo_documento === 'nota' ? d.tipo_documento : (/evento/i.test(d.schema) ? 'evento' : 'nota');
       const dados = {
@@ -349,6 +432,10 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     await exigirTitular(prestador);
     const xml = await acbr.chamar('GET', `/distribuicao/nfe/documentos/${encodeURIComponent(doc.acbr_id)}/xml`, { resposta: 'texto' });
     if (!xml || !xml.includes('<')) throw new ErroApp(502, 'A ACBr API devolveu um XML vazio para este documento.');
+    return guardarXml(prestador, doc, xml);
+  }
+  // Guarda (cifrado) o XML de um documento já listado e completa os campos que faltavam.
+  async function guardarXml(prestador, doc, xml) {
     const c = extrairCamposXml(xml);
     const atuais = decifrarJson(doc.dados_cifrados) || {};
     const dados = {
@@ -372,7 +459,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
   // XMLs que faltam (os completos primeiro), alguns de cada vez. O documento que falha espera cada vez mais para ser
   // tentado de novo e não trava os outros; falha geral da ACBr encerra a leitura.
   async function baixarXmls(prestador, limite, prazo, r) {
-    const semXml = await db.all(`SELECT * FROM nfe_documentos WHERE prestador_id = ? AND xml_cifrado IS NULL AND (xml_proxima_em IS NULL OR xml_proxima_em <= ?)
+    const semXml = await db.all(`SELECT * FROM nfe_documentos WHERE prestador_id = ? AND xml_cifrado IS NULL AND acbr_id NOT LIKE 'sefaz:%' AND (xml_proxima_em IS NULL OR xml_proxima_em <= ?)
       ORDER BY resumo ASC, COALESCE(recebido_em, criado_em) DESC LIMIT ?`, prestador.id, agora(), limite);
     for (let i = 0; i < semXml.length; i += XMLS_POR_VEZ) {
       if (Date.now() > prazo) { r.situacao = 'parcial'; return; }
@@ -450,7 +537,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
   // sempre. Vira resultado incerto, que o app confere com a ACBr antes de qualquer novo envio.
   const corteInterrompidos = () => new Date(Date.now() - ENVIO_INTERROMPIDO_MS).toISOString();
   const soltarInterrompidos = (prestadorId) => db.run(`UPDATE nfe_manifestacoes SET situacao = 'erro', atualizado_em = ?,
-      motivo_status = 'Envio interrompido (sem resposta da ACBr): será conferido antes de um novo envio.'
+      motivo_status = 'Envio interrompido (sem resposta): será conferido antes de um novo envio.'
     WHERE prestador_id = ? AND acbr_id IS NULL AND situacao IN ('enviando', 'pendente') AND atualizado_em < ?`, agora(), prestadorId, corteInterrompidos());
 
   // Traz da ACBr as manifestações (inclusive as automáticas) e atualiza as que estavam pendentes.
@@ -503,9 +590,11 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
   async function sincronizar(prestador, { forcar = false, prazoMs = 40_000, limiteXml = 30 } = {}) {
     const base = { situacao: 'concluida', documentosNovos: 0, xmlsBaixados: 0, xmlsComFalha: 0, manifestacoesAtualizadas: 0, certificadoAtualizado: false };
     const atual = await linha(prestador.id);
-    if (!atual?.empresa_cadastrada_em) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de atualizar.');
+    if (!pronta(atual)) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de atualizar.');
+    if (atual.fonte === 'sefaz' && !atual.ativa) throw invalido('A busca de NF-e desta empresa está desligada. Ligue-a em "Configuração da busca".');
     await exigirTitular(prestador);
     if (!forcar && atual.ultima_sincronizacao_em && Date.now() - emMs(atual.ultima_sincronizacao_em) < INTERVALO_MINIMO_LEITURA_MS) return { ...base, situacao: 'ignorada' };
+    if (!forcar && atual.fonte === 'sefaz' && !direto.vencida(atual)) return { ...base, situacao: 'ignorada' };
     // Trava: só uma leitura por empresa ao mesmo tempo (vale para todas as instâncias).
     const ate = new Date(Date.now() + 3 * 60_000).toISOString();
     const trava = await db.run('UPDATE nfe_distribuicao SET sincronizando_ate = ?, ultima_tentativa_em = ? WHERE prestador_id = ? AND (sincronizando_ate IS NULL OR sincronizando_ate < ?)',
@@ -520,6 +609,18 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     // dele, e o NSU daqui pularia as notas que saíram junto.
     const gravar = async (campos, ...valores) => (await db.run(`UPDATE nfe_distribuicao SET ${campos} WHERE prestador_id = ? AND sincronizando_ate = ?`, ...valores, prestador.id, ate)).changes === 1;
     try {
+      if (l.fonte === 'sefaz') {
+        const lida = await direto.ler(prestador, l, { prazo, r, gravar, manual: forcar });
+        if (lida.interrompida) return { ...r, situacao: 'interrompida' };
+        // Documentos que a ACBr listou antes da troca e ainda estão sem o XML.
+        if (acbrConfigurada() && Date.now() < prazo) await baixarXmls(prestador, limiteXml, prazo, r).catch(() => {});
+        if (Date.now() < prazo) await conferirDestinatarios(prestador);
+        await soltarInterrompidos(prestador.id);
+        // Sem consulta nova (ainda na espera), o aviso anterior continua valendo.
+        if (lida.consultou || lida.aviso) await gravar('ultimo_erro_cifrado = ?, ultimo_erro_em = ?', lida.aviso ? cifrar(lida.aviso) : null, lida.aviso ? agora() : null);
+        await gravar('sincronizando_ate = NULL, atualizado_em = ?', agora());
+        return r;
+      }
       // Recusa do certificado ou da configuração não impede a leitura do que já chegou: aparece como aviso e é tentada
       // de novo na próxima.
       if (l.ativa && l.acbr_confirmada_em) {
@@ -538,7 +639,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
         }
       }
       // Certificado vencido, ausente ou de outro CNPJ: a ACBr não consulta a SEFAZ, e a leitura não pode parecer normal.
-      if (l.ativa) aviso = (await pendencias(prestador)).lista.find((p) => p.id.startsWith('certificado'))?.texto ?? aviso;
+      if (l.ativa) aviso = (await pendencias(prestador, 'acbr')).lista.find((p) => p.id.startsWith('certificado'))?.texto ?? aviso;
 
       // 1) Documentos novos a partir do último NSU (com retomada se a leitura for longa).
       const cursor = l.cursor ? JSON.parse(l.cursor) : { nsu: Number(l.ultimo_nsu), pular: 0, maiorNsu: Number(l.ultimo_nsu) };
@@ -581,22 +682,30 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
 
   // Rodada automática: todas as empresas ativas de todas as contas, até o prazo; as que faltarem ficam para a próxima
   // rodada. Começa por quem espera há mais tempo desde a última tentativa: a que sempre falha não passa na frente.
+  // As da ACBr vão uma a uma (a conta é uma só); as da busca direta, algumas por vez (cada CNPJ tem a própria fila na SEFAZ).
   async function sincronizarTodas({ ateMs = Date.now() + 120_000 } = {}) {
-    if (!acbrConfigurada()) return { empresas: 0, concluidas: 0, falhas: 0, restantes: 0, configurada: false };
-    const desligadas = await desligamentos.processar({ ateMs: Date.now() + (ateMs - Date.now()) * 0.2 });
-    const ids = await db.all(`SELECT prestador_id FROM nfe_distribuicao WHERE empresa_cadastrada_em IS NOT NULL AND (ativa = 1 OR cursor IS NOT NULL)
-      ORDER BY COALESCE(ultima_tentativa_em, ultima_sincronizacao_em) ASC NULLS FIRST`);
+    const comAcbr = acbrConfigurada();
+    const desligadas = comAcbr ? await desligamentos.processar({ ateMs: Date.now() + (ateMs - Date.now()) * 0.2 }) : { desligadas: 0, falhas: 0 };
+    const todas = await db.all(`SELECT prestador_id, fonte FROM nfe_distribuicao WHERE (fonte = 'acbr' AND empresa_cadastrada_em IS NOT NULL AND (ativa = 1 OR cursor IS NOT NULL))
+      OR (fonte = 'sefaz' AND configurada_em IS NOT NULL AND ativa = 1) ORDER BY COALESCE(ultima_tentativa_em, ultima_sincronizacao_em) ASC NULLS FIRST`);
+    const ids = todas.filter((x) => (x.fonte === 'sefaz' ? sefaz.ligada : comAcbr));
+    if (!ids.length && !comAcbr && !sefaz.ligada) return { empresas: 0, concluidas: 0, falhas: 0, restantes: 0, configurada: false };
+    await direto.limparControle();
     const res = { empresas: ids.length, concluidas: 0, falhas: 0, restantes: 0, ...(desligadas.desligadas || desligadas.falhas ? { desligamentos: desligadas } : {}) };
-    for (const { prestador_id: id } of ids) {
-      const resta = ateMs - Date.now();
-      if (resta < 8_000) { res.restantes++; continue; }
-      try {
-        const p = await repo.prestador(id);
-        if (!p) continue;
-        await sincronizar(p, { prazoMs: Math.min(resta - 5_000, 30_000), limiteXml: 100 });
-        res.concluidas++;
-      } catch { res.falhas++; }
-    }
+    const atender = async (fila) => {
+      for (let x = fila.shift(); x; x = fila.shift()) {
+        const resta = ateMs - Date.now();
+        if (resta < 8_000) { res.restantes++; continue; }
+        try {
+          const p = await repo.prestador(x.prestador_id);
+          if (!p) continue;
+          await sincronizar(p, { prazoMs: Math.min(resta - 5_000, 30_000), limiteXml: 100 });
+          res.concluidas++;
+        } catch { res.falhas++; }
+      }
+    };
+    const diretas = ids.filter((x) => x.fonte === 'sefaz');
+    await Promise.all([atender(ids.filter((x) => x.fonte !== 'sefaz')), ...Array.from({ length: DIRETAS_POR_VEZ }, () => atender(diretas))]);
     return res;
   }
 
@@ -615,7 +724,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
   // "ignorar_tempo_espera" (risco de bloqueio por consumo indevido, rejeição 656).
   async function buscarNaSefaz(usuarioId, prestador, { chave = null, documentoId = null } = {}) {
     const l = await linha(prestador.id);
-    if (!l?.empresa_cadastrada_em) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de buscar notas.');
+    if (!pronta(l)) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de buscar notas.');
     await exigirTitular(prestador);
     const ambiente = ambienteAcbr(l.ambiente);
     const uf = municipio(prestador.municipioIbge)?.uf;
@@ -626,9 +735,18 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
       exigirMesmoAmbiente(d.ambiente, l.ambiente);
       alvo = decifrar(d.chave_cifrada);
     }
+    if (alvo && !chaveValida(alvo)) throw invalido('Chave de acesso inválida.');
+    if (l.fonte === 'sefaz') {
+      if (!alvo) {
+        const lida = await sincronizar(prestador, { forcar: true });
+        return { status: 'concluido', codigoStatus: null, motivo: null, documentos: lida.documentosNovos, sincronizacao: lida };
+      }
+      const x = await direto.porChave(prestador, l, alvo);
+      await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.busca_sefaz', entidade: 'prestador', entidadeId: prestador.id, detalhes: { tipo: 'cons-chave', codigoStatus: x.cStat } });
+      return { status: x.cStat === 138 ? 'concluido' : 'erro', codigoStatus: x.cStat, motivo: x.motivo, documentos: x.recebidos, sincronizacao: null };
+    }
     let corpo;
     if (alvo) {
-      if (!chaveValida(alvo)) throw invalido('Chave de acesso inválida.');
       corpo = { cpf_cnpj: prestador.documento, ambiente, uf_autor: uf, tipo_consulta: 'cons-chave', cons_chave: alvo, ignorar_tempo_espera: false };
     } else {
       // Continua de onde a ACBr parou (último NSU das distribuições anteriores).
@@ -766,9 +884,10 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     prestador.id, nota.chaveIndice, ambiente);
     const manif = await db.all('SELECT * FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? ORDER BY criado_em DESC', prestador.id, nota.chaveIndice);
     const principal = decifrarJson(nota.dadosCifrados) || {};
+    const l = await linha(prestador.id);
     return {
       nota: publica(nota), ambiente,
-      buscaAtiva: !!(await linha(prestador.id))?.ativa,
+      buscaAtiva: !!l?.ativa, fonte: l?.fonte ?? 'acbr',
       numeroProtocolo: principal.numeroProtocolo || null,
       limiteCiencia: dataLimite(nota.dataAutorizacao || nota.dataEmissao, PRAZO_CIENCIA_DIAS)?.toISOString() ?? null,
       documentos: docs.map((d) => ({ id: d.id, nsu: d.nsu === null ? null : Number(d.nsu), esquema: d.esquema, tipoDocumento: d.tipo_documento, resumo: !!d.resumo,
@@ -778,7 +897,7 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     };
   }
 
-  // ------------------------------------------------------------------ manifestação do destinatário (consome 1 crédito)
+  // ------------------------------------------------------------------ manifestação do destinatário (pela ACBr, consome 1 crédito)
   async function manifestar(usuarioId, prestador, documentoId, codigoInformado, justificativaInformada) {
     const codigo = String(codigoInformado || '');
     if (!ehCodigoManifestacao(codigo)) throw invalido('Tipo de manifestação inválido.');
@@ -793,7 +912,8 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
       throw invalido(`A justificativa deve ter de ${JUSTIFICATIVA_MIN} a ${JUSTIFICATIVA_MAX} caracteres.`, { justificativa: `De ${JUSTIFICATIVA_MIN} a ${JUSTIFICATIVA_MAX} caracteres.` });
     }
     const l = await linha(prestador.id);
-    if (!l?.empresa_cadastrada_em) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de manifestar.');
+    if (!pronta(l)) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de manifestar.');
+    const direta = l.fonte === 'sefaz';
     await exigirTitular(prestador);
     let { nota, ambiente } = await notaPorDocumento(prestador, documentoId);
     // Uma aba antiga pode mostrar nota de produção depois de a empresa ir para testes (ou o contrário).
@@ -801,8 +921,15 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     const chave = decifrar(nota.chaveCifrada);
 
     // Envio anterior com resultado incerto: confere com a ACBr antes de enviar de novo (sem conseguir conferir, não envia).
+    // Direto na SEFAZ não há onde consultar, e nem precisa: repetir a mesma manifestação não registra outra (ela responde que
+    // já existe). Só uma manifestação DIFERENTE espera, para as duas não chegarem trocadas.
     await soltarInterrompidos(prestador.id);
-    const incerta = await db.get("SELECT min(criado_em) AS desde FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND acbr_id IS NULL AND situacao = 'erro'", prestador.id, nota.chaveIndice);
+    if (direta) {
+      const outra = await db.get("SELECT max(criado_em) AS em FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND acbr_id IS NULL AND codigo_status IS NULL AND situacao = 'erro' AND tipo_evento <> ?", prestador.id, nota.chaveIndice, codigo);
+      const falta = outra?.em ? Date.parse(outra.em) + ENVIO_INTERROMPIDO_MS - Date.now() : 0;
+      if (falta > 0) throw new ErroApp(503, `Uma manifestação diferente desta nota ficou sem resposta há pouco e ainda pode ser registrada. Nada foi enviado: tente de novo em ${Math.ceil(falta / 60_000)} min.`);
+    }
+    const incerta = direta ? null : await db.get("SELECT min(criado_em) AS desde FROM nfe_manifestacoes WHERE prestador_id = ? AND chave_indice = ? AND acbr_id IS NULL AND situacao = 'erro'", prestador.id, nota.chaveIndice);
     if (incerta?.desde) {
       // Uma hora de folga para a diferença entre os relógios.
       try { await reconciliarManifestacoes(prestador, l, Date.now() + 20_000, { desde: new Date(Date.parse(incerta.desde) - 3600_000).toISOString() }); } catch {
@@ -839,6 +966,20 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
       throw new ErroApp(409, `${tipo.nome} não pode ser registrada: a nota já tem manifestação conclusiva registrada.`);
     }
 
+    if (direta) {
+      let sessao;
+      try {
+        sessao = await direto.abrirSessao(prestador, l.ambiente);
+        await direto.enviarManifestacao(sessao, { id, chave, codigo, justificativa });
+      } catch (e) {
+        // Certificado que não abriu: nada saiu daqui, e a manifestação não pode ficar "em andamento".
+        if (!sessao) await db.run('DELETE FROM nfe_manifestacoes WHERE id = ?', id);
+        await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.manifestacao_falhou', entidade: 'nfe_documento', entidadeId: documentoId, detalhes: { tipoEvento: codigo, motivo: e.motivo || null } });
+        throw e;
+      } finally { sessao?.fechar(); }
+      return concluirManifestacao(usuarioId, prestador, documentoId, id, codigo);
+    }
+
     let resposta;
     try {
       resposta = await acbr.chamar('POST', '/distribuicao/nfe/manifestacoes', {
@@ -868,6 +1009,9 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     } else {
       await db.run('UPDATE nfe_manifestacoes SET situacao = ?, motivo_status = ?, atualizado_em = ? WHERE id = ?', resposta?.status || 'pendente', corta(resposta?.motivo_status, 1000), agora(), id);
     }
+    return concluirManifestacao(usuarioId, prestador, documentoId, id, codigo);
+  }
+  async function concluirManifestacao(usuarioId, prestador, documentoId, id, codigo) {
     const final = await db.get('SELECT * FROM nfe_manifestacoes WHERE id = ?', id);
     await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.manifestacao', entidade: 'nfe_documento', entidadeId: documentoId,
       detalhes: { tipoEvento: codigo, situacao: final.situacao, codigoStatus: final.codigo_status } });
@@ -893,7 +1037,8 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
     return { nome, xml: conteudo, terceiro: !!terceiro };
   }
 
-  // DANFE gerado pela ACBr (só da NF-e completa, depois da Ciência ou da Confirmação). Não é guardado.
+  // DANFE da NF-e completa (depois da Ciência ou da Confirmação). Não é guardado. Na busca direta é gerado aqui, a partir do XML;
+  // na ACBr, por ela.
   // `opcoes`: tempo e insistência da chamada (a cópia no OneDrive tem as próprias novas tentativas).
   async function pdf(prestador, id, opcoes = {}) {
     let d = await documento(prestador, id);
@@ -902,10 +1047,18 @@ export function criarNfeRecebidas({ db, repo, acbr, consultarCnpj, conferirCadei
         prestador.id, d.chave_indice) || d;
     }
     if (!/^procNFe/i.test(d.esquema)) throw invalido('O DANFE só fica disponível com a NF-e completa: registre a Ciência ou a Confirmação e atualize.');
+    if (ehDaSefaz(d) || (await linha(prestador.id))?.fonte === 'sefaz') {
+      const conteudo = d.xml_cifrado ? decifrar(d.xml_cifrado) : await baixarEGuardarXml(prestador, d);
+      const cancelada = !!d.chave_indice && !!await db.get("SELECT 1 AS x FROM nfe_documentos WHERE prestador_id = ? AND ambiente = ? AND chave_indice = ? AND tipo_documento = 'evento' AND tipo_evento IN ('110111', '110112') LIMIT 1",
+        prestador.id, d.ambiente, d.chave_indice);
+      try { return { nome: `DANFE-${nomeBase(d)}.pdf`, pdf: await gerarDanfeNfe(conteudo, { cancelada }) }; } catch (e) { throw new ErroApp(422, `Não foi possível gerar o DANFE desta nota: ${e.message} O XML continua disponível.`); }
+    }
     await exigirTitular(prestador);
     const conteudo = await acbr.chamar('GET', `/distribuicao/nfe/documentos/${encodeURIComponent(d.acbr_id)}/pdf`, { ...opcoes, resposta: 'binario' });
     return { nome: `DANFE-${nomeBase(d)}.pdf`, pdf: conteudo };
   }
+
+  const direto = criarBuscaSefaz({ db, repo, sefaz, guardarXml, deTerceiro, notasClassificadas, auditar });
 
   return { estado, configurar, sincronizar, sincronizarTodas, buscarNaSefaz, listar, detalhe, manifestar, xml, pdf, contarNotas,
     desligarRemovidas: desligamentos.processar };

@@ -1,13 +1,13 @@
 // Service worker: guarda só a "casca" do app (HTML, CSS, JS, ícones) para abrir
 // sem internet. Respostas da API NUNCA são guardadas aqui (dados fiscais e pessoais).
 // A versão termina com o resumo do conteúdo da casca: "npm run versao-web" (em server/) atualiza, e um teste confere.
-const VERSAO = 'notavez-v34-b6a58a35';
+const VERSAO = 'notavez-v34-336d7c08';
 const CASCA = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css', '/css/listas.css', '/css/nota.css', '/css/inicio.css', '/css/telas.css',
   '/js/arranque.js', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/store.js', '/js/rascunho.js', '/js/corrigir.js', '/js/trocar-empresa.js',
   '/js/views/entrar.js', '/js/views/conta.js', '/js/views/inicio.js', '/js/views/clientes.js', '/js/views/servicos.js', '/js/views/nota.js',
   '/js/views/revisao.js', '/js/views/resultado.js', '/js/views/historico.js', '/js/views/perfil.js', '/js/views/instalar.js',
-  '/js/views/empresas.js', '/js/views/pendencias.js', '/js/views/tomadas.js', '/js/views/nfe-recebidas.js', '/js/views/onedrive.js', '/js/views/assistida.js', '/js/views/procurador.js', '/js/views/assistente.js', '/js/views/assistente-config.js', '/js/ia-partes.js', '/js/markdown.js', '/js/views/empresas-lote.js', '/js/views/backup.js', '/js/views/email.js', '/js/cnpj.js', '/js/zip.js', '/js/periodo.js', '/js/lote.js',
+  '/js/views/empresas.js', '/js/views/pendencias.js', '/js/views/tomadas.js', '/js/views/nfe-recebidas.js', '/js/views/sefaz.js', '/js/views/sefaz-nfce.js', '/js/views/sefaz-cte.js', '/js/views/sefaz-nfcom.js', '/js/views/onedrive.js', '/js/views/assistida.js', '/js/views/procurador.js', '/js/views/assistente.js', '/js/views/assistente-config.js', '/js/ia-partes.js', '/js/markdown.js', '/js/views/empresas-lote.js', '/js/views/backup.js', '/js/views/email.js', '/js/cnpj.js', '/js/zip.js', '/js/periodo.js', '/js/lote.js',
   '/icons/icone.svg', '/icons/marca.svg', '/icons/logo.svg', '/icons/logo-escuro.svg', '/icons/favicon-32.png',
   '/icons/icone-192.png', '/icons/icone-512.png', '/icons/icone-180.png',
 ];

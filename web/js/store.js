@@ -423,8 +423,12 @@ export async function buscarMunicipio(q) {
     const n = nomeDeCidade(m.nome);
     return n.includes(inteiro) || (!!uf && m.uf.toLowerCase() === uf && n.includes(nome));
   });
-  const comeca = (m) => Number([inteiro, nome].some((x) => nomeDeCidade(m.nome).startsWith(x)));
-  return lista.sort((a, b) => comeca(b) - comeca(a)).slice(0, 12);
+  // O nome exato vem primeiro ("Palmas" antes de "Palmas de Monte Alto"), depois os que começam com o que foi digitado.
+  const peso = (m) => { const n = nomeDeCidade(m.nome); return Math.max(...[inteiro, nome].map((x) => (n === x ? 2 : Number(n.startsWith(x))))); };
+  // Nomes iguais em estados diferentes (Palmas/TO e Palmas/PR): primeiro a do estado da empresa.
+  const uf2 = String(contaAtiva?.empresaMunicipioIbge || '').slice(0, 2);
+  const perto = (m) => Number(!!uf2 && m.ibge.startsWith(uf2));
+  return lista.sort((a, b) => peso(b) - peso(a) || perto(b) - perto(a)).slice(0, 12);
 }
 export async function municipioPorCodigo(ibge) {
   return (await tabela('municipios')).find((m) => m.ibge === ibge) || null;

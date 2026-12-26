@@ -2,7 +2,8 @@
 //
 // A CBS, as novas alíquotas do IBS e o Imposto Seletivo passaram de 01/01/2027 para 01/03/2027: acordo homologado pelo
 // STF em 21/12/2026 (ADIs 8.053 e 8.071, min. Dias Toffoli), com efeito imediato e ainda a ser julgado pelo plenário.
-// PIS e COFINS seguem como em 31/12/2026 até 28/02/2027. Se a decisão cair, esta data volta para 2026-12-31.
+// PIS e COFINS seguem como em 31/12/2026 até 28/02/2027 (comunicado conjunto RFB/CGIBS de 24/12/2026; desde 01/01/2027 o
+// destaque de IBS e CBS usa as alíquotas reais, 0,1% e 10,4%, como teste e sem cobrança). Se a decisão cair, esta data volta para 2026-12-31.
 export const FIM_REGRAS_2026 = '2027-02-28';
 
 // Campos de IBS/CBS na nota (Ato Conjunto RFB/CGIBS nº 4/2026, com os nº 7 e nº 27/2026): para o Simples e o MEI não

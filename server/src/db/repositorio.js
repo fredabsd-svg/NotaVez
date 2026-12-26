@@ -177,6 +177,7 @@ export function criarRepositorio(db) {
           || await db.get('SELECT 1 FROM notas_tomadas WHERE prestador_id = ? LIMIT 1', atual.id)
           || await db.get('SELECT 1 FROM nfe_documentos WHERE prestador_id = ? LIMIT 1', atual.id)
           || await db.get('SELECT 1 FROM nfe_distribuicao WHERE prestador_id = ? AND empresa_cadastrada_em IS NOT NULL', atual.id)
+          || await db.get('SELECT 1 FROM dfe_documentos WHERE prestador_id = ? AND numero IS NOT NULL LIMIT 1', atual.id)
           || await db.get('SELECT 1 FROM certificados WHERE prestador_id = ? AND removido_em IS NULL LIMIT 1', atual.id))) {
           throw new ErroApp(409, 'Esta empresa já tem notas ou certificado deste CNPJ e o CNPJ não pode ser trocado. Cadastre o novo CNPJ como outra empresa em Empresas › Adicionar empresa.',
             { campos: { documento: 'O CNPJ não pode mudar depois de notas emitidas, notas recebidas ou certificado. Cadastre como outra empresa.' } });
@@ -206,7 +207,8 @@ export function criarRepositorio(db) {
         // Cópias trazidas da Receita na sincronização não prendem a empresa: continuam lá e podem ser buscadas de novo.
         // A não ser que o app tenha cancelado a nota ou mandado por e-mail: esses registros só existem aqui.
         if (await db.get("SELECT 1 FROM notas WHERE prestador_id = ? AND situacao <> 'rascunho' AND (COALESCE(canal, '') <> 'sincronizada' OR cancelamento_cifrado IS NOT NULL) LIMIT 1", id)
-          || await db.get('SELECT 1 FROM notas_emails WHERE prestador_id = ? LIMIT 1', id)) {
+          || await db.get('SELECT 1 FROM notas_emails WHERE prestador_id = ? LIMIT 1', id)
+          || await db.get('SELECT 1 FROM dfe_documentos WHERE prestador_id = ? AND numero IS NOT NULL LIMIT 1', id)) {
           throw new ErroApp(409, 'Esta empresa já enviou, cancelou ou mandou por e-mail notas pelo app e não pode ser removida. O histórico fiscal precisa ficar guardado.');
         }
         await db.run("UPDATE certificados SET removido_em = ?, pfx_cifrado = '', senha_cifrada = '', titular = NULL WHERE prestador_id = ?", agora(), id);

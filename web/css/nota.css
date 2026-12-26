@@ -275,6 +275,11 @@
 .dados > div:last-child { border-bottom: 0; }
 .dados dt { font-size: var(--t12); font-weight: 700; color: var(--quieto); }
 .dados dd { margin: 0; font-weight: 700; overflow-wrap: break-word; }
+.resumo-sefaz .lista-simples > li + li { margin-top: .625rem; }
+.resumo-sefaz h3:not(:first-child) { margin-top: 1.125rem; }
+/* Nota, arquivos e o que foi enviado: no celular nesta ordem; no computador, os arquivos ficam ao lado. */
+@media (min-width: 68.75em) { .colunas-registro { grid-template-rows: auto 1fr; } .colunas-registro > .coluna-apoio { grid-column: 2; grid-row: 1 / span 2; } }
+.nota-valor-sefaz { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem .75rem; }
 .valor-grande { font: 800 var(--t40)/1.1 var(--f-titulo); font-size: min(var(--t40), 11vw); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 /* Tela estreita: o valor grande desce um degrau da escala (o vw só segura a letra ampliada). */
 @media (max-width: 24em) { .revisao-valor, .valor-grande, .nota .nota-valor dd { font-size: min(var(--t28), 11vw); } }

@@ -316,7 +316,7 @@ export function formularioCertificado({ url, ajuda, textoBotao = 'Enviar certifi
     },
   }, arquivo, senha,
   h('label', { class: 'caixa', for: idConsentimento }, consentimento,
-    h('span', {}, consentimentoTexto || 'Autorizo o Nota Sem Stress a guardar meu certificado de forma criptografada e a usá-lo somente para assinar e transmitir as notas que eu mandar emitir, consultar a situação delas e buscar na Receita as notas emitidas e recebidas por esta empresa (inclusive de tempos em tempos, de forma automática). Se eu ativar a busca de NF-e (mercadorias), o certificado e a senha dele são enviados à ACBr API, uma empresa de fora que consulta a SEFAZ com eles e guarda os dois: remover aqui não apaga essa cópia. Posso remover o certificado deste app a qualquer momento.')),
+    h('span', {}, consentimentoTexto || 'Autorizo o Nota Sem Stress a guardar meu certificado de forma criptografada e a usá-lo somente para assinar e transmitir as notas que eu mandar emitir, consultar a situação delas e buscar na Receita as notas emitidas e recebidas por esta empresa (inclusive de tempos em tempos, de forma automática). Se eu ativar a busca de NF-e (mercadorias), ele também é usado para consultar a SEFAZ e registrar as manifestações que eu mandar. Só se eu escolher buscar pela ACBr API, uma empresa de fora, o certificado e a senha são enviados a ela, que guarda os dois: remover aqui não apaga essa cópia. Posso remover o certificado deste app a qualquer momento.')),
   erroCert, enviar);
 }
 
@@ -367,7 +367,7 @@ export async function tela(_params, query = {}) {
       h('button', {
         class: 'btn btn-texto btn-perigo', type: 'button',
         onclick: async () => {
-          if (!confirm('Remover o certificado? Você não poderá emitir até enviar outro. Se a busca de NF-e foi ativada, a cópia enviada à ACBr continua lá: para pedir a remoção, veja a página de privacidade.')) return;
+          if (!confirm('Remover o certificado? Você não poderá emitir até enviar outro. Se a busca de NF-e foi feita pela ACBr, a cópia enviada a ela continua lá: para pedir a remoção, veja a página de privacidade.')) return;
           try { await api('DELETE', '/api/certificado'); await concluir('Certificado removido.', node); } catch (e) { aviso(e.message, 7000); }
         },
       }, 'Remover certificado'))
@@ -410,7 +410,7 @@ export async function tela(_params, query = {}) {
         h('button', {
           class: 'btn btn-texto btn-perigo', type: 'button',
           onclick: async () => {
-            if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado, cancelado ou mandado por e-mail nenhuma nota pelo app. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados. Se a busca de NF-e foi ativada, o certificado enviado à ACBr continua lá: para pedir a remoção, veja a página de privacidade.`)) return;
+            if (!confirm(`Remover "${p.nome || 'esta empresa'}" da sua conta? Só é possível enquanto ela não tiver enviado, cancelado ou mandado por e-mail nenhuma nota pelo app. Rascunhos, clientes, serviços, notas tomadas baixadas e o certificado desta empresa serão apagados. Se a busca de NF-e foi feita pela ACBr, o certificado enviado a ela continua lá: para pedir a remoção, veja a página de privacidade.`)) return;
             try {
               if (estado.conta?.prestadorId !== idEmpresa) return;
               await api('DELETE', `/api/empresas/${idEmpresa}`);

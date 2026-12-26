@@ -85,7 +85,7 @@ export async function tela(_, query) {
           h('ul', { class: 'suave' }, Object.entries(e.pastas).map(([k, nome]) => h('li', {}, `${nome}: ${plural(Number(t[k] || 0), 'arquivo', 'arquivos')}`))),
           e.ultimoErro ? h('div', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'Última cópia com problema: '), e.ultimoErro,
             /[Cc]onecte de novo/.test(e.ultimoErro) ? h('div', {}, conectar) : null) : null,
-          e.aguardando ? h('p', { class: 'cartao cartao-alerta', role: 'status' }, `${plural(e.aguardando, 'arquivo ainda não foi copiado', 'arquivos ainda não foram copiados')} por causa de falhas (por exemplo, DANFE indisponível na ACBr). O app tenta de novo sozinho, no máximo uma vez por dia para cada um.`) : null,
+          e.aguardando ? h('p', { class: 'cartao cartao-alerta', role: 'status' }, `${plural(e.aguardando, 'arquivo ainda não foi copiado', 'arquivos ainda não foram copiados')} por causa de falhas (por exemplo, um DANFE que não pôde ser gerado). O app tenta de novo sozinho, no máximo uma vez por dia para cada um.`) : null,
           h('label', { class: 'caixa', for: 'od-ativo' }, ativo, h('span', {}, h('strong', {}, 'Copiar de hora em hora'), h('span', { class: 'ajuda' }, 'Desmarque para pausar sem desconectar.'))),
           enviar),
         h('div', { class: 'folha-parte folha-corpo' },

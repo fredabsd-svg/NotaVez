@@ -24,7 +24,7 @@ Nota Sem Stress/                              (pasta principal; o nome pode ser 
   tinha o resumo é copiada de novo quando chega a completa (com o DANFE); NFS-e importada que depois foi conferida com a
   Receita também. NF-e de entrada cancelada pelo emitente é copiada de novo, junto com um arquivo com
   `CANCELADA` no nome (o XML do evento; sem ele, um aviso em texto). O arquivo antigo fica, porque o app não apaga.
-- **Um arquivo não trava os outros:** o XML vai primeiro. O que falhar (ex.: DANFE com a ACBr fora do ar) é tentado de novo
+- **Um arquivo não trava os outros:** o XML vai primeiro. O que falhar (ex.: DANFE com a ACBr fora do ar, nas empresas que buscam por ela) é tentado de novo
   com espera cada vez maior, até uma vez por dia, sempre depois das notas que nunca falharam, e a tela mostra quantos
   arquivos esperam. Cada rodada começa pela empresa depois da última atendida.
 - **Ritmo:** a rodada usa até 4 minutos por hora (horário próprio, aos 37 minutos de cada hora; até 45% desse tempo vai para

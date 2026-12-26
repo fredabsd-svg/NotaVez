@@ -9,6 +9,8 @@ import { chromium } from 'playwright';
 import { mkdir, readFile } from 'node:fs/promises';
 import { gerarCertificadoTeste } from '../test/apoio/certificado-teste.js';
 import { iniciarSefinSimulada } from '../test/apoio/sefin-simulada.js';
+import { iniciarSefazSimulada } from '../test/apoio/sefaz-simulada.js';
+import { iniciarSefazEmissaoSimulada } from '../test/apoio/sefaz-emissao-simulada.js';
 const { criarApp } = await import('../src/app.js');
 const { ErroParada } = await import('../src/ia/adaptadores.js');
 const { criarClienteSefin } = await import('../src/fiscal/sefin/cliente.js');
@@ -24,12 +26,15 @@ const basePublica = async (url) => {
   return new Response('{}', { status: 404 });
 };
 const cert = gerarCertificadoTeste({ cnpj: '11222333000181' });
+const INICIO = Date.now();
 const sefin = await iniciarSefinSimulada({ caPem: cert.caPem, caChavePem: cert.caChavePem, certClientePem: cert.certPem });
 ambientesSefin.producao_restrita.sefin = sefin.baseUrl;
 ambientesSefin.producao_restrita.parametros = sefin.baseParametros;
 ambientesSefin.producao_restrita.consultaPublica = null;
 ambientesSefin.producao_restrita.adn = sefin.baseAdn;
 sefin.adicionarTomada({ tomador: '11222333000181', nome: 'FORNECEDOR FICTICIO LTDA', valor: '450.00', competencia: '2026-09-10' });
+const sefaz = await iniciarSefazSimulada({ caPem: cert.caPem, caChavePem: cert.caChavePem });
+const sefazEmissao = await iniciarSefazEmissaoSimulada({ caPem: cert.caPem, caChavePem: cert.caChavePem });
 // Sem espera entre buscas na Receita simulada: o roteiro consulta a mesma empresa várias vezes.
 // "Modelo" de mentira: raciocina, consulta o app de verdade e pergunta com respostas prontas.
 const iaSimulada = async ({ historico, aoEvento, sinal }) => {
@@ -39,7 +44,7 @@ const iaSimulada = async ({ historico, aoEvento, sinal }) => {
   if (historico.at(-1).papel === 'usuario' && !/Ver todos/.test(texto)) { aoEvento({ tipo: 'pensamento', texto: 'Preciso ver os clientes.' }); await pausa(700); return { texto: 'Vou consultar os clientes.', chamadas: [{ id: `c${Date.now()}`, nome: 'buscar_clientes', args: {} }], fim: 'ferramentas', nativo: { dialeto: 'openai', raciocinio: 'Preciso ver os clientes.' }, modeloUsado: 'simulado' }; }
   return { texto: 'Pronto, **consultei**.\n\n| Cliente | Valor |\n|---|---|\n| Teste | R$ 10,00 |\n\n[[opções: Ver todos | Agora não]]', chamadas: [], fim: 'fim', nativo: null, modeloUsado: 'simulado' };
 };
-const app = await criarApp({ banco: ':memory:', logger: false, chamarIa: iaSimulada, listarModelosIa: async () => [{ id: 'claude-opus-5-6', nome: 'Claude Opus 5.6' }], vigiaIaMs: 100, servirWeb: true, pausaEntreEmpresasMs: 0, intervaloSincronizacaoMs: 0,
+const app = await criarApp({ banco: ':memory:', logger: false, chamarIa: iaSimulada, listarModelosIa: async () => [{ id: 'claude-opus-5-6', nome: 'Claude Opus 5.6' }], vigiaIaMs: 100, servirWeb: true, sefazNfe: sefaz.opcoes, sefazDfe: { ...sefazEmissao.opcoes, relogio: () => new Date(Date.parse('2026-12-10T15:00:00Z') + Date.now() - INICIO), respTec: null }, pausaEntreEmpresasMs: 0, intervaloSincronizacaoMs: 0,
   contaPublica: { responsavel: 'Responsável fictício de teste', contatoPrivacidade: 'teste@example.invalid', retencao: 'Ambiente efêmero de teste.' },
   fabricaCliente: (o) => criarClienteSefin({ ...o, ca: sefin.ca }), consultarCnpj: criarConsultaCnpj({ buscar: basePublica }) });
 let browser; let page;
@@ -144,7 +149,8 @@ try {
   // Descrição mais alta que a tela: saltar do começo ao fim não conta como ter visto o meio.
   const longa = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id, descricao: 'Serviço prestado no período. '.repeat(34) } })).nota;
   await page.goto(`${base}/#/nota/${longa.id}/revisao`);
-  await page.getByRole('button', { name: /^Falta ver: / }).waitFor();
+  // Só salta depois que a tela contou o que já cabia nela (o emitente, no alto): numa máquina lenta, o salto chegava antes.
+  await page.getByRole('button', { name: /^Falta ver: (?!emitente)/ }).waitFor();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(500);
   assert.match(await page.locator('.revisao-emitir').textContent(), /^Falta ver: .*descrição/);
@@ -434,6 +440,72 @@ try {
   await page.evaluate(() => localStorage.removeItem('nss-demo'));
   await page.reload();
   await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  // NF-e recebidas direto na SEFAZ: ativar, buscar, dar a Ciência e abrir o DANFE gerado pelo app.
+  for (let i = 1; i <= 2; i++) sefaz.novaNota('11222333000181', { numero: 700 + i, nome: `ATACADO FICTICIO ${i} LTDA`, autorizadaEm: Date.now() - i * 86400_000 });
+  await page.goto(`${base}/#/nfe-recebidas`);
+  await page.getByRole('button', { name: 'Ativar a busca de NF-e' }).click();
+  await page.getByRole('button', { name: 'Buscar na SEFAZ' }).click();
+  await page.getByText('2 documentos novos da SEFAZ.').waitFor();
+  await page.getByRole('button', { name: 'Buscar na SEFAZ' }).click();
+  await page.getByText(/A SEFAZ só aceita uma consulta por hora/).waitFor();
+  assert.equal(sefaz.estado.pedidos.length, 1, 'dentro da hora, nada é perguntado à SEFAZ');
+  await page.getByRole('link', { name: 'ATACADO FICTICIO 1 LTDA' }).click();
+  page.once('dialog', (d) => { assert.doesNotMatch(d.message(), /ACBr|crédito/, 'direto na SEFAZ não há custo'); d.accept(); });
+  await page.getByRole('button', { name: 'Ciência da Operação', exact: true }).click();
+  await page.getByText('Ciência da Operação registrada na SEFAZ.').waitFor();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Buscar a NF-e completa na SEFAZ' }).click();
+  const [danfe] = await Promise.all([page.waitForResponse((r) => /\/documentos\/[^/]+\/pdf/.test(r.url())), page.getByRole('button', { name: 'Ver DANFE' }).click()]);
+  assert.equal(danfe.status(), 200);
+  assert.equal((await ctx.pages()).length >= 2, true, 'o DANFE abre em outra aba');
+  await (await ctx.pages()).at(-1).close();
+  await page.bringToFront();
+  // NFC-e, CT-e e NFCom direto na SEFAZ: ligar, preencher, revisar, emitir, abrir o PDF e cancelar.
+  const daTela = (rotulo) => page.getByLabel(rotulo).first();
+  const cidadeEm = async (onde, nome) => { await onde.getByLabel('Cidade', { exact: true }).fill(nome); await onde.getByRole('option').first().click(); };
+  const ligarSefaz = async (modelo, botao, extra) => {
+    await page.goto(`${base}/#/sefaz/configurar/${modelo}`); await page.getByRole('button', { name: botao }).waitFor();
+    await daTela(/^Inscrição estadual/).fill('110042490114'); await daTela(/^Regime tributário/).selectOption('1'); await daTela(/^Telefone/).fill('1130000000'); await extra?.();
+    await page.getByRole('button', { name: botao }).click(); await page.getByText(/Nenhum[a]? (NFC-e|CT-e|NFCom) ainda/).waitFor();
+  };
+  const emitirNaSefaz = async (total, verPdf) => {
+    await page.getByRole('button', { name: 'Revisar nota' }).click(); await page.getByRole('heading', { name: 'Calculado pelo app' }).waitFor();
+    assert.match(await page.locator('.nota-valor-sefaz').innerText(), new RegExp(total));
+    const enviar = page.getByRole('button', { name: 'Enviar nota de teste' });
+    const antes = sefazEmissao.estado.pedidos.length;
+    await enviar.click(); await page.getByText('Marque que você conferiu os dados.').first().waitFor();
+    assert.equal(sefazEmissao.estado.pedidos.length, antes, 'sem marcar a conferência, nada vai à SEFAZ');
+    await page.locator('#dfe-conferi').check(); await enviar.click();
+    const [pdf] = await Promise.all([page.waitForResponse((r) => /\/api\/dfe\/documentos\/[^/]+\/pdf/.test(r.url())), page.getByRole('button', { name: verPdf }).click()]);
+    assert.equal(pdf.status(), 200); assert.equal(pdf.headers()['content-type'], 'application/pdf');
+    await page.waitForTimeout(200); await (await ctx.pages()).at(-1).close(); await page.bringToFront();
+    assert.equal(await page.locator('.selo-emitida').count(), 0, 'nota de teste não leva o selo azul de emitida');
+    await page.getByText('Cancelar esta nota').click(); await daTela(/^Motivo do cancelamento/).fill('Nota de teste desfeita'); await page.locator('#dfe-cancelar').check();
+    await page.getByRole('button', { name: /^Cancelar est/ }).click(); await page.getByText('Cancelada em').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'sem rolagem para o lado');
+  };
+  await page.goto(`${base}/#/sefaz`); await page.getByRole('link', { name: 'Ligar o CT-e' }).waitFor();
+  await ligarSefaz('65', 'Ligar a NFC-e');
+  await page.goto(`${base}/#/sefaz/produtos/65/novo`); await daTela(/^Código/).fill('CAFE'); await daTela(/^Descrição/).fill('Café torrado 500 g'); await daTela(/^Preço/).fill('18,90'); await daTela(/^NCM/).fill('09012100');
+  await daTela(/^Situação do ICMS/).selectOption('102'); await page.getByRole('button', { name: /^Salvar/ }).click(); await page.getByRole('link', { name: 'Café torrado 500 g' }).waitFor();
+  await page.goto(`${base}/#/sefaz/nova/65`); await daTela(/^Buscar produto/).fill('cafe'); await page.getByRole('option').first().click(); await daTela(/^Quantidade/).fill('2'); await daTela(/^Valor recebido/).fill('50,00');
+  await page.getByText('Troco: R$ 12,20').waitFor(); await emitirNaSefaz('37,80', 'Ver DANFE');
+  await ligarSefaz('57', 'Ligar o CT-e', () => daTela(/^RNTRC/).fill('12345678'));
+  await page.goto(`${base}/#/sefaz/nova/57`); await page.getByRole('button', { name: 'Revisar nota' }).waitFor();
+  for (const [papel, doc, nome] of [['Remetente', '52998224725', 'Pessoa Remetente'], ['Destinatário', '11144477735', 'Pessoa Destinatária']]) {
+    const f = page.locator('.folha').filter({ has: page.getByRole('heading', { name: papel, exact: true }) });
+    await f.getByLabel(/^CPF ou CNPJ/).fill(doc); await f.getByLabel(/^Nome ou razão/).fill(nome); await f.getByLabel(/^Rua/).fill('Rua das Flores'); await f.getByLabel(/^Número/).fill('10'); await f.getByLabel(/^Bairro/).fill('Centro'); await cidadeEm(f, 'São Paulo');
+  }
+  await daTela(/^Quem paga o frete/).selectOption('remetente'); await daTela(/^O que acompanha a carga/).selectOption('declaracao'); await daTela(/^Descrição do documento/).fill('Declaração de conteúdo');
+  await daTela(/^Produto principal/).fill('Móveis'); await daTela(/^Valor da mercadoria/).fill('2.500,00'); await daTela(/^Peso bruto/).fill('1.500'); await daTela(/^Valor do frete/).fill('1.000,00');
+  await emitirNaSefaz('1.000,00', 'Ver DACTE');
+  await ligarSefaz('62', 'Ligar a NFCom');
+  await page.evaluate(async () => { await (await import('/js/api.js')).api('POST', '/api/dfe/produtos/62', { codigo: 'NET', descricao: 'Internet 300 mega', cClass: '0400401', telecom: true, unidade: '4', preco: '99,90', icms: {} }); });
+  await page.goto(`${base}/#/sefaz/nova/62`); await daTela(/^Incluir um plano/).selectOption({ index: 1 });
+  for (const [rotulo, valor] of [[/^CPF ou CNPJ/, '52998224725'], [/^Nome ou razão/, 'Pessoa Assinante'], ['CEP', '01001000'], ['Número', '10'], ['Rua', 'Praça da Sé'], ['Bairro', 'Sé'], [/^Código do assinante/, '1001'], [/^Número do contrato/, '15'], [/^Início do contrato/, '2026-01-10'], [/^Mês de referência/, '2026-12'], [/^Vencimento/, '2027-01-10']]) await daTela(rotulo).fill(valor);
+  await cidadeEm(page, 'São Paulo'); await daTela('Sem boleto ou já paga').check(); await daTela(/^Como é paga/).fill('Pix');
+  await emitirNaSefaz('99,90', 'Ver DANFE-COM');
+  assert.deepEqual([...sefazEmissao.estado.autorizadas.values()].map((n) => n.cancelada), [true, true, true]);
   // Volta para onde o roteiro estava.
   await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id, '/'); }, ids['CONSULTORIA FICTICIA LTDA']);
   await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
@@ -578,7 +650,7 @@ try {
   await page.getByText('Responsável fictício de teste', { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.violacoesCsp), []);
   assert.deepEqual(erros, []);
-  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, assistente ao vivo (raciocínio, consultas, Parar, conversas por empresa), troca rápida de empresa (mesma área e mês, teclado, Voltar), pendências das outras empresas só na tela delas, busca de todas as empresas, isolamento A/B, exclusão e privacidade; CSP ativa.');
+  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, assistente ao vivo (raciocínio, consultas, Parar, conversas por empresa), troca rápida de empresa (mesma área e mês, teclado, Voltar), pendências das outras empresas só na tela delas, busca de todas as empresas, isolamento A/B, NFC-e, CT-e e NFCom na SEFAZ simulada, exclusão e privacidade; CSP ativa.');
 } catch (e) {
   if (page) {
     await mkdir('test-results', { recursive: true });
@@ -589,4 +661,5 @@ try {
   await browser?.close();
   await app.close();
   await sefin.fechar();
+  await sefaz.fechar(); await sefazEmissao.fechar();
 }

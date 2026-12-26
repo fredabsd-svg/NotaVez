@@ -567,3 +567,95 @@ ALTER TABLE distribuicao_dfe ADD COLUMN IF NOT EXISTS certificado_cifrado TEXT;
 -- Autorização para enviar o certificado A1 e a senha à ACBr API (busca de NF-e): quando e qual versão do texto.
 ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_em TEXT;
 ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS aceite_acbr_versao TEXT;
+
+-- De onde vêm as NF-e recebidas desta empresa: 'acbr' (pela ACBr API) ou 'sefaz' (direto no Ambiente Nacional, sem custo).
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS fonte TEXT NOT NULL DEFAULT 'acbr';
+-- Direto na SEFAZ: faixas de NSU que outro programa leu antes do app ([{de, ate, vazias}], buscadas aos poucos, uma a uma).
+ALTER TABLE nfe_distribuicao ADD COLUMN IF NOT EXISTS nsu_lacunas TEXT;
+-- Regras de uso da SEFAZ por CNPJ (não por conta): sem nota nova, só outra consulta depois de 1 hora; no máximo 20 consultas
+-- pontuais por hora. Fica fora do backup e sobrevive à remoção da empresa: a contagem é da SEFAZ. Só o índice cego do CNPJ.
+CREATE TABLE IF NOT EXISTS nfe_sefaz_controle (
+  documento_indice TEXT NOT NULL,
+  ambiente TEXT NOT NULL,
+  proxima_em TEXT,                   -- consulta por NSU (distNSU): só a partir daqui
+  bloqueado_ate TEXT,                -- "consumo indevido" (656): nenhuma consulta até aqui
+  pontuais TEXT,                     -- horários das consultas por chave ou NSU na última hora (JSON)
+  atualizado_em TEXT NOT NULL,
+  PRIMARY KEY (documento_indice, ambiente)
+);
+
+-- Emissão direta na SEFAZ, sem intermediário: NFC-e (65), CT-e (57) e NFCom (62). Dados da empresa que a SEFAZ exige e a NFS-e não
+-- (inscrição estadual, regime, endereço), comuns aos três.
+CREATE TABLE IF NOT EXISTS dfe_emitentes (
+  prestador_id TEXT PRIMARY KEY REFERENCES prestadores(id) ON DELETE CASCADE,
+  dados_cifrados TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL
+);
+-- Um modelo ligado em uma empresa: ambiente, série e o que só ele precisa (código do consumidor, RNTRC…).
+CREATE TABLE IF NOT EXISTS dfe_config (
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  modelo TEXT NOT NULL,              -- 65 | 57 | 62
+  ativa INTEGER NOT NULL DEFAULT 0,
+  ambiente TEXT NOT NULL DEFAULT 'homologacao',  -- homologacao | producao
+  serie INTEGER NOT NULL DEFAULT 1,
+  dados_cifrados TEXT,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  PRIMARY KEY (prestador_id, modelo)
+);
+-- Último número usado, por CNPJ (e não por conta): um número já enviado à SEFAZ nunca volta.
+CREATE TABLE IF NOT EXISTS dfe_numeracao (
+  documento_indice TEXT NOT NULL,
+  modelo TEXT NOT NULL,
+  ambiente TEXT NOT NULL,
+  serie INTEGER NOT NULL,
+  ultimo INTEGER NOT NULL,
+  PRIMARY KEY (documento_indice, modelo, ambiente, serie)
+);
+CREATE TABLE IF NOT EXISTS dfe_documentos (
+  id TEXT PRIMARY KEY,
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  modelo TEXT NOT NULL,
+  ambiente TEXT NOT NULL,
+  situacao TEXT NOT NULL DEFAULT 'rascunho',  -- rascunho | enviando | pendente | emitida | rejeitada | cancelada
+  serie INTEGER,
+  numero INTEGER,
+  codigo TEXT,                       -- código numérico da chave: o mesmo em todas as tentativas, para a chave não mudar
+  chave_cifrada TEXT,
+  chave_indice TEXT,
+  rascunho_cifrado TEXT NOT NULL,
+  destinatario_cifrado TEXT,         -- {nome, documento}: para a lista
+  valor TEXT,
+  emitido_em TEXT,
+  xml_cifrado TEXT,                  -- assinado, gravado ANTES do envio
+  xml_anterior_cifrado TEXT,         -- {chave, xml} do envio anterior sem recusa clara: se for ele o autorizado, é nele que o protocolo entra
+  xml_autorizado_cifrado TEXT,       -- com o protocolo da SEFAZ
+  protocolo TEXT,
+  autorizado_em TEXT,
+  erros_json TEXT,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  enviado_em TEXT,
+  processamento_ate TEXT,
+  proxima_verificacao_em TEXT,
+  cancelamento_cifrado TEXT,         -- {situacao, justificativa, protocolo, em, motivo, xml}
+  origem_id TEXT,
+  versao INTEGER NOT NULL DEFAULT 1,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_dfe_documentos_lista ON dfe_documentos(prestador_id, modelo, criado_em);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_dfe_documentos_numero ON dfe_documentos(prestador_id, modelo, ambiente, serie, numero) WHERE numero IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_dfe_documentos_chave ON dfe_documentos(prestador_id, chave_indice) WHERE chave_indice IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_dfe_documentos_abertos ON dfe_documentos(proxima_verificacao_em) WHERE situacao IN ('enviando', 'pendente');
+-- Produtos e serviços de venda, com o que a nota pede de cada um (NCM, CFOP, tributação).
+CREATE TABLE IF NOT EXISTS dfe_produtos (
+  id TEXT PRIMARY KEY,
+  prestador_id TEXT NOT NULL REFERENCES prestadores(id) ON DELETE CASCADE,
+  modelo TEXT NOT NULL,              -- 65 (mercadoria) | 62 (serviço de comunicação)
+  codigo TEXT NOT NULL,
+  dados_cifrados TEXT NOT NULL,
+  usado_em TEXT,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_dfe_produtos_codigo ON dfe_produtos(prestador_id, modelo, codigo);

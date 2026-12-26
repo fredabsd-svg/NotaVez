@@ -1,0 +1,16 @@
+{
+  "identificacao": {
+    "fonte": "Ato Conjunto RFB/CGIBS 12/2026, art. 19 (a partir de R$ 10.000,00) e art. 17 (vedada de R$ 200.000,00 em diante)",
+    "padrao": "10000.00",
+    "teto": "200000.00",
+    "porUf": {
+      "TO": { "valor": "2000.00", "confirmado": false, "fonte": "Fonte secundária (granmoney.com/nfc-e/to), não confirmada na SEFAZ-TO; consultado em 26/12/2026" }
+    }
+  },
+  "respTecObrigatorio": { "fonte": "NT 2018.005 v1.52, regra ZD01-10", "ufs": ["AM", "MS", "PE", "PR", "SC", "TO"] },
+  "ibscbs": {
+    "fonte": "Comunicado conjunto RFB/CGIBS de 24/12/2026: a partir de 01/01/2027 destacar CBS 10,4% e IBS 0,1%, como teste e sem recolhimento até 28/02/2027. https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2026/dezembro/comunicado-conjunto-receita-federal-do-brasil-2013-rfb-e-comite-gestor-do-ibs-2013-cgibs",
+    "ate2026": { "ate": "2026-12-31", "pIBSUF": "0.1000", "pIBSMun": "0.0000", "pCBS": "0.9000" },
+    "de2027": { "pIBSUF": "0.0500", "pIBSMun": "0.0500", "pCBS": "10.4000" }
+  }
+}

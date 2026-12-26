@@ -1,0 +1,83 @@
+{
+ "_fonte": "https://dfe-portal.svrs.rs.gov.br/Nfcom/Servicos",
+ "_consultadoEm": "2026-12-26",
+ "autorizadorPorUF": {
+  "MG": "MG",
+  "MS": "MS",
+  "MT": "MT"
+ },
+ "demais": "SVRS",
+ "autorizadores": {
+  "SVRS": {
+   "producao": {
+    "NFComRecepcao": "https://nfcom.svrs.rs.gov.br/WS/NFComRecepcao/NFComRecepcao.asmx",
+    "NFComConsulta": "https://nfcom.svrs.rs.gov.br/WS/NFComConsulta/NFComConsulta.asmx",
+    "NFComRecepcaoEvento": "https://nfcom.svrs.rs.gov.br/WS/NFComRecepcaoEvento/NFComRecepcaoEvento.asmx",
+    "NFComStatusServico": "https://nfcom.svrs.rs.gov.br/WS/NFComStatusServico/NFComStatusServico.asmx",
+    "QRCode": "https://dfe-portal.svrs.rs.gov.br/nfcom/qrCode"
+   },
+   "homologacao": {
+    "NFComRecepcao": "https://nfcom-homologacao.svrs.rs.gov.br/WS/NFComRecepcao/NFComRecepcao.asmx",
+    "NFComConsulta": "https://nfcom-homologacao.svrs.rs.gov.br/WS/NFComConsulta/NFComConsulta.asmx",
+    "NFComRecepcaoEvento": "https://nfcom-homologacao.svrs.rs.gov.br/WS/NFComRecepcaoEvento/NFComRecepcaoEvento.asmx",
+    "NFComStatusServico": "https://nfcom-homologacao.svrs.rs.gov.br/WS/NFComStatusServico/NFComStatusServico.asmx",
+    "QRCode": "https://dfe-portal.svrs.rs.gov.br/nfcom/qrCode"
+   }
+  },
+  "MG": {
+   "producao": {
+    "NFComRecepcao": "https://nfcom.fazenda.mg.gov.br/nfcom/services/NFComRecepcao",
+    "NFComConsulta": "https://nfcom.fazenda.mg.gov.br/nfcom/services/NFComConsulta",
+    "NFComRecepcaoEvento": "https://nfcom.fazenda.mg.gov.br/nfcom/services/NFComRecepcaoEvento",
+    "NFComStatusServico": "https://nfcom.fazenda.mg.gov.br/nfcom/services/NFComStatusServico",
+    "QRCode": "https://portalnfcom.fazenda.mg.gov.br/qrcode"
+   },
+   "homologacao": {
+    "NFComRecepcao": "https://hnfcom.fazenda.mg.gov.br/nfcom/services/NFComRecepcao",
+    "NFComConsulta": "https://hnfcom.fazenda.mg.gov.br/nfcom/services/NFComConsulta",
+    "NFComRecepcaoEvento": "https://hnfcom.fazenda.mg.gov.br/nfcom/services/NFComRecepcaoEvento",
+    "NFComStatusServico": "https://hnfcom.fazenda.mg.gov.br/nfcom/services/NFComStatusServico",
+    "QRCode": "https://portalnfcom.fazenda.mg.gov.br/qrcode"
+   }
+  },
+  "MS": {
+   "producao": {
+    "NFComRecepcao": "https://nfcom.sefaz.ms.gov.br/ws/NFComRecepcao",
+    "NFComConsulta": "https://nfcom.sefaz.ms.gov.br/ws/NFComConsulta",
+    "NFComRecepcaoEvento": "https://nfcom.sefaz.ms.gov.br/ws/NFComRecepcaoEvento",
+    "NFComStatusServico": "https://nfcom.sefaz.ms.gov.br/ws/NFComStatusServico",
+    "QRCode": "https://www.dfe.ms.gov.br/nfcom/qrcode"
+   },
+   "homologacao": {
+    "NFComRecepcao": "https://hom.nfcom.sefaz.ms.gov.br/ws/NFComRecepcao",
+    "NFComConsulta": "https://hom.nfcom.sefaz.ms.gov.br/ws/NFComConsulta",
+    "NFComRecepcaoEvento": "https://hom.nfcom.sefaz.ms.gov.br/ws/NFComRecepcaoEvento",
+    "NFComStatusServico": "https://hom.nfcom.sefaz.ms.gov.br/ws/NFComStatusServico",
+    "QRCode": "https://www.dfe.ms.gov.br/nfcom/qrcode"
+   }
+  },
+  "MT": {
+   "producao": {
+    "NFComRecepcao": "https://www.sefaz.mt.gov.br/nfcom/services/NFComRecepcao",
+    "NFComConsulta": "https://www.sefaz.mt.gov.br/nfcom/services/NFComConsulta",
+    "NFComRecepcaoEvento": "https://www.sefaz.mt.gov.br/nfcom/services/NFComRecepcaoEvento",
+    "NFComStatusServico": "https://www.sefaz.mt.gov.br/nfcom/services/NFComStatusServico",
+    "QRCode": "https://www.sefaz.mt.gov.br/nfcom-ext-fe/qrcode"
+   },
+   "homologacao": {
+    "NFComRecepcao": "https://homologacao.sefaz.mt.gov.br/nfcom/services/NFComRecepcao",
+    "NFComConsulta": "https://homologacao.sefaz.mt.gov.br/nfcom/services/NFComConsulta",
+    "NFComRecepcaoEvento": "https://homologacao.sefaz.mt.gov.br/nfcom/services/NFComRecepcaoEvento",
+    "NFComStatusServico": "https://homologacao.sefaz.mt.gov.br/nfcom/services/NFComStatusServico",
+    "QRCode": "https://homologacao.sefaz.mt.gov.br/nfcom-ext-fe/qrcode"
+   }
+  }
+ },
+ "_consultaPorChave": "Padrão do MOC (/NFCom/consulta). Conferido em 2026-12-26 por GET: SVRS redireciona ao login, MS e MT respondem 200; MG não tem /consulta e usa a página do portal.",
+ "consultaPorChave": {
+  "SVRS": "https://dfe-portal.svrs.rs.gov.br/nfcom/consulta",
+  "MG": "https://portalnfcom.fazenda.mg.gov.br",
+  "MS": "https://www.dfe.ms.gov.br/nfcom/consulta",
+  "MT": "https://www.sefaz.mt.gov.br/nfcom-ext-fe/consulta"
+ }
+}

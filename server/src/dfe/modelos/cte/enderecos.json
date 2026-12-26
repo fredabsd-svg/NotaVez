@@ -1,0 +1,131 @@
+{
+ "fonte": "https://dfe-portal.svrs.rs.gov.br/Cte/Servicos e https://www.cte.fazenda.gov.br/portal/webServices.aspx?tipoConteudo=wpdBtfbTMrw=",
+ "consultadoEm": "2026-12-26",
+ "ufs": {
+  "AC": "SVRS",
+  "AL": "SVRS",
+  "AM": "SVRS",
+  "AP": "SVSP",
+  "BA": "SVRS",
+  "CE": "SVRS",
+  "DF": "SVRS",
+  "ES": "SVRS",
+  "GO": "SVRS",
+  "MA": "SVRS",
+  "MG": "MG",
+  "MS": "MS",
+  "MT": "MT",
+  "PA": "SVRS",
+  "PB": "SVRS",
+  "PE": "SVSP",
+  "PI": "SVRS",
+  "PR": "PR",
+  "RJ": "SVRS",
+  "RN": "SVRS",
+  "RO": "SVRS",
+  "RR": "SVSP",
+  "RS": "SVRS",
+  "SC": "SVRS",
+  "SE": "SVRS",
+  "SP": "SVSP",
+  "TO": "SVRS"
+ },
+ "autorizadoras": {
+  "SVRS": {
+   "producao": {
+    "autorizacao": "https://cte.svrs.rs.gov.br/ws/CTeRecepcaoSincV4/CTeRecepcaoSincV4.asmx",
+    "consulta": "https://cte.svrs.rs.gov.br/ws/CTeConsultaV4/CTeConsultaV4.asmx",
+    "evento": "https://cte.svrs.rs.gov.br/ws/CTeRecepcaoEventoV4/CTeRecepcaoEventoV4.asmx",
+    "status": "https://cte.svrs.rs.gov.br/ws/CTeStatusServicoV4/CTeStatusServicoV4.asmx",
+    "qrCode": "https://dfe-portal.svrs.rs.gov.br/cte/qrCode"
+   },
+   "homologacao": {
+    "autorizacao": "https://cte-homologacao.svrs.rs.gov.br/ws/CTeRecepcaoSincV4/CTeRecepcaoSincV4.asmx",
+    "consulta": "https://cte-homologacao.svrs.rs.gov.br/ws/CTeConsultaV4/CTeConsultaV4.asmx",
+    "evento": "https://cte-homologacao.svrs.rs.gov.br/ws/CTeRecepcaoEventoV4/CTeRecepcaoEventoV4.asmx",
+    "status": "https://cte-homologacao.svrs.rs.gov.br/ws/CTeStatusServicoV4/CTeStatusServicoV4.asmx",
+    "qrCode": "https://dfe-portal.svrs.rs.gov.br/cte/qrCode"
+   }
+  },
+  "SVSP": {
+   "producao": {
+    "autorizacao": "https://nfe.fazenda.sp.gov.br/CTeWS/WS/CTeRecepcaoSincV4.asmx",
+    "consulta": "https://nfe.fazenda.sp.gov.br/CTeWS/WS/CTeConsultaV4.asmx",
+    "evento": "https://nfe.fazenda.sp.gov.br/CTeWS/WS/CTeRecepcaoEventoV4.asmx",
+    "status": "https://nfe.fazenda.sp.gov.br/CTeWS/WS/CTeStatusServicoV4.asmx",
+    "qrCode": "https://nfe.fazenda.sp.gov.br/CTeConsulta/qrCode"
+   },
+   "homologacao": {
+    "autorizacao": "https://homologacao.nfe.fazenda.sp.gov.br/CTeWS/WS/CTeRecepcaoSincV4.asmx",
+    "consulta": "https://homologacao.nfe.fazenda.sp.gov.br/CTeWS/WS/CTeConsultaV4.asmx",
+    "evento": "https://homologacao.nfe.fazenda.sp.gov.br/CTeWS/WS/CTeRecepcaoEventoV4.asmx",
+    "status": "https://homologacao.nfe.fazenda.sp.gov.br/CTeWS/WS/CTeStatusServicoV4.asmx",
+    "qrCode": "https://homologacao.nfe.fazenda.sp.gov.br/CTeConsulta/qrCode"
+   }
+  },
+  "MG": {
+   "producao": {
+    "autorizacao": "https://cte.fazenda.mg.gov.br/cte/services/CTeRecepcaoSincV4",
+    "consulta": "https://cte.fazenda.mg.gov.br/cte/services/CTeConsultaV4",
+    "evento": "https://cte.fazenda.mg.gov.br/cte/services/CTeRecepcaoEventoV4",
+    "status": "https://cte.fazenda.mg.gov.br/cte/services/CTeStatusServicoV4",
+    "qrCode": "https://portalcte.fazenda.mg.gov.br/portalcte/sistema/qrcode.xhtml"
+   },
+   "homologacao": {
+    "autorizacao": "https://hcte.fazenda.mg.gov.br/cte/services/CTeRecepcaoSincV4",
+    "consulta": "https://hcte.fazenda.mg.gov.br/cte/services/CTeConsultaV4",
+    "evento": "https://hcte.fazenda.mg.gov.br/cte/services/CTeRecepcaoEventoV4",
+    "status": "https://hcte.fazenda.mg.gov.br/cte/services/CTeStatusServicoV4",
+    "qrCode": "https://portalcte.fazenda.mg.gov.br/portalcte/sistema/qrcode.xhtml"
+   }
+  },
+  "MS": {
+   "producao": {
+    "autorizacao": "https://producao.cte.ms.gov.br/ws/CTeRecepcaoSincV4",
+    "consulta": "https://producao.cte.ms.gov.br/ws/CTeConsultaV4",
+    "evento": "https://producao.cte.ms.gov.br/ws/CTeRecepcaoEventoV4",
+    "status": "https://producao.cte.ms.gov.br/ws/CTeStatusServicoV4",
+    "qrCode": "http://www.dfe.ms.gov.br/cte/qrcode"
+   },
+   "homologacao": {
+    "autorizacao": "https://homologacao.cte.ms.gov.br/ws/CTeRecepcaoSincV4",
+    "consulta": "https://homologacao.cte.ms.gov.br/ws/CTeConsultaV4",
+    "evento": "https://homologacao.cte.ms.gov.br/ws/CTeRecepcaoEventoV4",
+    "status": "https://homologacao.cte.ms.gov.br/ws/CTeStatusServicoV4",
+    "qrCode": "http://www.dfe.ms.gov.br/cte/qrcode"
+   }
+  },
+  "MT": {
+   "producao": {
+    "autorizacao": "https://cte.sefaz.mt.gov.br/ctews2/services/CTeRecepcaoSincV4",
+    "consulta": "https://cte.sefaz.mt.gov.br/ctews2/services/CTeConsultaV4",
+    "evento": "https://cte.sefaz.mt.gov.br/ctews2/services/CTeRecepcaoEventoV4",
+    "status": "https://cte.sefaz.mt.gov.br/ctews2/services/CTeStatusServicoV4",
+    "qrCode": "https://www.sefaz.mt.gov.br/cte/qrcode"
+   },
+   "homologacao": {
+    "autorizacao": "https://homologacao.sefaz.mt.gov.br/ctews2/services/CTeRecepcaoSincV4",
+    "consulta": "https://homologacao.sefaz.mt.gov.br/ctews2/services/CTeConsultaV4",
+    "evento": "https://homologacao.sefaz.mt.gov.br/ctews2/services/CTeRecepcaoEventoV4",
+    "status": "https://homologacao.sefaz.mt.gov.br/ctews2/services/CTeStatusServicoV4",
+    "qrCode": "https://homologacao.sefaz.mt.gov.br/cte/qrcode"
+   }
+  },
+  "PR": {
+   "producao": {
+    "autorizacao": "https://cte.fazenda.pr.gov.br/cte4/CTeRecepcaoSincV4",
+    "consulta": "https://cte.fazenda.pr.gov.br/cte4/CTeConsultaV4",
+    "evento": "https://cte.fazenda.pr.gov.br/cte4/CTeRecepcaoEventoV4",
+    "status": "https://cte.fazenda.pr.gov.br/cte4/CTeStatusServicoV4",
+    "qrCode": "http://www.fazenda.pr.gov.br/cte/qrcode"
+   },
+   "homologacao": {
+    "autorizacao": "https://homologacao.cte.fazenda.pr.gov.br/cte4/CTeRecepcaoSincV4",
+    "consulta": "https://homologacao.cte.fazenda.pr.gov.br/cte4/CTeConsultaV4",
+    "evento": "https://homologacao.cte.fazenda.pr.gov.br/cte4/CTeRecepcaoEventoV4",
+    "status": "https://homologacao.cte.fazenda.pr.gov.br/cte4/CTeStatusServicoV4",
+    "qrCode": "http://www.fazenda.pr.gov.br/cte/qrcode"
+   }
+  }
+ }
+}

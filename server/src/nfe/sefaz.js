@@ -1,0 +1,128 @@
+// Cliente dos serviços da NF-e no Ambiente Nacional da SEFAZ, sem intermediário e sem custo por consulta:
+//
+// - NFeDistribuicaoDFe (NT 2014.002 v1.40): entrega as NF-e e os eventos de interesse do CNPJ;
+// - NFeRecepcaoEvento4: registra a manifestação do destinatário.
+//
+// A conexão usa o certificado A1 da própria empresa (TLS mútuo): a SEFAZ não aceita procuração neste serviço. Aqui só há
+// o pedido e a resposta; as regras de espera (uma hora sem nota nova, 20 consultas pontuais por hora) ficam em busca-sefaz.js.
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { ErroApp } from '../util/erros.js';
+import { assinarEventoNfe } from '../fiscal/assinatura.js';
+import { abrirConexao, esc, inteiroDe, lerResposta, textoDe } from '../dfe/transporte.js';
+
+export const enderecosSefaz = JSON.parse(readFileSync(new URL('./sefaz-enderecos.json', import.meta.url), 'utf8'));
+
+const NS = 'http://www.portalfiscal.inf.br/nfe';
+const WSDL = `${NS}/wsdl`;
+const TAMANHO_MAX_DOCUMENTO = 12 * 1024 * 1024;
+// Rejeições do certificado apresentado (NT 2014.002, item 3.8, e regras H04 e H05).
+const REJEICOES_CERTIFICADO = new Set([280, 281, 283, 284, 285, 286, 472, 473, 593]);
+
+// motivo: comunicacao (a SEFAZ não respondeu; `enviado` diz se o pedido pode ter chegado) | incerto (envio sem resposta) |
+// certificado | recusado | espera (a SEFAZ só aceita outra consulta depois de `proximaEm`) | desligada.
+export class ErroSefaz extends ErroApp {
+  constructor(motivo, mensagem, { cStat = null, enviado = false, proximaEm = null } = {}) {
+    super(motivo === 'espera' ? 429 : motivo === 'comunicacao' || motivo === 'incerto' || motivo === 'desligada' ? 503 : 422, mensagem,
+      { codigo: `SEFAZ_${motivo.toUpperCase()}`, ...(proximaEm ? { proximaEm } : {}) });
+    this.motivo = motivo; this.cStat = cStat; this.enviado = enviado;
+  }
+}
+export const ehRejeicaoDeCertificado = (cStat) => REJEICOES_CERTIFICADO.has(cStat);
+
+export const nsuCom15 = (n) => String(n).padStart(15, '0');
+
+// Data e hora de Brasília com o fuso, como pede o leiaute (AAAA-MM-DDThh:mm:ss-03:00).
+export function dataHoraBrasilia(em = new Date()) {
+  return `${new Date(em.getTime() - 3 * 3600_000).toISOString().slice(0, 19)}-03:00`;
+}
+
+const DESCRICAO_EVENTO = { 210200: 'Confirmacao da Operacao', 210210: 'Ciencia da Operacao', 210220: 'Desconhecimento da Operacao', 210240: 'Operacao nao Realizada' };
+
+// Pedido de distribuição. tipo: distNSU | consNSU | consChNFe.
+export function montarDistribuicao({ ambiente, cnpj, uf, tipo, valor }) {
+  const consulta = tipo === 'distNSU' ? `<distNSU><ultNSU>${nsuCom15(valor)}</ultNSU></distNSU>`
+    : tipo === 'consNSU' ? `<consNSU><NSU>${nsuCom15(valor)}</NSU></consNSU>` : `<consChNFe><chNFe>${esc(valor)}</chNFe></consChNFe>`;
+  return `<distDFeInt xmlns="${NS}" versao="1.01"><tpAmb>${ambiente === 'producao' ? 1 : 2}</tpAmb>${uf ? `<cUFAutor>${esc(uf)}</cUFAutor>` : ''}`
+    + `<CNPJ>${esc(cnpj)}</CNPJ>${consulta}</distDFeInt>`;
+}
+
+// Evento da manifestação, já assinado. O Id (tipo + chave + sequência 01) identifica o evento na SEFAZ: repetir o mesmo não
+// registra outro, a SEFAZ responde "duplicidade" (573). É o que torna seguro repetir um envio que ficou sem resposta.
+export function montarEvento({ ambiente, cnpj, chave, tipo, justificativa = null, em = new Date() }, { chavePem, certPem }) {
+  const xml = `<evento xmlns="${NS}" versao="1.00"><infEvento Id="ID${tipo}${esc(chave)}01"><cOrgao>91</cOrgao><tpAmb>${ambiente === 'producao' ? 1 : 2}</tpAmb>`
+    + `<CNPJ>${esc(cnpj)}</CNPJ><chNFe>${esc(chave)}</chNFe><dhEvento>${dataHoraBrasilia(em)}</dhEvento><tpEvento>${tipo}</tpEvento><nSeqEvento>1</nSeqEvento>`
+    + `<verEvento>1.00</verEvento><detEvento versao="1.00"><descEvento>${DESCRICAO_EVENTO[tipo]}</descEvento>${justificativa ? `<xJust>${esc(justificativa)}</xJust>` : ''}</detEvento></infEvento></evento>`;
+  return `<envEvento xmlns="${NS}" versao="1.00"><idLote>${em.getTime()}</idLote>${assinarEventoNfe(xml, { chavePem, certPem })}</envEvento>`;
+}
+
+// ---------------------------------------------------------------- leitura das respostas
+// Documento da distribuição: GZip em Base64. Ilegível = null (quem chama guarda o NSU para tentar de novo).
+function abrirDocumento(base64) {
+  try {
+    const xml = gunzipSync(Buffer.from(base64, 'base64'), { maxOutputLength: TAMANHO_MAX_DOCUMENTO }).toString('utf8').replace(/^\uFEFF/, '');
+    return xml.trim().startsWith('<') ? xml : null;
+  } catch { return null; }
+}
+
+export function lerDistribuicao(texto) {
+  const r = lerResposta(texto, 'retDistDFeInt');
+  const cStat = inteiroDe(r?.cStat);
+  if (cStat === null) return null;
+  return {
+    cStat, motivo: textoDe(r.xMotivo) || '', ultNSU: inteiroDe(r.ultNSU), maxNSU: inteiroDe(r.maxNSU),
+    documentos: (r.loteDistDFeInt?.docZip ?? []).map((d) => ({
+      nsu: inteiroDe(typeof d === 'object' ? d['@NSU'] : null), esquema: String((typeof d === 'object' && d['@schema']) || '').replace(/\.xsd$/i, '').slice(0, 60), xml: abrirDocumento(textoDe(d) || ''),
+    })),
+  };
+}
+export function lerRetornoEvento(texto) {
+  const r = lerResposta(texto, 'retEnvEvento');
+  if (inteiroDe(r?.cStat) === null) return null;
+  const inf = r.retEvento?.[0]?.infEvento;
+  return {
+    lote: { cStat: inteiroDe(r.cStat), motivo: textoDe(r.xMotivo) || '' },
+    evento: inf ? { cStat: inteiroDe(inf.cStat), motivo: textoDe(inf.xMotivo) || '', protocolo: textoDe(inf.nProt), registradoEm: textoDe(inf.dhRegEvento), chave: textoDe(inf.chNFe), tipo: textoDe(inf.tpEvento) } : null,
+  };
+}
+
+// `enderecos` e `ca` são trocados nos testes por uma SEFAZ simulada. Sem `ligada`, nada sai daqui (testes e demonstração).
+export function criarSefaz({ enderecos = enderecosSefaz, ca = null, ligada = true, timeoutMs = 40_000 } = {}) {
+  // Sessão com o certificado de uma empresa. Feche com `fechar()`: a chave privada não fica na memória além do uso.
+  function abrir({ chavePem, certPem, cadeiaPem = [], ambiente, cnpj, uf }) {
+    if (!ligada) throw new ErroSefaz('desligada', 'A busca direta na SEFAZ está desligada neste servidor (demonstração ou testes).');
+    const conexao = abrirConexao({ chavePem, certPem, cadeiaPem, ca, timeoutMs });
+    const enviar = (servico, acao, corpo) => conexao.enviar(enderecos[ambiente][servico], acao, corpo);
+    const certificadoRecusado = () => new ErroSefaz('certificado', 'A SEFAZ não aceitou o certificado digital da empresa nesta conexão. Confira se o A1 é do próprio CNPJ, está válido e não foi revogado.');
+
+    // Consulta (não altera nada na SEFAZ). Devolve o cStat e os documentos; quem chama decide o que fazer com cada resposta.
+    async function consultar(tipo, valor) {
+      const r = await enviar('distribuicao', `${WSDL}/NFeDistribuicaoDFe/nfeDistDFeInteresse`,
+        `<nfeDistDFeInteresse xmlns="${WSDL}/NFeDistribuicaoDFe"><nfeDadosMsg>${montarDistribuicao({ ambiente, cnpj, uf, tipo, valor })}</nfeDadosMsg></nfeDistDFeInteresse>`);
+      if (r.erro) throw new ErroSefaz('comunicacao', 'A SEFAZ não respondeu. O app tenta de novo sozinho.', { enviado: !r.naoChegou });
+      const lido = lerDistribuicao(r.texto);
+      if (lido) return lido;
+      if (r.status === 403) throw certificadoRecusado();
+      throw new ErroSefaz('comunicacao', `A SEFAZ está instável (resposta ${r.status}). O app tenta de novo sozinho.`, { enviado: true });
+    }
+
+    // Registra a manifestação. Devolve { registrado, cStat, motivo, protocolo, registradoEm } quando a SEFAZ respondeu;
+    // sem resposta clara, lança 'incerto' (pode ter sido registrada) ou 'comunicacao' (certamente não chegou lá).
+    async function manifestar({ chave, tipo, justificativa }) {
+      const r = await enviar('evento', `${WSDL}/NFeRecepcaoEvento4/nfeRecepcaoEventoNF`,
+        `<nfeDadosMsg xmlns="${WSDL}/NFeRecepcaoEvento4">${montarEvento({ ambiente, cnpj, chave, tipo, justificativa }, { chavePem, certPem })}</nfeDadosMsg>`);
+      if (r.naoChegou) throw new ErroSefaz('comunicacao', 'Não foi possível conectar à SEFAZ. Nada foi enviado: tente de novo em alguns minutos.');
+      const lido = r.erro ? null : lerRetornoEvento(r.texto);
+      if (!lido && r.status === 403) throw certificadoRecusado();
+      if (!lido) throw new ErroSefaz('incerto', 'A SEFAZ não respondeu a tempo. A manifestação pode ter sido registrada: envie a mesma de novo em alguns minutos para conferir (a SEFAZ não registra duas vezes).', { enviado: true });
+      const e = lido.evento;
+      // O retorno tem de ser desta nota e deste evento; de outra coisa, não prova nada.
+      if (e && ((e.chave && e.chave !== chave) || (e.tipo && e.tipo !== String(tipo)))) throw new ErroSefaz('incerto', 'A SEFAZ devolveu a resposta de outro evento. Confira antes de repetir.', { enviado: true });
+      const { cStat, motivo } = e ?? lido.lote;
+      // 135/136: registrado agora. 573: já estava registrado (envio repetido ou feito fora do app).
+      return { registrado: !!e && [135, 136, 573].includes(cStat), jaEstava: cStat === 573, cStat, motivo, protocolo: e?.protocolo ?? null, registradoEm: e?.registradoEm ?? null };
+    }
+    return { consultar, manifestar, fechar: conexao.fechar };
+  }
+  return { abrir, ligada };
+}
