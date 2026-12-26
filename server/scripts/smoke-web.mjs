@@ -375,9 +375,10 @@ try {
   await aba2.close();
   // O que está parado em outra empresa aparece só em Pendências: nem no Início da empresa aberta, nem na troca.
   await page.route('**/api/empresas', async (r) => {
-    const resposta = await r.fetch(); const corpo = await resposta.json();
+    const resposta = await r.fetch().catch(() => null); if (!resposta) return;
+    const corpo = await resposta.json();
     for (const e of corpo.empresas) if (e.nome === 'EMPRESA FICTICIA SMOKE MEI') Object.assign(e, { pendentes: 1, rejeitadas: 2 });
-    await r.fulfill({ response: resposta, json: corpo });
+    await r.fulfill({ response: resposta, json: corpo }).catch(() => {}); // pedido ainda no ar quando a rota é desfeita
   });
   await page.goto(`${base}/#/`);
   await page.getByRole('heading', { name: 'CONSULTORIA FICTICIA LTDA' }).waitFor({ state: 'attached' });

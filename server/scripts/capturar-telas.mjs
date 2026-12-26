@@ -253,11 +253,11 @@ try {
   const montagem = await browser.newPage({ viewport: { width: 1600, height: 860 } });
   await montagem.setContent(`<!doctype html><meta charset="utf-8"><style>
     body { margin: 0; width: 1600px; height: 860px; display: flex; align-items: center; justify-content: center; gap: 56px; overflow: hidden;
-      background: radial-gradient(1200px 700px at 20% 10%, #e8f1fb, transparent), radial-gradient(900px 600px at 90% 90%, #e6f4ea, transparent), #f5f7fa; }
-    .aparelho { width: 300px; height: 649px; border-radius: 40px; padding: 10px; background: #12233f; box-shadow: 0 30px 60px rgba(15, 39, 68, .28); }
+      background: radial-gradient(1200px 700px at 20% 10%, #fffcf6, transparent), radial-gradient(900px 600px at 90% 90%, #dfe8d8, transparent), #f1ebdf; }
+    .aparelho { width: 300px; height: 649px; border-radius: 40px; padding: 10px; background: #1a211c; box-shadow: 0 30px 60px rgba(45, 24, 4, .3); }
     .aparelho img { width: 100%; height: 100%; border-radius: 31px; display: block; object-fit: cover; object-position: top; }
     .aparelho:nth-child(2) { transform: translateY(-28px); }
-    .folha { width: 360px; border-radius: 6px; box-shadow: 0 24px 50px rgba(15, 39, 68, .22); transform: rotate(4deg); display: block; }
+    .folha { width: 360px; border-radius: 6px; box-shadow: 0 24px 50px rgba(45, 24, 4, .22); transform: rotate(4deg); display: block; }
   </style>${quadros.map((q) => `<div class="aparelho"><img src="data:image/png;base64,${q}" alt=""></div>`).join('')}
   ${danfse ? `<img class="folha" src="data:image/png;base64,${danfse}" alt="">` : ''}`);
   await montagem.waitForTimeout(300);

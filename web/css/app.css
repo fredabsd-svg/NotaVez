@@ -361,7 +361,7 @@ tr:hover .abre { text-decoration: underline; }
 body.sem-menu .menu { display: none; }
 .menu-topo { display: flex; flex-direction: column; gap: var(--e2); flex: none; }
 .marca-app, .marca-abertura { display: flex; align-items: center; gap: var(--e3); min-height: 40px; padding: 0 var(--e1); color: var(--na-parede); font: 700 var(--t16) var(--f-titulo); text-decoration: none; }
-.marca-app img, .marca-abertura img { flex: none; width: 28px; height: 28px; }
+.marca-app img, .marca-abertura img { flex: none; width: 30px; height: 34px; }
 .marca-abertura { display: none; padding: 0; }
 body.sem-menu .marca-abertura { display: flex; width: 100%; }
 @media (max-width: 56.1875em) {
@@ -578,6 +578,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   body.sem-menu .menu { display: none; }
   .menu-topo { position: sticky; top: 0; z-index: 10; flex-direction: row; align-items: center; min-height: var(--topo-cel); padding: calc(env(safe-area-inset-top) + var(--e1)) var(--e3) var(--e1); background: var(--parede); }
   .menu-topo .marca-app { flex: none; width: 44px; height: 44px; justify-content: center; padding: 0; }
+  .menu-topo .marca-app img { width: 33px; height: 38px; }
   .menu-topo .marca-app span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .menu-topo .etiqueta { flex: 1; min-width: 0; min-height: 48px; padding: var(--e2) var(--e3); }
   .menu-topo .etiqueta .ctx-nome { margin: 0; font-size: var(--t14); }
