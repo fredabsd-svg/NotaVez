@@ -379,18 +379,12 @@ function ordenar(t, th) {
   for (const corpo of t.tBodies) corpo.append(...[...corpo.querySelectorAll('tr[data-linha]')].sort((a, b) => (sobe ? 1 : -1) * comparar(a, b)));
 }
 
-// ----- fila do que está parado -----
-// itens: [{ situacao, rotulo, quem, motivo, detalhe, acao: { texto, href | onclick } }] ou, para vários nomes numa linha,
-// { situacao, grupo: [{ nome, conta, href | onclick }] }. `curta`: sem a coluna da empresa (conta com uma só).
-export function filaPendencias(itens, { curta = false } = {}) {
-  const ligar = (a, filhos, classe) => (a.href ? h('a', { class: classe, href: a.href, onclick: a.onclick }, filhos) : h('button', { class: classe, type: 'button', onclick: a.onclick }, filhos));
-  return h('ul', { class: `fila${curta ? ' fila-curta' : ''}` }, itens.map((i) => (i.grupo
-    ? h('li', { class: 'fila-item fila-grupo' }, seloSituacao(i.situacao, i.rotulo),
-      h('ul', {}, i.grupo.map((g) => h('li', {}, ligar(g, [g.nome, g.conta ? h('span', { class: 'fila-conta' }, String(g.conta)) : null])))))
-    : h('li', { class: `fila-item fila-${i.situacao}` }, seloSituacao(i.situacao, i.rotulo),
-      curta || !i.quem ? null : h('b', { class: 'fila-quem' }, i.quem),
-      h('div', { class: 'fila-motivo' }, i.motivo, i.detalhe ? h('span', {}, i.detalhe) : null),
-      i.acao ? ligar(i.acao, i.acao.texto, 'btn') : null))));
+// ----- fila do que está parado na empresa aberta -----
+// itens: [{ situacao, rotulo, motivo, detalhe, acao: { texto, href } }].
+export function filaPendencias(itens) {
+  return h('ul', { class: 'fila' }, itens.map((i) => h('li', { class: `fila-item fila-${i.situacao}` }, seloSituacao(i.situacao, i.rotulo),
+    h('div', { class: 'fila-motivo' }, i.motivo, i.detalhe ? h('span', {}, i.detalhe) : null),
+    i.acao ? h('a', { class: 'btn', href: i.acao.href }, i.acao.texto) : null)));
 }
 
 // Etiqueta do que está parado, na abertura: etiquetaParado('pendente', '1 nota espera a Receita: não emita de novo', '#/notas?situacao=pendente').

@@ -341,26 +341,17 @@ tr:hover .abre { text-decoration: underline; }
 
 /* ---------- 12. Fila de pendências (ui.js: filaPendencias()) ---------- */
 .fila { list-style: none; margin: 0; padding: 0; }
-.fila-item { display: grid; grid-template-columns: 11rem minmax(0, 12rem) minmax(0, 1fr) auto; align-items: center; gap: var(--e1) var(--e3); min-height: 44px; padding: var(--e1) var(--e4); border-top: 1px solid var(--fio); }
+.fila-item { display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto; align-items: center; gap: var(--e1) var(--e3); min-height: 44px; padding: var(--e1) var(--e4); border-top: 1px solid var(--fio); }
 .fila-item > .selo { justify-self: start; }
 .fila-quem { line-height: 1.3; font-weight: 700; }
 .fila-motivo { font-size: var(--t13); line-height: 1.35; min-width: 0; }
 .fila-motivo > span { display: block; font-size: var(--t12); color: var(--quieto); }
 .fila-item > .btn { width: auto; min-width: 6rem; min-height: 32px; margin: 0; }
 .fila-pendente { background: var(--amb-claro); }
-.fila-curta .fila-item { grid-template-columns: 11rem minmax(0, 1fr) auto; }
-.fila-grupo, .fila-curta .fila-grupo { grid-template-columns: 11rem minmax(0, 1fr); }
-.fila-grupo > ul { display: flex; flex-wrap: wrap; column-gap: var(--e4); list-style: none; margin: 0; padding: 0; }
-.fila-grupo :is(a, button) { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
-.fila-conta { display: inline-block; min-width: 20px; padding: 0 4px; border: 1.5px dashed var(--rasc); border-radius: 999px; color: var(--rasc); font-size: var(--t12); text-align: center; }
 @media (max-width: 56.1875em) {
-  .fila-item, .fila-curta .fila-item { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "selo btn" "quem btn" "motivo motivo"; padding: var(--e2) var(--e3); }
-  .fila-item > .selo { grid-area: selo; } .fila-quem { grid-area: quem; } .fila-motivo { grid-area: motivo; }
+  .fila-item { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "selo btn" "motivo btn"; padding: var(--e2) var(--e3); }
+  .fila-item > .selo { grid-area: selo; } .fila-motivo { grid-area: motivo; }
   .fila-item > .btn { grid-area: btn; min-height: 44px; align-self: center; }
-  .fila-curta .fila-item { grid-template-areas: "selo btn" "motivo btn"; }
-  .fila-grupo, .fila-curta .fila-grupo { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
-  .fila-grupo > .selo { grid-area: auto; } .fila-grupo > ul { grid-column: 1 / -1; }
-  .fila-grupo :is(a, button) { min-height: 44px; min-width: 44px; }
 }
 
 /* ---------- 13. Moldura: menu e abertura são uma parede só ----------
@@ -370,13 +361,13 @@ tr:hover .abre { text-decoration: underline; }
 body.sem-menu .menu { display: none; }
 .menu-topo { display: flex; flex-direction: column; gap: var(--e2); flex: none; }
 .marca-app, .marca-abertura { display: flex; align-items: center; gap: var(--e3); min-height: 40px; padding: 0 var(--e1); color: var(--na-parede); font: 700 var(--t16) var(--f-titulo); text-decoration: none; }
-.marca-app img, .marca-abertura img { flex: none; width: 28px; height: 28px; }
+.marca-app img, .marca-abertura img { flex: none; width: 30px; height: 34px; }
 .marca-abertura { display: none; padding: 0; }
 body.sem-menu .marca-abertura { display: flex; width: 100%; }
 @media (max-width: 56.1875em) {
   body.sem-menu .marca-abertura { order: -2; } /* a marca na primeira linha; Voltar e título dividem a seguinte */
 }
-/* Porta-etiqueta da empresa aberta: fio duplo de latão; o nome nunca é cortado. Clique ou Ctrl K abre a carteira. */
+/* Porta-etiqueta da empresa aberta: fio duplo de latão; o nome nunca é cortado. Clique ou Ctrl K abre a troca de empresa. */
 .etiqueta { position: relative; display: flex; align-items: center; gap: var(--e2); width: 100%; min-height: 44px; padding: var(--e3) 10px var(--e2); text-align: left; cursor: pointer; color: var(--na-parede);
   font: inherit; background: var(--fundo-etiqueta); border: 1px solid var(--latao-fio); border-radius: var(--r-botao); box-shadow: inset 0 0 0 3px var(--parede), inset 0 0 0 4px var(--latao-fio); }
 .etiqueta:focus-visible { outline-color: var(--latao); }
@@ -398,6 +389,7 @@ body.sem-menu .marca-abertura { display: flex; width: 100%; }
 /* Revisão e Pendente: "Nova nota" rebaixada, para não disputar com o botão da tela. */
 body:is(.nova-rebaixada, :has(main .r-pendente, main .nota-pendente)) .abas .aba-nova-topo { background: var(--papel); color: var(--link); border-color: var(--fio-forte); box-shadow: none; }
 .separador { flex: none; height: 1px; margin: var(--e2) 0; background: var(--borda-parede); }
+.aba-conta { margin-left: auto; min-width: 24px; padding: 0 6px; border: 1.5px solid currentColor; border-radius: 999px; font-size: var(--t12); font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 .so-celular, .abas .so-celular { display: none; }
 .menu-pe { flex: none; margin: auto 0 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--e2); padding: var(--e2) var(--e1) 0; border-top: 1px solid var(--borda-parede); font-size: var(--t12); color: var(--na-parede-2); }
 .menu-pe button { min-height: 32px; padding: 0; border: 0; background: none; color: var(--na-parede); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -586,6 +578,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   body.sem-menu .menu { display: none; }
   .menu-topo { position: sticky; top: 0; z-index: 10; flex-direction: row; align-items: center; min-height: var(--topo-cel); padding: calc(env(safe-area-inset-top) + var(--e1)) var(--e3) var(--e1); background: var(--parede); }
   .menu-topo .marca-app { flex: none; width: 44px; height: 44px; justify-content: center; padding: 0; }
+  .menu-topo .marca-app img { width: 33px; height: 38px; }
   .menu-topo .marca-app span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .menu-topo .etiqueta { flex: 1; min-width: 0; min-height: 48px; padding: var(--e2) var(--e3); }
   .menu-topo .etiqueta .ctx-nome { margin: 0; font-size: var(--t14); }
@@ -710,7 +703,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   .filtros button:not([aria-pressed="true"]):hover { color: var(--tinta); }
 }
 @media (pointer: coarse) {
-  .btn, .btn-pequeno, .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button, .fila-item > .btn, .fila-grupo :is(a, button), .abas a, .parado, .marca-abertura { min-height: 44px; }
+  .btn, .btn-pequeno, .link, .ordenar, .chip, .filtros button, .folha-cab a:not(.btn), .menu-pe button, .fila-item > .btn, .abas a, .parado, .marca-abertura { min-height: 44px; }
   input:not([type="checkbox"], [type="radio"]), select, textarea { min-height: 44px; }
   .faixa-versao button { min-height: 44px; }
 }

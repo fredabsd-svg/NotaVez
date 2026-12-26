@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nota Sem Stress — NFS-e pelo celular</title>
   <meta name="description" content="App instalável para emitir a NFS-e do Padrão Nacional pelo celular: MEI, ME/EPP, Lucro Presumido e Real. DANFSe em PDF conforme a NT 008.">
-  <meta name="theme-color" content="#0b5cab">
+  <meta name="theme-color" content="#033222">
   <link rel="icon" href="assets/icone-nota-sem-stress.svg" type="image/svg+xml">
   <meta property="og:title" content="Nota Sem Stress — NFS-e pelo celular">
   <meta property="og:description" content="Emita a NFS-e do Padrão Nacional em poucos toques, com regras oficiais conferidas antes do envio.">
@@ -16,9 +16,9 @@
       --azul: #0b5cab; --azul-escuro: #084785; --azul-claro: #e7f0fb;
       --verde: #1a7f37; --verde-claro: #e6f4ea;
       --ambar: #8a5300; --ambar-claro: #fff4d6;
-      --tinta: #0f2744; --texto: #1b1f24; --texto-2: #57606a; --borda: #d0d7de;
-      --fundo: #ffffff; --fundo-2: #f6f8fa; --cartao: #ffffff;
-      --raio: 14px; --sombra: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(16,36,62,.08);
+      --tinta: #033222; --texto: #1d2420; --texto-2: #56564a; --borda: #e6dcc8;
+      --fundo: #fffcf6; --fundo-2: #f1ebdf; --cartao: #fffcf6;
+      --raio: 14px; --sombra: 0 1px 2px rgba(45,24,4,.08), 0 8px 24px rgba(45,24,4,.1);
       --e1: 4px; --e2: 8px; --e3: 16px; --e4: 24px; --e5: 40px; --e6: 64px;
       --f-titulo: clamp(30px, 6vw, 48px); --f-h2: 30px; --f-destaque: 19px; --f-corpo: 17px; --f-codigo: 15px; --f-legenda: 14px;
       --btn-altura: 52px; --icone: 44px; --numero: 36px;
@@ -30,8 +30,8 @@
       :root {
         --azul: #58a6ff; --azul-escuro: #8ec0f7; --azul-claro: #10243a;
         --verde: #4ac26b; --verde-claro: #0f2a18; --ambar: #f0b72f; --ambar-claro: #33270b;
-        --tinta: #f0f6fc; --texto: #e6edf3; --texto-2: #9da7b3; --borda: #30363d;
-        --fundo: #0d1117; --fundo-2: #11161d; --cartao: #161b22;
+        --tinta: #fff8ea; --texto: #ece7db; --texto-2: #b3b8a8; --borda: #333e34;
+        --fundo: #0e130f; --fundo-2: #131a15; --cartao: #1a211c;
       }
       .logo-clara { display: none; }
       .logo-escura { display: inline; }
@@ -49,7 +49,7 @@
     header img { height: 32px; width: auto; max-width: 100%; display: block; }
     header nav a { margin-left: var(--e3); font-weight: 600; text-decoration: none; display: inline-block; padding: 10px 0; min-height: 44px; }
 
-    .hero { padding: var(--e6) 0 var(--e5); text-align: center; background: linear-gradient(180deg, var(--azul-claro), var(--fundo)); }
+    .hero { padding: var(--e6) 0 var(--e5); text-align: center; background: linear-gradient(180deg, var(--fundo-2), var(--fundo)); }
     .hero h1 { font-size: var(--f-titulo); line-height: 1.12; color: var(--tinta); margin: 0 auto var(--e3); max-width: 18ch; letter-spacing: -0.02em; }
     .hero p { font-size: var(--f-destaque); color: var(--texto-2); margin: 0 auto var(--e4); max-width: 60ch; }
     .acoes { display: flex; gap: var(--e3); justify-content: center; flex-wrap: wrap; }
@@ -111,8 +111,8 @@
   <header>
     <div class="largura">
       <a href="./" aria-label="Nota Sem Stress, início">
-        <img class="logo-clara" src="assets/marca-nota-sem-stress.svg" alt="Nota Sem Stress" width="238" height="36">
-        <img class="logo-escura" src="assets/marca-nota-sem-stress-escuro.svg" alt="Nota Sem Stress" width="238" height="36">
+        <img class="logo-clara" src="assets/marca-nota-sem-stress.svg" alt="Nota Sem Stress" width="264" height="36">
+        <img class="logo-escura" src="assets/marca-nota-sem-stress-escuro.svg" alt="Nota Sem Stress" width="264" height="36">
       </a>
       <nav aria-label="Seções">
         <a href="#como-funciona">Como funciona</a>

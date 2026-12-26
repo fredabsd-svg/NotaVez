@@ -43,6 +43,7 @@
   <link rel="modulepreload" href="/js/views/servicos.js">
   <link rel="modulepreload" href="/js/views/perfil.js">
   <link rel="modulepreload" href="/js/views/empresas.js">
+  <link rel="modulepreload" href="/js/views/pendencias.js">
   <link rel="modulepreload" href="/js/views/tomadas.js">
   <link rel="modulepreload" href="/js/views/nfe-recebidas.js">
   <link rel="modulepreload" href="/js/views/onedrive.js">
@@ -67,7 +68,7 @@
   <!-- Moldura: menu e abertura são uma parede só. No celular o alto vira faixa e o menu vira a barra de baixo. -->
   <div class="menu" id="menu">
     <div class="menu-topo" role="region" aria-label="Nota Sem Stress e empresa aberta">
-      <a class="marca-app" href="#/" aria-label="Nota Sem Stress: ir para o início"><img src="/icons/icone.svg" alt="" width="28" height="28"><span>Nota Sem Stress</span></a>
+      <a class="marca-app" href="#/" aria-label="Nota Sem Stress: ir para o início"><img src="/icons/marca.svg" alt="" width="30" height="34"><span>Nota Sem Stress</span></a>
       <button type="button" id="empresa-ativa" class="etiqueta" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" hidden>
         <span class="etiqueta-texto"><b class="ctx-nome">Empresa</b> <span class="ctx-doc"><span class="ctx-cnpj inteiro"></span> <span class="ctx-proc inteiro" hidden>por procuração</span> <span class="selo ctx-ambiente" hidden></span></span> <kbd class="ctx-atalho" aria-hidden="true">Ctrl K</kbd> <span class="visualmente-oculto">Trocar de empresa</span></span>
         <svg class="ctx-setas" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
@@ -84,6 +85,7 @@
       <a href="#/clientes" data-aba="clientes" class="so-computador"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20c.7-4 3.8-6 7.5-6s6.8 2 7.5 6"/></svg><span>Clientes</span></a>
       <span class="separador" aria-hidden="true"></span>
       <a href="#/servicos" data-aba="servicos" class="so-computador"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Serviços</span></a>
+      <a href="#/pendencias" data-aba="pendencias" id="aba-pendencias" class="so-computador" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h14l-3.5 4.5L19 13H5"/></svg><span>Pendências</span><span class="aba-conta" hidden></span></a>
       <a href="#/empresas" data-aba="empresas" class="so-computador"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V4h10v17M14 9h6v12M2 21h20M8 8h2M8 12h2M8 16h2"/></svg><span>Empresas</span></a>
       <a href="#/conta" data-aba="conta" class="so-computador"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 100-18 9 9 0 000 18zM12 13a3 3 0 100-6 3 3 0 000 6zM6.5 19c1-2.6 3-3.7 5.5-3.7s4.5 1.1 5.5 3.7"/></svg><span>Conta</span></a>
       <button type="button" id="mais" class="aba-mais so-celular" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>Mais</span></button>
@@ -102,7 +104,7 @@
   <!-- A abertura da tela: app.js preenche a partir do que a view devolve (ver "abertura" em js/app.js). -->
   <header class="abertura abertura-trabalho" id="abertura">
     <div class="abertura-texto">
-      <a class="marca-abertura" href="#/" aria-label="Nota Sem Stress: ir para o início"><img src="/icons/icone.svg" alt="" width="28" height="28"><span>Nota Sem Stress</span></a>
+      <a class="marca-abertura" href="#/" aria-label="Nota Sem Stress: ir para o início"><img src="/icons/marca.svg" alt="" width="30" height="34"><span>Nota Sem Stress</span></a>
       <button type="button" id="voltar" class="btn abertura-voltar" aria-label="Voltar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg><span>Voltar</span></button>
       <p class="sobre" id="abertura-sobre" hidden></p>
       <h1 id="titulo">Nota Sem Stress</h1>
