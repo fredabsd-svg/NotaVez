@@ -2,6 +2,7 @@ import { h, anexar, campo, aviso, dataHora, folha } from '../ui.js';
 import { api } from '../api.js';
 import { sair } from '../app.js';
 import { cartaoCodigoRecuperacao } from './entrar.js';
+import { duasEtapas } from './duas-etapas.js';
 
 // Código de recuperação: troca a senha sem e-mail. Gerar um novo invalida o anterior.
 function codigoRecuperacao(conta) {
@@ -166,6 +167,7 @@ export async function tela(_, query = {}) {
             linha('Nome', conta.nome),
             linha('Usuário (CPF/CNPJ)', conta.documentoFormatado ? `${conta.documentoFormatado}${conta.documentoVerificado ? ' · confirmado pelo gov.br' : ''}` : null),
             linha('E-mail', conta.email || 'Não informado')))),
+        duasEtapas(conta),
         acesso.length ? folha({ titulo: comSenha ? 'Senha e recuperação' : 'Acesso' }, acesso) : null),
       anexar(h('div', { class: 'coluna' }),
         sessoesAbertas(abertas?.sessoes),

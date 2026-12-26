@@ -653,6 +653,28 @@ try {
   // Ao voltar à empresa A o rascunho local foi sincronizado — sempre no ambiente de A.
   const dono = await app.ctx.db.get('SELECT u.email FROM notas n JOIN prestadores p ON p.id = n.prestador_id JOIN usuarios u ON u.id = p.usuario_id WHERE n.id = ?', idLocal);
   assert.ok(!dono || dono.email === 'smoke-a@example.invalid', 'rascunho de A nunca vai para B');
+  // Verificação em duas etapas: liga com o autenticador e entra de novo com um código de reserva.
+  await page.goto(`${base}/#/conta`);
+  const etapas = page.locator('.duas-etapas');
+  await etapas.getByLabel('Senha atual').fill('senha-segura-1');
+  await etapas.getByRole('button', { name: 'Ligar' }).click();
+  await etapas.locator('.qr-etapa').waitFor();
+  const { codigoDoPasso } = await import('../src/security/duas-etapas.js');
+  const bits = [...(await etapas.locator('.chave-etapa').innerText()).replace(/\s/g, '')].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+  await etapas.getByLabel(/^Código do autenticador/).fill(codigoDoPasso(Buffer.from(bits.match(/.{8}/g).map((x) => parseInt(x, 2))), Math.floor(Date.now() / 30_000)));
+  await etapas.getByRole('button', { name: 'Ligar a verificação' }).click();
+  const reserva = await etapas.locator('.codigos-reserva li').first().innerText();
+  await etapas.getByLabel('Guardei os códigos').check();
+  await etapas.getByRole('button', { name: 'Concluir' }).click();
+  await etapas.getByText('Ligada desde').waitFor();
+  await page.getByRole('button', { name: 'Sair da conta' }).click();
+  await page.getByLabel('CPF, CNPJ ou e-mail').fill('smoke-b@example.invalid');
+  await page.getByLabel('Senha', { exact: true }).fill('senha-segura-1');
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await page.getByLabel(/^Código do autenticador/).fill(reserva);
+  assert.equal(await page.evaluate(async () => (await fetch('/api/conta')).status), 401, 'a senha sozinha não abre a conta');
+  await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await page.getByLabel(/^Código do autenticador/).waitFor({ state: 'detached' });
   await page.goto(`${base}/#/conta`);
   await page.getByLabel('Confirme sua senha para excluir').fill('senha-segura-1');
   await page.locator('#exclusao-confirmada').check();
