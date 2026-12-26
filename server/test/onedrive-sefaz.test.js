@@ -1,4 +1,4 @@
-// NFC-e, CT-e e NFCom no OneDrive (empresa › tipo › mês), cancelada enviada de novo, notas de teste fora, e o aviso do Início
+// NF-e, NFC-e, CT-e e NFCom no OneDrive (empresa › tipo › mês), cancelada enviada de novo, notas de teste fora, e o aviso do Início
 // quando a cópia não está ligada ou parou. SEFAZ e Microsoft simuladas.
 process.env.NODE_ENV = 'test';
 
@@ -50,6 +50,7 @@ after(async () => { await app.close(); await sefaz.fechar(); });
 const endereco = { logradouro: 'Quadra 104 Sul', numero: '10', bairro: 'Centro', cep: '77020000', municipioIbge: '1721000' };
 const EMITENTE = { nome: 'Loja Fictícia Ltda', ie: '290000000', crt: '1', fone: '6332150000', endereco };
 const RASCUNHOS = {
+  55: { operacao: 'venda', destinatario: { documento: '52998224725', nome: 'Cliente', indIEDest: '9', endereco }, itens: [{ codigo: '1', descricao: 'Café', ncm: '09012100', unidade: 'UN', preco: '18,90', origem: '0', csosn: '102', quantidade: '1' }], pagamentos: [{ forma: '17' }] },
   65: { itens: [{ codigo: '1', descricao: 'Café', ncm: '09012100', unidade: 'UN', preco: '18,90', origem: '0', csosn: '102', quantidade: '1' }], pagamentos: [{ forma: '17' }] },
   57: { pagador: 'remetente', remetente: { documento: '52998224725', nome: 'Remetente', endereco }, destinatario: { documento: '11144477735', nome: 'Destinatário', endereco },
     documentos: { tipo: 'declaracao', declaracao: { descricao: 'Declaração de conteúdo' } }, frete: { valor: '100,00' }, carga: { valor: '500,00', produto: 'Móveis', peso: '10' } },
@@ -74,18 +75,18 @@ test('antes de conectar, o Início avisa que as notas não estão sendo guardada
   assert.equal(await aviso(), null);
 });
 
-test('NFC-e, CT-e e NFCom vão com XML e PDF para a pasta da empresa, do tipo e do mês da emissão; as de teste ficam fora', async () => {
-  for (const m of ['65', '57', '62']) notas[m] = await emitir(m);
+test('NF-e, NFC-e, CT-e e NFCom vão com XML e PDF para a pasta da empresa, do tipo e do mês da emissão; as de teste ficam fora', async () => {
+  for (const m of ['55', '65', '57', '62']) notas[m] = await emitir(m);
   await emitir('65', 'homologacao', 2);
   const r = await enviar();
-  assert.equal(r.falhas, 0, JSON.stringify(r)); assert.equal(r.arquivos, 6); assert.equal(r.restantes, false);
+  assert.equal(r.falhas, 0, JSON.stringify(r)); assert.equal(r.arquivos, 8); assert.equal(r.restantes, false);
   const raiz = `Nota Sem Stress/Loja Fictícia Ltda - ${CNPJ}`;
-  const esperados = [['65', 'NFC-e Emitidas', 'NFC-e'], ['57', 'CT-e Emitidos', 'CT-e'], ['62', 'NFCom Emitidas', 'NFCom']]
+  const esperados = [['55', 'NF-e Saída', 'NF-e'], ['65', 'NFC-e Emitidas', 'NFC-e'], ['57', 'CT-e Emitidos', 'CT-e'], ['62', 'NFCom Emitidas', 'NFCom']]
     .flatMap(([m, pasta, nome]) => ['pdf', 'xml'].map((x) => `${raiz}/${pasta}/2026-12/${nome} 1-1 - ${notas[m].chaveAcesso}.${x}`));
   assert.deepEqual([...arquivos.keys()].sort(), esperados.sort());
   for (const [k, v] of arquivos) assert.match(v.subarray(0, 60).toString(), k.endsWith('.pdf') ? /^%PDF-/ : /^<\?xml/);
-  for (const m of ['65', '57', '62']) assert.ok([...arquivos].some(([k, v]) => k.endsWith(`${notas[m].chaveAcesso}.xml`) && v.includes(notas[m].protocolo)), 'o XML guardado tem o protocolo');
-  assert.deepEqual((({ nfce, cte, nfcom }) => ({ nfce, cte, nfcom }))((await api('GET', '/api/onedrive')).estado.enviados), { nfce: 2, cte: 2, nfcom: 2 });
+  for (const m of ['55', '65', '57', '62']) assert.ok([...arquivos].some(([k, v]) => k.endsWith(`${notas[m].chaveAcesso}.xml`) && v.includes(notas[m].protocolo)), 'o XML guardado tem o protocolo');
+  assert.deepEqual((({ nfe_saida, nfce, cte, nfcom }) => ({ nfe_saida, nfce, cte, nfcom }))((await api('GET', '/api/onedrive')).estado.enviados), { nfe_saida: 2, nfce: 2, cte: 2, nfcom: 2 });
   assert.equal((await enviar()).arquivos, 0, 'rodar de novo não reenvia');
 });
 
@@ -97,6 +98,16 @@ test('cancelada depois da cópia: vai de novo, com o evento ao lado', async () =
   assert.equal(r.falhas, 0); assert.equal(r.arquivos, 3);
   const evento = [...arquivos].find(([k]) => k.endsWith('CANCELADA (evento).xml'));
   assert.ok(evento[0].includes('/NFC-e Emitidas/2026-12/')); assert.match(evento[1].toString(), /110111/);
+});
+
+test('carta de correção depois da cópia: a nota volta, com a carta ao lado', async () => {
+  arquivos.clear();
+  await api('POST', `/api/dfe/documentos/${notas['55'].id}/corrigir`, { confirmado: true, texto: 'Peso bruto correto: 12 kg' });
+  const r = await enviar();
+  assert.equal(r.falhas, 0); assert.equal(r.arquivos, 3);
+  const carta = [...arquivos].find(([k]) => k.endsWith('CARTA DE CORRECAO.xml'));
+  assert.ok(carta[0].includes('/NF-e Saída/2026-12/')); assert.match(carta[1].toString(), /Peso bruto correto: 12 kg/);
+  assert.equal((await enviar()).arquivos, 0);
 });
 
 test('conexão desfeita ou cópia parada há mais de um dia: o Início avisa; pausada pela pessoa, não', async () => {

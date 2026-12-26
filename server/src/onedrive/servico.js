@@ -25,7 +25,7 @@ import { config } from '../config.js';
 export const PASTAS_TIPO = { nfe_entrada: 'NF-e Entrada', nfe_saida: 'NF-e Saída', nfse_prestada: 'NFS-e Prestadas', nfse_tomada: 'NFS-e Tomadas',
   nfce: 'NFC-e Emitidas', cte: 'CT-e Emitidos', nfcom: 'NFCom Emitidas' };
 // Notas emitidas pelo app direto na SEFAZ: modelo, chave em PASTAS_TIPO e nome no arquivo.
-const EMITIDAS_NA_SEFAZ = [['65', 'nfce', 'NFC-e'], ['57', 'cte', 'CT-e'], ['62', 'nfcom', 'NFCom']];
+const EMITIDAS_NA_SEFAZ = [['55', 'nfe_saida', 'NF-e'], ['65', 'nfce', 'NFC-e'], ['57', 'cte', 'CT-e'], ['62', 'nfcom', 'NFCom']];
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const LOTE_POR_EMPRESA = 200; // itens lidos por vez de cada tipo (o resto fica para a rodada seguinte)
 
@@ -256,20 +256,23 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, dfe, fetch: busca
         xml: async () => { const r = await nfeRecebidas.xml(p, d.id); return r.terceiro ? null : r.xml; },
         pdf: async () => (await nfeRecebidas.pdf(p, d.id, { tentativas: 1, timeoutMs: 20_000 })).pdf,
         // Cancelada pelo emitente: o aviso vai no NOME de um arquivo ao lado (o XML e o DANFE continuam dizendo "autorizada").
-        aviso: d.versao.endsWith('-cancelada') ? () => avisoCancelamento(p.id, d.chave_indice) : null });
+        avisos: d.versao.endsWith('-cancelada') ? [() => avisoCancelamento(p.id, d.chave_indice)] : [] });
     }
-    // NFC-e, CT-e e NFCom emitidas pelo app. Cancelada depois da cópia: volta com a marca no PDF e com o evento ao lado.
+    // NF-e, NFC-e, CT-e e NFCom emitidas pelo app. Cancelada ou corrigida depois da cópia: volta, com os eventos ao lado.
+    const versaoDfe = "(x.situacao || CASE WHEN x.correcoes > 0 THEN '-cce' || x.correcoes ELSE '' END)";
     for (const [modelo, origem, nome] of EMITIDAS_NA_SEFAZ) {
-      for (const d of await lote(`SELECT * FROM (SELECT x.id, x.situacao, x.serie, x.numero, x.chave_cifrada, x.emitido_em, ${falta('xml', 'x.situacao')} AS falta_xml, ${falta('pdf', 'x.situacao')} AS falta_pdf, ${JA_FALHOU}
+      for (const d of await lote(`SELECT * FROM (SELECT x.id, x.situacao, x.serie, x.numero, x.chave_cifrada, x.emitido_em, x.correcoes, ${versaoDfe} AS versao, ${falta('xml', versaoDfe)} AS falta_xml, ${falta('pdf', versaoDfe)} AS falta_pdf, ${JA_FALHOU}
           FROM dfe_documentos x ${juntarEnvios(origem, 'x.id')}
           WHERE x.prestador_id = ? AND x.modelo = '${modelo}' AND x.ambiente = 'producao' AND x.situacao IN ('emitida', 'cancelada') AND x.xml_autorizado_cifrado IS NOT NULL) y
         WHERE falta_xml OR falta_pdf ORDER BY ja_falhou, emitido_em`, LOTE_POR_EMPRESA, hora, hora, p.id)) {
-        itens.push({ origem, refId: d.id, versao: d.situacao, faltaXml: d.falta_xml, faltaPdf: d.falta_pdf, jaFalhou: d.ja_falhou,
+        const evento = async (nomeArquivo, qual) => ({ nome: nomeArquivo, corpo: (await dfe.xml(p, d.id, qual)).xml, tipo: 'application/xml' });
+        itens.push({ origem, refId: d.id, versao: d.versao, faltaXml: d.falta_xml, faltaPdf: d.falta_pdf, jaFalhou: d.ja_falhou,
           mes: (xml) => mesDaEmissao(xml) || mesBrasilia(d.emitido_em) || 'sem-data',
           base: nomeSeguro(`${nome} ${d.serie}-${d.numero} - ${decifrar(d.chave_cifrada)}`),
           xml: async () => (await dfe.xml(p, d.id)).xml,
           pdf: async () => (await dfe.pdf(p, d.id)).pdf,
-          aviso: d.situacao === 'cancelada' ? async () => ({ nome: 'CANCELADA (evento).xml', corpo: (await dfe.xml(p, d.id, { evento: true })).xml, tipo: 'application/xml' }) : null });
+          // A última carta de correção substitui as anteriores: vai só ela.
+          avisos: [...(d.situacao === 'cancelada' ? [() => evento('CANCELADA (evento).xml', { evento: true })] : []), ...(d.correcoes > 0 ? [() => evento('CARTA DE CORRECAO.xml', { correcao: d.correcoes })] : [])] });
       }
     }
     return { itens, sobrou };
@@ -330,8 +333,8 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, dfe, fetch: busca
           // O XML (o documento fiscal) primeiro: sem o PDF agora (ex.: ACBr fora do ar), só o PDF fica para depois.
           if (item.faltaXml) {
             // Antes de registrar o XML: se o aviso falhar, os dois são tentados de novo.
-            if (item.aviso) {
-              const a = await item.aviso();
+            for (const aviso of item.avisos ?? []) {
+              const a = await aviso();
               await gravar(sessao, [...partes, `${item.base} - ${a.nome}`], Buffer.from(a.corpo, 'utf8'), a.tipo, pastasCriadas);
               r.arquivos++;
             }

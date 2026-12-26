@@ -147,7 +147,7 @@ const ABERTURAS = {
   '/': { tipo: 'inicio' }, '/entrar': { tipo: 'entrada' },
   '/notas': { tipo: 'lista', peca: 'carimbo', nome: 'Notas' }, '/tomadas': { tipo: 'lista', peca: 'escaninho', nome: 'Notas tomadas' },
   '/nfe-recebidas': { tipo: 'lista', peca: 'nfe', nome: 'Notas tomadas', titulo: 'Notas tomadas' }, '/empresas': { tipo: 'lista', peca: 'fichario', nome: 'Empresas' },
-  '/sefaz': { tipo: 'lista', peca: 'notas', nome: 'NFC-e, CT-e e NFCom' },
+  '/sefaz': { tipo: 'lista', peca: 'notas', nome: 'NF-e e outras notas' },
   '/clientes': { tipo: 'lista', peca: 'clientes', nome: 'Clientes' }, '/servicos': { tipo: 'lista', peca: 'servicos', nome: 'Serviços salvos' },
   '/pendencias': { tipo: 'lista', peca: 'ampulheta', nome: 'Pendências' },
 };
@@ -182,8 +182,8 @@ function mostrarAbertura(a) {
 }
 
 // ----- "Mais" (celular): o que não cabe na barra de baixo, numa folha que sobe -----
-const NO_MAIS = [['/pendencias', 'pendencias', 'Pendências'], ['/clientes', 'clientes', 'Clientes'], ['/servicos', 'servicos', 'Serviços'], ['/assistente', 'assistente', 'Assistente'],
-  ['/empresas', 'empresas', 'Empresas'], ['/conta', 'conta', 'Conta'], ['/sefaz', 'sefaz', 'NFC-e, CT-e e NFCom'], ['/nfe-recebidas', null, 'NF-e recebidas', ICONES.recebida], ['/perfil', null, 'Dados da empresa', ICONES.ajustes]];
+const NO_MAIS = [['/pendencias', 'pendencias', 'Pendências'], ['/sefaz', 'sefaz', 'NF-e de produtos, NFC-e e CT-e'], ['/clientes', 'clientes', 'Clientes'], ['/servicos', 'servicos', 'Serviços'], ['/assistente', 'assistente', 'Assistente'],
+  ['/empresas', 'empresas', 'Empresas'], ['/conta', 'conta', 'Conta'], ['/nfe-recebidas', null, 'NF-e recebidas', ICONES.recebida], ['/perfil', null, 'Dados da empresa', ICONES.ajustes]];
 // "Pendências" junta todas as empresas: com uma só, o Início já mostra tudo.
 const variasEmpresas = () => (estado.conta?.empresas || 0) > 1;
 let folhaMais = null;

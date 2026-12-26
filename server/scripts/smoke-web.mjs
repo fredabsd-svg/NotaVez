@@ -460,15 +460,15 @@ try {
   assert.equal((await ctx.pages()).length >= 2, true, 'o DANFE abre em outra aba');
   await (await ctx.pages()).at(-1).close();
   await page.bringToFront();
-  // NFC-e, CT-e e NFCom direto na SEFAZ: ligar, preencher, revisar, emitir, abrir o PDF e cancelar.
+  // NF-e, NFC-e, CT-e e NFCom direto na SEFAZ: ligar, preencher, revisar, emitir, abrir o PDF e cancelar.
   const daTela = (rotulo) => page.getByLabel(rotulo).first();
-  const cidadeEm = async (onde, nome) => { await onde.getByLabel('Cidade', { exact: true }).fill(nome); await onde.getByRole('option').first().click(); };
+  const cidadeEm = async (onde, nome) => { await onde.getByLabel('Cidade', { exact: true }).first().fill(nome); await onde.locator('li[role=option]').first().click(); };
   const ligarSefaz = async (modelo, botao, extra) => {
     await page.goto(`${base}/#/sefaz/configurar/${modelo}`); await page.getByRole('button', { name: botao }).waitFor();
     await daTela(/^Inscrição estadual/).fill('110042490114'); await daTela(/^Regime tributário/).selectOption('1'); await daTela(/^Telefone/).fill('1130000000'); await extra?.();
-    await page.getByRole('button', { name: botao }).click(); await page.getByText(/Nenhum[a]? (NFC-e|CT-e|NFCom) ainda/).waitFor();
+    await page.getByRole('button', { name: botao }).click(); await page.getByText(/Nenhum[a]? (NF-e|NFC-e|CT-e|NFCom) ainda/).waitFor();
   };
-  const emitirNaSefaz = async (total, verPdf) => {
+  const emitirNaSefaz = async (total, verPdf, antesDeCancelar) => {
     await page.getByRole('button', { name: 'Revisar nota' }).click(); await page.getByRole('heading', { name: 'Calculado pelo app' }).waitFor();
     assert.match(await page.locator('.nota-valor-sefaz').innerText(), new RegExp(total));
     const enviar = page.getByRole('button', { name: 'Enviar nota de teste' });
@@ -480,6 +480,7 @@ try {
     assert.equal(pdf.status(), 200); assert.equal(pdf.headers()['content-type'], 'application/pdf');
     await page.waitForTimeout(200); await (await ctx.pages()).at(-1).close(); await page.bringToFront();
     assert.equal(await page.locator('.selo-emitida').count(), 0, 'nota de teste não leva o selo azul de emitida');
+    await antesDeCancelar?.();
     await page.getByText('Cancelar esta nota').click(); await daTela(/^Motivo do cancelamento/).fill('Nota de teste desfeita'); await page.locator('#dfe-cancelar').check();
     await page.getByRole('button', { name: /^Cancelar est/ }).click(); await page.getByText('Cancelada em').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'sem rolagem para o lado');
@@ -490,6 +491,17 @@ try {
   await daTela(/^Situação do ICMS/).selectOption('102'); await page.getByRole('button', { name: /^Salvar/ }).click(); await page.getByRole('link', { name: 'Café torrado 500 g' }).waitFor();
   await page.goto(`${base}/#/sefaz/nova/65`); await daTela(/^Buscar produto/).fill('cafe'); await page.getByRole('option').first().click(); await daTela(/^Quantidade/).fill('2'); await daTela(/^Valor recebido/).fill('50,00');
   await page.getByText('Troco: R$ 12,20').waitFor(); await emitirNaSefaz('37,80', 'Ver DANFE');
+  // NF-e: o mesmo produto, para outro estado, em duas parcelas; e uma carta de correção antes de cancelar.
+  await ligarSefaz('55', 'Ligar a NF-e');
+  await page.goto(`${base}/#/sefaz/nova/55`); await daTela(/^Buscar produto/).fill('cafe'); await page.locator('li[role=option]').first().click(); await daTela(/^Quantidade/).fill('10');
+  for (const [rotulo, valor] of [[/^CPF ou CNPJ/, '52998224725'], [/^Nome ou razão/, 'Pessoa Compradora'], ['CEP', '20010000'], ['Número', '10'], ['Rua', 'Rua do Ouvidor'], ['Bairro', 'Centro']]) await daTela(rotulo).fill(valor);
+  await cidadeEm(page, 'Rio de Janeiro'); await daTela(/^É contribuinte/).selectOption('9'); await daTela('Parcelas').selectOption('2');
+  assert.equal(await page.getByLabel(/^Valor \(R\$\)/).nth(1).inputValue(), '94,50', 'parcelas iguais, preenchidas sozinhas');
+  await emitirNaSefaz('189,00', 'Ver DANFE', async () => {
+    await page.getByText('Carta de correção', { exact: true }).click(); await daTela(/^O que precisa ser corrigido/).fill('Transportadora correta: Rápido Fictício');
+    await page.locator('#dfe-corrigir').check(); await page.getByRole('button', { name: 'Enviar carta de correção' }).click(); await page.getByText('Carta 1').waitFor();
+  });
+  assert.match(sefazEmissao.estado.pedidos.find((x) => x.modelo === '55' && x.servico === 'autorizacao').xml, /<idDest>2<.*<CFOP>6108</);
   await ligarSefaz('57', 'Ligar o CT-e', () => daTela(/^RNTRC/).fill('12345678'));
   await page.goto(`${base}/#/sefaz/nova/57`); await page.getByRole('button', { name: 'Revisar nota' }).waitFor();
   for (const [papel, doc, nome] of [['Remetente', '52998224725', 'Pessoa Remetente'], ['Destinatário', '11144477735', 'Pessoa Destinatária']]) {
@@ -505,7 +517,7 @@ try {
   for (const [rotulo, valor] of [[/^CPF ou CNPJ/, '52998224725'], [/^Nome ou razão/, 'Pessoa Assinante'], ['CEP', '01001000'], ['Número', '10'], ['Rua', 'Praça da Sé'], ['Bairro', 'Sé'], [/^Código do assinante/, '1001'], [/^Número do contrato/, '15'], [/^Início do contrato/, '2026-01-10'], [/^Mês de referência/, '2026-12'], [/^Vencimento/, '2027-01-10']]) await daTela(rotulo).fill(valor);
   await cidadeEm(page, 'São Paulo'); await daTela('Sem boleto ou já paga').check(); await daTela(/^Como é paga/).fill('Pix');
   await emitirNaSefaz('99,90', 'Ver DANFE-COM');
-  assert.deepEqual([...sefazEmissao.estado.autorizadas.values()].map((n) => n.cancelada), [true, true, true]);
+  assert.deepEqual([...sefazEmissao.estado.autorizadas.values()].map((n) => n.cancelada), [true, true, true, true]);
   // Volta para onde o roteiro estava.
   await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id, '/'); }, ids['CONSULTORIA FICTICIA LTDA']);
   await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
@@ -650,7 +662,7 @@ try {
   await page.getByText('Responsável fictício de teste', { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.violacoesCsp), []);
   assert.deepEqual(erros, []);
-  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, assistente ao vivo (raciocínio, consultas, Parar, conversas por empresa), troca rápida de empresa (mesma área e mês, teclado, Voltar), pendências das outras empresas só na tela delas, busca de todas as empresas, isolamento A/B, NFC-e, CT-e e NFCom na SEFAZ simulada, exclusão e privacidade; CSP ativa.');
+  console.log('Smoke web aprovado: primeiro acesso e login por CPF, emissão assistida pelo Emissor Nacional, procuração eletrônica, cadastro pelo CNPJ, A1, várias empresas, notas tomadas, revisão/emissão simulada, XML/PDF, painel do Início, lista por mês e exportação CSV, notas emitidas fora do app e canceladas no portal, assistente ao vivo (raciocínio, consultas, Parar, conversas por empresa), troca rápida de empresa (mesma área e mês, teclado, Voltar), pendências das outras empresas só na tela delas, busca de todas as empresas, isolamento A/B, NF-e, NFC-e, CT-e e NFCom na SEFAZ simulada, exclusão e privacidade; CSP ativa.');
 } catch (e) {
   if (page) {
     await mkdir('test-results', { recursive: true });

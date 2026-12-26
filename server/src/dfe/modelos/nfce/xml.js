@@ -14,7 +14,7 @@ const ambienteDe = (uf, ambiente) => enderecos[uf]?.[ambiente === 'producao' ? '
 export const urlDe = (uf, ambiente, servico) => ambienteDe(uf, ambiente)?.[servico] ?? null;
 
 // Objeto → XML: a ordem das chaves é a ordem do esquema; vazio some; lista repete a tag.
-function xml(o) {
+export function xml(o) {
   return Object.entries(o).map(([k, v]) => {
     if (v === undefined || v === null || v === '' || k === '$') return '';
     if (Array.isArray(v)) return v.map((i) => xml({ [k]: i })).join('');
@@ -23,12 +23,12 @@ function xml(o) {
     return `<${k}${attrs}>${xml(v)}</${k}>`;
   }).join('');
 }
-const limpo = (v, n) => semTipografia(v).replace(/\s+/g, ' ').trim().slice(0, n).trim();
+export const limpo = (v, n) => semTipografia(v).replace(/\s+/g, ' ').trim().slice(0, n).trim();
 // Alíquota e quantidade com quatro casas.
-const pct = (p) => { const n = inteiro(p, 4); return `${Math.floor(n / 10_000)}.${String(n % 10_000).padStart(4, '0')}`; };
+export const pct = (p) => { const n = inteiro(p, 4); return `${Math.floor(n / 10_000)}.${String(n % 10_000).padStart(4, '0')}`; };
 const quantidade = pct;
 
-function endereco(e, fone) {
+export function endereco(e, fone) {
   const m = municipio(e.municipioIbge);
   return { xLgr: limpo(e.logradouro, 60), nro: limpo(e.numero, 60) || 'S/N', xCpl: limpo(e.complemento, 60), xBairro: limpo(e.bairro, 60), cMun: e.municipioIbge, xMun: limpo(m.nome, 60), UF: m.uf, CEP: e.cep,
     cPais: '1058', xPais: 'BRASIL', fone: /^\d{6,14}$/.test(fone || '') ? fone : '' };
@@ -43,12 +43,12 @@ function icms(crt, i) {
   return { ICMS40: { orig, CST: i.cst } };
 }
 // PIS e Cofins têm o mesmo formato; `sigla` é PIS ou COFINS.
-function contribuicao(sigla, c) {
+export function contribuicao(sigla, c) {
   if (!c) return undefined;
   if (c.grupo === 'NT') return { [`${sigla}NT`]: { CST: c.cst } };
   return { [`${sigla}${c.grupo}`]: { CST: c.cst, vBC: reais(c.vBC), [`p${sigla}`]: pct(c.p), [`v${sigla}`]: reais(c.v) } };
 }
-function ibscbs(b) {
+export function ibscbs(b) {
   if (!b) return undefined;
   if (!b.uf) return { CST: b.cst, cClassTrib: b.cClassTrib };
   const parte = (nome, sufixo, t) => ({ [`p${nome}`]: pct(t.p), gRed: b.reducao === null ? undefined : { pRedAliq: pct(b.reducao), pAliqEfet: t.efetiva }, [`v${sufixo}`]: reais(t.v) });

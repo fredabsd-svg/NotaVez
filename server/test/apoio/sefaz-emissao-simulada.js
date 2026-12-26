@@ -1,4 +1,4 @@
-// SEFAZ autorizadora SIMULADA (NFC-e, CT-e, NFCom) para os testes: SOAP com TLS mútuo. Confere a assinatura e aplica as regras
+// SEFAZ autorizadora SIMULADA (NF-e, NFC-e, CT-e, NFCom) para os testes: SOAP com TLS mútuo. Confere a assinatura e aplica as regras
 // que mudam o caminho do app: mesma chave (204), mesmo número com outra chave (539), nota que não consta (217), cancelamento
 // repetido (573). NÃO substitui o ambiente de homologação da SEFAZ.
 import https from 'node:https';
@@ -12,6 +12,8 @@ const DOCS = {
   57: { ns: 'http://www.portalfiscal.inf.br/cte', doc: 'CTe', inf: 'infCte', ch: 'chCTe', ret: 'retCTe', prot: 'protCTe', sit: 'retConsSitCTe', evento: 'eventoCTe', retEvento: 'retEventoCTe', versao: '4.00' },
   62: { ns: 'http://www.portalfiscal.inf.br/nfcom', doc: 'NFCom', inf: 'infNFCom', ch: 'chNFCom', ret: 'retNFCom', prot: 'protNFCom', sit: 'retConsSitNFCom', evento: 'eventoNFCom', retEvento: 'retEventoNFCom', versao: '1.00' },
 };
+DOCS[55] = DOCS[65];
+const LOTE = new Set(['55', '65']); // NF-e e NFC-e: envio em lote de um
 const tag = (xml, nome) => xml.match(new RegExp(`<${nome}(?:\\s[^>]*)?>([^<]*)</${nome}>`))?.[1];
 
 export async function iniciarSefazEmissaoSimulada({ caPem, caChavePem }) {
@@ -33,7 +35,7 @@ export async function iniciarSefazEmissaoSimulada({ caPem, caChavePem }) {
     const chave = documento.match(new RegExp(`<${m.inf}[^>]*\\sId="${m.doc}([0-9A-Z]{44})"`))?.[1];
     const digVal = tag(documento, 'DigestValue');
     estado.pedidos.push({ modelo: m.codigo, servico: 'autorizacao', chave, xml: documento });
-    const devolver = (cStat, motivo, nProt) => (m.codigo === '65' ? cabeca(m, m.ret, 104, 'Lote processado', protocolo(m, chave, cStat, motivo, nProt, digVal)) : cabeca(m, m.ret, cStat, motivo, protocolo(m, chave, cStat, motivo, nProt, digVal)));
+    const devolver = (cStat, motivo, nProt) => (LOTE.has(m.codigo) ? cabeca(m, m.ret, 104, 'Lote processado', protocolo(m, chave, cStat, motivo, nProt, digVal)) : cabeca(m, m.ret, cStat, motivo, protocolo(m, chave, cStat, motivo, nProt, digVal)));
     if (!chave) return cabeca(m, m.ret, 215, 'Rejeicao: Falha no schema XML');
     if (!/rsa-sha1"/.test(documento) || !conferirAssinatura(documento, certPem)) return devolver(297, 'Rejeicao: Assinatura difere do calculado');
     if (estado.autorizadas.has(chave)) return devolver(204, 'Rejeicao: Duplicidade');
@@ -54,15 +56,23 @@ export async function iniciarSefazEmissaoSimulada({ caPem, caChavePem }) {
   function evento(m, xml, certPem) {
     const ev = xml.match(new RegExp(`<${m.evento}[\\s>][\\s\\S]*</${m.evento}>`))?.[0] ?? '';
     const chave = tag(ev, m.ch); const tipo = tag(ev, 'tpEvento');
-    estado.pedidos.push({ modelo: m.codigo, servico: 'evento', chave, tipo, justificativa: tag(ev, 'xJust') });
+    estado.pedidos.push({ modelo: m.codigo, servico: 'evento', chave, tipo, justificativa: tag(ev, 'xJust'), correcao: tag(ev, 'xCorrecao'), sequencia: tag(ev, 'nSeqEvento'), xml: ev });
     const devolver = (cStat, motivo, nProt) => {
-      const r = `<${m.retEvento} versao="${m.versao === '4.00' && m.codigo === '65' ? '1.00' : m.versao}"${m.loteEvento ? '' : ` xmlns="${m.ns}"`}><infEvento><tpAmb>2</tpAmb><verAplic>SIM</verAplic><cOrgao>17</cOrgao><cStat>${cStat}</cStat><xMotivo>${motivo}</xMotivo><${m.ch}>${chave}</${m.ch}><tpEvento>${tipo}</tpEvento><xEvento>Cancelamento</xEvento><nSeqEvento>1</nSeqEvento>`
+      const r = `<${m.retEvento} versao="${LOTE.has(m.codigo) ? '1.00' : m.versao}"${m.loteEvento ? '' : ` xmlns="${m.ns}"`}><infEvento><tpAmb>2</tpAmb><verAplic>SIM</verAplic><cOrgao>17</cOrgao><cStat>${cStat}</cStat><xMotivo>${motivo}</xMotivo><${m.ch}>${chave}</${m.ch}><tpEvento>${tipo}</tpEvento><xEvento>Cancelamento</xEvento><nSeqEvento>1</nSeqEvento>`
         + `<dhRegEvento>${agora()}</dhRegEvento>${nProt ? `<nProt>${nProt}</nProt>` : ''}</infEvento></${m.retEvento}>`;
       return m.loteEvento ? `<${m.loteEvento} versao="1.00" xmlns="${m.ns}"><idLote>1</idLote><tpAmb>2</tpAmb><verAplic>SIM</verAplic><cOrgao>17</cOrgao><cStat>128</cStat><xMotivo>Lote de Evento Processado</xMotivo>${r}</${m.loteEvento}>` : r;
     };
     if (!conferirAssinatura(ev, certPem)) return devolver(297, 'Rejeicao: Assinatura difere do calculado');
     const n = estado.autorizadas.get(chave);
     if (!n) return devolver(217, 'Rejeicao: Documento nao consta na base de dados da SEFAZ');
+    if (tipo === '110110') {
+      if (m.codigo !== '55') return devolver(784, 'Rejeicao: NFC-e nao permite o evento de Carta de Correcao');
+      if (n.cancelada) return devolver(580, 'Rejeicao: O evento exige uma NF-e autorizada');
+      n.correcoes ??= new Set();
+      if (n.correcoes.has(tag(ev, 'nSeqEvento'))) return devolver(573, 'Rejeicao: Duplicidade de Evento');
+      n.correcoes.add(tag(ev, 'nSeqEvento'));
+      return devolver(135, 'Evento registrado e vinculado', `3172600088${String(++seq).padStart(5, '0')}`);
+    }
     if (n.cancelada) return devolver(573, 'Rejeicao: Duplicidade de Evento');
     if (tag(ev, 'nProt') !== n.protocolo) return devolver(222, 'Rejeicao: Protocolo de Autorizacao de Uso difere do cadastrado');
     n.cancelada = true;
@@ -88,7 +98,7 @@ export async function iniciarSefazEmissaoSimulada({ caPem, caChavePem }) {
         if (falha?.cStat) {
           const chave = xml.match(/Id="[A-Za-z]+([0-9A-Z]{44})"/)?.[1] ?? tag(xml, m.ch);
           estado.pedidos.push({ modelo: codigo, servico, chave, recusado: falha.cStat });
-          resposta = servico === 'autorizacao' && codigo === '65' ? cabeca(m, m.ret, 104, 'Lote processado', protocolo(m, chave, falha.cStat, falha.motivo)) : servico === 'autorizacao' ? cabeca(m, m.ret, falha.cStat, falha.motivo)
+          resposta = servico === 'autorizacao' && LOTE.has(codigo) ? cabeca(m, m.ret, 104, 'Lote processado', protocolo(m, chave, falha.cStat, falha.motivo)) : servico === 'autorizacao' ? cabeca(m, m.ret, falha.cStat, falha.motivo)
             : cabeca(m, servico === 'consulta' ? m.sit : (m.loteEvento || m.retEvento), falha.cStat, falha.motivo);
         } else resposta = servico === 'autorizacao' ? autorizar(m, xml, certPem) : servico === 'consulta' ? consultar(m, xml) : evento(m, xml, certPem);
       } catch (e) { res.writeHead(500); res.end(`erro do simulador: ${e.message}`); return; }

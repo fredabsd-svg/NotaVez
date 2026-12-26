@@ -22,7 +22,7 @@ export function inteiro(v, casas) {
 export const centavos = (v) => inteiro(v, 2);
 export const reais = (c) => `${c < 0 ? '-' : ''}${Math.floor(Math.abs(c) / 100)}.${String(Math.abs(c) % 100).padStart(2, '0')}`;
 // a × b ÷ divisor, arredondando a metade para cima, sem perder precisão.
-const mulDiv = (a, b, divisor) => Number((BigInt(a) * BigInt(b) + BigInt(divisor) / 2n) / BigInt(divisor));
+export const mulDiv = (a, b, divisor) => Number((BigInt(a) * BigInt(b) + BigInt(divisor) / 2n) / BigInt(divisor));
 export const porcento = (base, aliquota) => mulDiv(base, inteiro(aliquota, 4), 1_000_000);
 
 export const simples = (crt) => crt === '1' || crt === '4';
@@ -32,7 +32,7 @@ export const cfopDoItem = (crt, i) => i.cfop || (substituicaoTributaria(crt, i) 
 export const valorDoItem = (i) => mulDiv(inteiro(i.quantidade, 4), centavos(i.preco), 10_000);
 
 // Taxa de entrega dividida entre os itens na proporção do valor de cada um; os centavos que sobram vão aos maiores restos.
-function ratear(total, pesos) {
+export function ratear(total, pesos) {
   const soma = pesos.reduce((a, b) => a + b, 0);
   if (!total || !soma) return pesos.map(() => 0);
   const partes = pesos.map((p) => Number((BigInt(total) * BigInt(p)) / BigInt(soma)));
@@ -115,4 +115,4 @@ export function calcular({ rascunho: r, emitente, config, data }) {
   return { itens, total: { ...t, ...soma }, pag: pagamentos(r, t.vNF) };
 }
 // Alíquota com quatro casas, a partir do inteiro em décimos de milésimo.
-const reais4 = (n) => `${Math.floor(n / 10_000)}.${String(n % 10_000).padStart(4, '0')}`;
+export const reais4 = (n) => `${Math.floor(n / 10_000)}.${String(n % 10_000).padStart(4, '0')}`;

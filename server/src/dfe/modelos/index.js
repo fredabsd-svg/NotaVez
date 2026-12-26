@@ -28,14 +28,17 @@
 //   pdf(xmlAutorizado, { cancelada }) Promise<Buffer>
 //   normalizarConfig(dados)      configuração só com os campos conhecidos
 //   normalizarProduto(p), validarProduto(p, ctx)   cadastro de produtos (opcional); p.codigo é único na empresa
+//   catalogo                     código do modelo dono do cadastro de produtos (opcional; a NF-e usa o da NFC-e)
 //   juntarEvento(xmlEvento, retornoXml)            evento registrado (opcional)
+//   pedidoCorrecao({ chave, sequencia, texto }, ctx, assinar), maximoCorrecoes   carta de correção (opcional)
 //   tamanhoDoCodigo              dígitos do código numérico da chave (8; na NFCom, 7)
 //   prazoReenvioMs               até quando o MESMO XML pode ser reenviado (a SEFAZ recusa data de emissão antiga)
 //   explicar(cStat)              ajuda em linguagem comum para as rejeições mais frequentes (ou null)
 //   limiteCancelamento(autorizadoEm)            Date | null, só para orientar a tela
+import nfe from './nfe/index.js';
 import nfce from './nfce/index.js';
 import cte from './cte/index.js';
 import nfcom from './nfcom/index.js';
 
-export const MODELOS = { 65: nfce, 57: cte, 62: nfcom };
+export const MODELOS = { 55: nfe, 65: nfce, 57: cte, 62: nfcom };
 export const modeloDe = (codigo) => MODELOS[codigo] ?? null;

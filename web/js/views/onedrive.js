@@ -25,12 +25,12 @@ export async function tela(_, query) {
   const explicacao = h('div', { class: 'folha-corpo' },
     h('p', {}, 'De hora em hora, o app copia para o seu OneDrive o XML e o PDF de cada nota nova de todas as empresas desta conta: uma pasta por empresa, uma por tipo de nota e uma por mês.'),
     estrutura,
-    h('p', { class: 'suave' }, 'Em cada pasta do mês ficam o XML e o PDF de cada nota (DANFSe na NFS-e; DANFE na NF-e completa e na NFC-e; DACTE no CT-e; DANFE-COM na NFCom).'),
+    h('p', { class: 'suave' }, 'Em cada pasta do mês ficam o XML e o PDF de cada nota (DANFSe na NFS-e; DANFE na NF-e e na NFC-e; DACTE no CT-e; DANFE-COM na NFCom).'),
     h('ul', { class: 'suave' },
       h('li', {}, 'Só notas de produção (as de teste não têm validade e ficam fora).'),
       h('li', {}, 'Mês: competência da NFS-e; data de emissão nas outras. Nota cancelada depois é copiada de novo, com a marca CANCELADA no PDF. NF-e de entrada cancelada pelo fornecedor ganha um arquivo com CANCELADA no nome.'),
       h('li', {}, 'Copiar de novo substitui o mesmo arquivo: nada fica duplicado. O app só grava nesta pasta; não lê nem apaga nada do seu OneDrive.'),
-      h('li', {}, `"${e.pastas.nfe_saida}" começa a ser preenchida quando a emissão de NF-e estiver no app.`)));
+      h('li', {}, `"${e.pastas.nfe_saida}" tem as NF-e emitidas pelo app. A carta de correção vai ao lado da nota.`)));
   const comoFunciona = () => folha({ titulo: 'O que é copiado' }, explicacao);
   // O estado atual primeiro, numa folha; o que é copiado, ao lado.
   const tela2 = (...filhos) => anexar(h('div', { class: 'colunas colunas-leitura' }), anexar(h('div', { class: 'coluna' }), daTela, erroConexao, ...filhos));

@@ -19,7 +19,8 @@ import { agendarDesligamentoAcbr } from '../nfe/desligamento.js';
 // 2: e-mail das notas (configuração de envio da conta e histórico de envios de cada nota).
 // 3: NF-e recebidas (configuração da busca pela ACBr, documentos lidos com o XML e manifestações do destinatário).
 // 4: NFC-e, CT-e e NFCom (dados da empresa, configuração, documentos e produtos).
-export const ESQUEMA = 4;
+// 5: NF-e (cartas de correção).
+export const ESQUEMA = 5;
 const T = 'texto'; const I = 'inteiro'; const C = 'cifrado'; const CJ = 'cifrado-json'; const CB = 'cifrado-binario';
 const col = (nome, tipo = T, obrigatoria = false, padrao = null) => ({ nome, tipo, obrigatoria, padrao });
 const texto = (v) => (v === null || v === undefined || v === '' ? null : typeof v === 'string' ? v : Buffer.from(v.$b64, 'base64').toString('utf8'));
@@ -94,7 +95,7 @@ export const TABELAS = [
     colunas: [col('id', T, true), col('prestador_id', T, true), col('modelo', T, true), col('ambiente', T, true), col('situacao', T, true), col('serie', I), col('numero', I), col('codigo'),
       col('chave_cifrada', C), col('rascunho_cifrado', CJ, true), col('destinatario_cifrado', CJ), col('valor'), col('emitido_em'), col('xml_cifrado', C), col('xml_anterior_cifrado', CJ), col('xml_autorizado_cifrado', C), col('protocolo'),
       col('autorizado_em'), col('erros_json'), col('tentativas', I, true, 0), col('enviado_em'), col('processamento_ate'), col('proxima_verificacao_em'), col('cancelamento_cifrado', CJ), col('origem_id'),
-      col('versao', I, true, 1), col('criado_em', T, true), col('atualizado_em', T, true)],
+      col('correcoes_cifrado', CJ), col('correcoes', I, true, 0), col('versao', I, true, 1), col('criado_em', T, true), col('atualizado_em', T, true)],
     indices: { chave_indice: (l) => (texto(l.chave_cifrada) ? indiceCego(texto(l.chave_cifrada)) : null) } },
   { nome: 'dfe_produtos', escopo: 'empresa', ordem: 'id', ignorar: [],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('modelo', T, true), col('codigo', T, true), col('dados_cifrados', CJ, true), col('usado_em'), col('criado_em', T, true), col('atualizado_em', T, true)] },
@@ -451,10 +452,10 @@ export async function notasQueFicam(db, usuarioId, plano) {
 export async function dfesQueFicam(db, usuarioId, plano) {
   const noBackup = new Map(plano.tabelas.dfe_documentos.map((n) => [n.id, n]));
   const empresas = new Set(plano.tabelas.prestadores.map((p) => p.id));
-  const atuais = await db.all('SELECT d.id, d.prestador_id, d.situacao, d.xml_autorizado_cifrado IS NOT NULL AS com_xml FROM dfe_documentos d JOIN prestadores p ON p.id = d.prestador_id WHERE p.usuario_id = ? AND d.numero IS NOT NULL', usuarioId);
+  const atuais = await db.all('SELECT d.id, d.prestador_id, d.situacao, d.xml_autorizado_cifrado IS NOT NULL AS com_xml, d.correcoes FROM dfe_documentos d JOIN prestadores p ON p.id = d.prestador_id WHERE p.usuario_id = ? AND d.numero IS NOT NULL', usuarioId);
   return atuais.filter((n) => {
     const b = noBackup.get(n.id);
-    return empresas.has(n.prestador_id) && !(b && b.situacao === n.situacao && ['emitida', 'cancelada'].includes(b.situacao) && (b.xml_autorizado_cifrado || !n.com_xml));
+    return empresas.has(n.prestador_id) && !(b && b.situacao === n.situacao && ['emitida', 'cancelada'].includes(b.situacao) && (b.xml_autorizado_cifrado || !n.com_xml) && (b.correcoes ?? 0) >= n.correcoes);
   });
 }
 

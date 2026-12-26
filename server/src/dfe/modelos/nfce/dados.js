@@ -13,14 +13,14 @@ export const CST_IBS = ['000', '200', '400', '410'];
 export const CFOPS = ['5101', '5102', '5103', '5104', '5115', '5405'];
 
 // ---------------------------------------------------------------- normalização
-const objeto = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+export const objeto = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 // Corta bem acima do limite do leiaute: o excesso é apontado, para nada sumir da nota em silêncio.
-const texto = (v, max = 200) => (typeof v === 'string' || typeof v === 'number' ? semTipografia(v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
-const dig = (v, max) => somenteDigitos(texto(v)).slice(0, max);
-const escolha = (v, lista) => (lista.includes(String(v ?? '')) ? String(v) : '');
-const dinheiro = (v) => { const t = texto(v, 20); return t ? valorDecimal(t) || t : ''; };
+export const texto = (v, max = 200) => (typeof v === 'string' || typeof v === 'number' ? semTipografia(v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+export const dig = (v, max) => somenteDigitos(texto(v)).slice(0, max);
+export const escolha = (v, lista) => (lista.includes(String(v ?? '')) ? String(v) : '');
+export const dinheiro = (v) => { const t = texto(v, 20); return t ? valorDecimal(t) || t : ''; };
 // Quantidade e alíquota: até quatro casas; vírgula ou ponto como separador decimal.
-function fracao(v) {
+export function fracao(v) {
   const t = texto(v, 20).replace('%', '').trim();
   const n = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t;
   const m = /^(\d{1,9})(?:\.(\d{0,4}))?$/.exec(n);
@@ -28,7 +28,7 @@ function fracao(v) {
   const casas = (m[2] || '').replace(/0+$/, '');
   return `${Number(m[1])}${casas ? `.${casas}` : ''}`;
 }
-function endereco(v) {
+export function endereco(v) {
   const e = objeto(v);
   return { cep: dig(e.cep, 8), municipioIbge: dig(e.municipioIbge, 7), logradouro: texto(e.logradouro), numero: texto(e.numero), complemento: texto(e.complemento), bairro: texto(e.bairro) };
 }
@@ -40,12 +40,12 @@ function tributacao(x) {
     ibsCst: escolha(x.ibsCst, CST_IBS), cClassTrib: dig(x.cClassTrib, 6), ibsReducao: fracao(x.ibsReducao),
   };
 }
-function mercadoria(x) {
+export function mercadoria(x) {
   const i = objeto(x);
   return { codigo: texto(i.codigo, 80), descricao: texto(i.descricao, 300), gtin: dig(i.gtin, 20), ncm: dig(i.ncm, 10), cest: dig(i.cest, 9), unidade: texto(i.unidade, 10).toUpperCase(), preco: dinheiro(i.preco), ...tributacao(i) };
 }
 const item = (x) => ({ ...mercadoria(x), quantidade: fracao(objeto(x).quantidade ?? '1'), desconto: dinheiro(objeto(x).desconto) });
-const documentoDigitado = (v) => lerDocumento(v)?.numero ?? texto(v, 30);
+export const documentoDigitado = (v) => lerDocumento(v)?.numero ?? texto(v, 30);
 
 export function normalizar(rascunho) {
   const r = objeto(rascunho);
@@ -73,13 +73,13 @@ export function normalizarConfig(dados) {
 export const normalizarProduto = (p) => mercadoria(p);
 
 // ---------------------------------------------------------------- validação
-function coletor() {
+export function coletor() {
   const erros = [];
   const erro = (campo, mensagem) => { erros.push({ campo, mensagem }); };
   const exigir = (ok, campo, mensagem) => { if (!ok) erro(campo, mensagem); return !!ok; };
   // Texto do XML: tamanho do leiaute e só os sinais que a SEFAZ aceita.
   const escrito = (v, campo, nome, { min = 0, max }) => {
-    if (v.length < min) return erro(campo, v ? `${nome}: escreva pelo menos ${min} letras.` : `Informe ${nome.toLowerCase()}.`);
+    if (v.length < min) return erro(campo, v ? `${nome}: escreva pelo menos ${min} letras.` : `Informe ${nome[0].toLowerCase()}${nome.slice(1)}.`);
     if (v.length > max) return erro(campo, `${nome}: use no máximo ${max} letras.`);
     const c = caractereRecusado(v);
     if (c) erro(campo, `${nome}: a SEFAZ não aceita o sinal "${c}" (como emoji). Apague e escreva de outro jeito.`);
@@ -93,7 +93,7 @@ export function gtinValido(g) {
   for (let i = g.length - 2, peso = 3; i >= 0; i--, peso = 4 - peso) soma += Number(g[i]) * peso;
   return (10 - (soma % 10)) % 10 === Number(g.at(-1));
 }
-const aliquotaValida = (v) => /^\d{1,2}(\.\d{1,4})?$/.test(v);
+export const aliquotaValida = (v) => /^\d{1,2}(\.\d{1,4})?$/.test(v);
 
 // Regras comuns ao item da venda e ao produto do cadastro. `prefixo`: "itens.0." ou "".
 function validarMercadoria(k, i, crt, prefixo, quem) {
@@ -137,7 +137,7 @@ function validarMercadoria(k, i, crt, prefixo, quem) {
 export function validarProduto(p, { emitente }) {
   const k = coletor();
   const crt = emitente?.crt;
-  if (!k.exigir(!!crt, null, 'Ligue a NFC-e desta empresa antes de cadastrar produtos.')) return k.erros;
+  if (!k.exigir(!!crt, null, 'Ligue a NF-e ou a NFC-e desta empresa antes de cadastrar produtos.')) return k.erros;
   k.exigir(!!p.codigo, 'codigo', 'Dê um código ao produto (o que a loja já usa, ou 1, 2, 3...).');
   validarMercadoria(k, p, crt, '', '');
   return k.erros;
@@ -190,7 +190,7 @@ export function validar(ctx) {
   else if (r.entrega) k.erro('destinatario.documento', 'Na entrega em domicílio a SEFAZ exige o CPF ou CNPJ do cliente.');
   else if (t.vNF >= limite) k.erro('destinatario.documento', `Em vendas a partir de R$ ${reais(limite).replace('.', ',')} é preciso informar o CPF ou CNPJ do cliente.`);
   if (doc) k.exigir(doc.numero !== ctx.prestador.documento, 'destinatario.documento', 'O CNPJ do cliente é o da própria empresa. Confira.');
-  if (d.nome || r.entrega || acimaDoPadrao) k.escrito(d.nome, 'destinatario.nome', 'Nome do cliente', { min: 2, max: 60 });
+  if (d.nome || r.entrega || acimaDoPadrao) k.escrito(d.nome, 'destinatario.nome', 'O nome do cliente', { min: 2, max: 60 });
   if (d.nome || d.email || d.fone) k.exigir(!!d.documento, 'destinatario.documento', 'Para pôr os dados do cliente na nota, informe o CPF ou CNPJ.');
   if (d.email) k.exigir(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email) && d.email.length <= 60, 'destinatario.email', 'Confira o e-mail.');
   if (d.fone) k.exigir(/^\d{6,14}$/.test(d.fone), 'destinatario.fone', 'Confira o telefone, com DDD.');
@@ -199,10 +199,10 @@ export function validar(ctx) {
   if (r.entrega || acimaDoPadrao || temEndereco) {
     k.exigir(!!d.documento, 'destinatario.documento', 'Para pôr o endereço na nota, informe o CPF ou CNPJ.');
     k.exigir(/^\d{8}$/.test(en.cep), 'destinatario.endereco.cep', 'O CEP tem 8 números.');
-    k.escrito(en.logradouro, 'destinatario.endereco.logradouro', 'Rua', { min: 2, max: 60 });
-    k.escrito(en.numero, 'destinatario.endereco.numero', 'Número (ou S/N)', { min: 1, max: 60 });
-    k.escrito(en.complemento, 'destinatario.endereco.complemento', 'Complemento', { max: 60 });
-    k.escrito(en.bairro, 'destinatario.endereco.bairro', 'Bairro', { min: 2, max: 60 });
+    k.escrito(en.logradouro, 'destinatario.endereco.logradouro', 'A rua', { min: 2, max: 60 });
+    k.escrito(en.numero, 'destinatario.endereco.numero', 'O número do endereço (ou S/N)', { min: 1, max: 60 });
+    k.escrito(en.complemento, 'destinatario.endereco.complemento', 'O complemento', { max: 60 });
+    k.escrito(en.bairro, 'destinatario.endereco.bairro', 'O bairro', { min: 2, max: 60 });
     const m = municipio(en.municipioIbge);
     if (k.exigir(!!m, 'destinatario.endereco.municipioIbge', 'Escolha a cidade na lista.')) {
       k.exigir(m.uf === uf, 'destinatario.endereco.municipioIbge', 'NFC-e não vale para cliente de outro estado: emita NF-e.');

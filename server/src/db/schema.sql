@@ -643,6 +643,9 @@ CREATE TABLE IF NOT EXISTS dfe_documentos (
   criado_em TEXT NOT NULL,
   atualizado_em TEXT NOT NULL
 );
+-- Cartas de correção: [{sequencia, texto, situacao (registrada | incerta | recusada), protocolo, em, motivo, xml}] e quantas valem.
+ALTER TABLE dfe_documentos ADD COLUMN IF NOT EXISTS correcoes_cifrado TEXT;
+ALTER TABLE dfe_documentos ADD COLUMN IF NOT EXISTS correcoes INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS ix_dfe_documentos_lista ON dfe_documentos(prestador_id, modelo, criado_em);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_dfe_documentos_numero ON dfe_documentos(prestador_id, modelo, ambiente, serie, numero) WHERE numero IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_dfe_documentos_chave ON dfe_documentos(prestador_id, chave_indice) WHERE chave_indice IS NOT NULL;
