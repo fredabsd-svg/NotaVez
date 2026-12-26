@@ -1,0 +1,314 @@
+/* Listas de trabalho (Notas, Tomadas, NF-e, Empresas, Clientes, Serviços): linhas, colunas, ferramentas e lote.
+   Só o que é deste grupo; variáveis e componentes comuns em app.css. */
+
+/* ---------- folha de trabalho: ferramentas, lista densa e rodapé ---------- */
+/* Só as linhas soltas (Empresas) e o que outras telas ainda usam. */
+.ferramentas { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); min-width: 0; padding: 6px var(--e3); }
+.ferramentas .filtros { margin-right: auto; max-width: 100%; }
+.ferramentas .filtros button { flex: none; padding-inline: 10px; }
+@media (max-width: 87.4375em) { .ferramentas .filtros button { padding-inline: 7px; font-size: var(--t13); } }
+.ferramentas .contagem { font-weight: 600; font-size: var(--t12); margin-left: 2px; }
+.ferramentas .campo { margin: 0; min-width: 0; }
+.ferramentas select { width: auto; max-width: 100%; }
+/* Situações: botões; a caixa de escolha só aparece no celular, quando eles não cabem (filtrosDaLista). */
+.filtros-caixa { display: contents; }
+.filtros-caixa > .campo { display: none; }
+.ferramentas .campo-mes { flex: 0 0 11rem; }
+/* Tomadas: o texto da busca e o "Todas as competências" são mais compridos. */
+.ferramentas .troca-recebidas ~ .busca-caixa { flex-basis: 21.5rem; }
+.ferramentas .troca-recebidas ~ .campo-mes { flex-basis: 13rem; }
+.busca-caixa { flex: 1 1 18rem; max-width: 24rem; min-width: 0; }
+.busca-caixa input { padding-right: var(--e1); }
+.ferramentas > .busca-icone { flex: 1 1 15rem; max-width: 28rem; }
+.busca-abrir { display: none; }
+.troca-recebidas { display: flex; gap: 2px; padding: 2px; border: 1.5px solid var(--fio-forte); border-radius: var(--r-botao); }
+.troca-recebidas a { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 var(--e3); border-radius: 8px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.troca-recebidas a[aria-current="page"] { background: var(--azul-claro); color: var(--tinta); }
+
+/* A lista dentro da folha: linhas de 36 px, cabeçalho preso ao rolar, rodapé com os totais. */
+.folha-lista > .vazio, .folha-lista > div > .vazio { margin: 0; box-shadow: none; border-top: 1px solid var(--fio); }
+.folha-lista .lote { padding: var(--e3) var(--e4); border-top: 1px solid var(--fio-forte); background: var(--papel-2); }
+.folha-lista .lote > :first-child { margin-top: 0; }
+.folha-lista > .alerta, .folha-lista .periodo-datas { margin: var(--e2) var(--e3); }
+.folha-explica { margin: 0; padding: var(--e2) var(--e4); border-top: 1px solid var(--fio); }
+.titulo-periodo { margin: var(--e2) var(--e4); }
+.tabela.densa td { height: 36px; padding-block: 2px; }
+.tabela.densa .abre { min-height: 30px; }
+.tabela.densa .col-desc { font-size: var(--t13); color: var(--quieto); line-height: 1.25; }
+.tabela.densa .col-num, .tabela.densa .col-data, .tabela.densa .col-sit, .tabela.densa .col-valor { width: 1%; white-space: nowrap; }
+.tabela-notas .grupo b { display: inline-block; }
+.tabela .grupo-extra { font-size: var(--t12); font-weight: 700; color: var(--quieto); font-variant-numeric: tabular-nums; }
+.tabela .sob .num-valor { font-weight: 800; }
+.tabela .marcas, .registro-selos { display: flex; flex-wrap: wrap; gap: var(--e1); align-items: center; }
+@media (min-width: 56.25em) { .tabela-tomadas .col-sit .marcas { flex-wrap: nowrap; gap: var(--e2); } }
+@media (min-width: 87.5em) { .tabela-nfe .col-sit .marcas { flex-wrap: nowrap; } }
+/* Retenção é informação, não situação: texto neutro com fio de latão. */
+.marcador-retido { color: var(--tinta); border-color: var(--latao-fio); }
+.rodape-lista { gap: 0 var(--e5); min-height: 40px; padding-block: var(--e1); color: var(--quieto); }
+.rodape-lista strong { color: var(--tinta); font-variant-numeric: tabular-nums; }
+.rodape-lista > :empty { display: none; }
+.rodape-lista .btn { margin: var(--e1) 0; }
+.nota-da-lista { max-width: 90ch; margin: var(--e2) var(--e1); }
+
+/* Ações da abertura: em linha no computador (o popover do celular fica desfeito). */
+.mais-acoes-botao { display: none; }
+.mais-acoes-itens { position: static; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--e2); width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; background: none; color: inherit; }
+.mais-acoes-itens > span { display: contents; }
+.so-estreito, .so-celular-acao { display: none !important; }
+.periodo-datas { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e2); margin: 0 0 var(--e3); }
+.periodo-datas .campo { margin: 0; flex: 1 1 140px; min-width: 0; }
+.periodo-datas .btn { margin: 0; width: auto; min-width: 0; flex: 0 0 auto; }
+.resumo-lista { display: flex; gap: var(--e1) var(--e4); flex-wrap: wrap; align-items: center; font-size: var(--t13); color: var(--quieto); margin: 0; }
+.resumo-lista strong { color: var(--tinta); font-variant-numeric: tabular-nums; }
+.titulo-mes::first-letter { text-transform: uppercase; }
+
+/* Área de toque de 44 px sem aumentar a linha do título. */
+
+/* ---------- Nota numa linha (Início): duas linhas no celular, colunas no computador ---------- */
+a.linha-nota { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: var(--e2) var(--e4); color: inherit; text-decoration: none; }
+a.linha-nota:focus-visible { outline-offset: -3px; }
+.ln-l1, .ln-l2 { display: flex; align-items: center; justify-content: space-between; gap: 2px var(--e3); min-width: 0; }
+.ln-l2 { flex-wrap: wrap; }
+.ln-cliente { flex: 1; min-width: 0; font-weight: 700; line-height: 1.3; }
+.ln-valor { flex: none; font-weight: 800; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Nota cancelada não vale nem soma: o valor aparece riscado (a situação "Cancelada" continua escrita ao lado). */
+a.linha-nota.cancelada .ln-valor { color: var(--quieto); font-weight: 500; text-decoration: line-through; }
+a.linha-nota:has(.s-rascunho) .ln-cliente, a.linha-nota:has(.s-rascunho) .ln-valor { font-weight: 500; }
+a.linha-nota:has(.s-pendente) { background: var(--amb-claro); }
+.ln-meta { flex: 0 1 auto; min-width: 0; max-width: 100%; color: var(--quieto); font-size: var(--t13); font-variant-numeric: tabular-nums; }
+.ln-meta > span:empty { display: none; }
+.ln-meta > span:not(:empty) + span:not(:empty)::before { content: " · "; }
+.ln-sit { flex: none; margin-left: auto; }
+.ln-sit .marcadores { margin: 0; flex-wrap: nowrap; }
+@media (hover: hover) { a.linha-nota:hover { background: var(--papel-2); } }
+
+/* ---------- Clientes e serviços ---------- */
+/* Lista de marcar (ex.: empresas atendidas por procuração): a linha inteira é o alvo do toque. */
+.lista-marcar { list-style: none; padding: 0; margin: var(--e2) 0; background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); overflow: hidden; }
+.lista-marcar > li + li { border-top: 1px solid var(--fio); }
+.lista-marcar label { display: flex; align-items: center; gap: var(--e3); min-height: 48px; margin: 0; padding: var(--e2) var(--e4); font-weight: 400; font-size: var(--t14); cursor: pointer; }
+.lista-marcar input { margin: 0; }
+.lista-marcar .item-corpo { flex: 1; min-width: 0; }
+.lista-marcar .item-sub { display: block; }
+.lista-marcar .item-sub.recusada { color: var(--verm); font-weight: 700; }
+.lista-marcar .item-sub.aceita { color: var(--link); }
+
+/* ---------- NF-e recebidas: prazo de manifestação em cores, seleção e lote ---------- */
+.prazo-normal { color: var(--quieto); border-color: var(--fio-forte); }
+.prazo-atencao { color: var(--amb-tinta); background: var(--amb); border-color: var(--amb-fio); }
+.prazo-urgente, .prazo-vencido { color: var(--verm); background: var(--verm-claro); border-color: var(--verm); }
+.prazo-vencido { border-width: 2.5px; }
+.tabela-nfe .col-marca { width: 1%; padding-right: 0; }
+.tabela-nfe .marcar { position: relative; z-index: 1; display: grid; place-items: center; width: 32px; height: 32px; margin: 0; cursor: pointer; }
+.tabela-nfe .marcar input { margin: 0; }
+.tabela-nfe .col-prazo, .tabela-nfe .col-marca { white-space: nowrap; }
+.tabela-nfe .col-prazo { width: 1%; }
+.tabela .linha-vencida { background: var(--verm-claro); }
+.tabela-nfe .col-cliente .abre { min-height: 0; }
+.barra-lote { display: grid; gap: var(--e2); }
+.barra-lote[hidden] { display: none; }
+.barra-lote-titulo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); margin: 0; }
+.barra-lote-acoes { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.barra-lote-acoes .btn { margin: 0; width: auto; min-width: 0; }
+.barra-lote p { margin: 0; }
+.folha-ativacao h2, .configuracao-busca h2 { font-size: var(--t18); }
+.folha-ativacao > .alerta { margin: var(--e2) var(--e3); }
+details.folha > summary { padding: 0 var(--e4); }
+
+/* ---------- Registro de terceiros (nota tomada, NF-e): dados numa folha, ações ao lado ---------- */
+.registro-selos { padding: var(--e3) var(--e4) 0; }
+.registro-topo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: var(--e2) var(--e6); padding: var(--e3) var(--e4); border-bottom: 1px solid var(--fio-forte); }
+.registro-topo dl, .registro-topo p { margin: 0; }
+.registro-quem { flex: 1 1 18rem; min-width: 0; display: grid; gap: var(--e2); }
+.registro-topo .valor-grande { min-width: 0; }
+.riscado { color: var(--quieto); text-decoration: line-through; }
+.registro-quem dt, .registro-valor dt, .registro dt { font-size: var(--t12); font-weight: 700; color: var(--quieto); }
+.registro-quem dd, .registro-valor dd { margin: 0; font-weight: 700; font-size: var(--t16); overflow-wrap: anywhere; }
+.registro { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--e6); margin: 0; padding: var(--e1) var(--e4) var(--e3); }
+.registro > div { min-width: 0; padding: var(--e2) 0; border-bottom: 1px solid var(--fio); }
+.registro > .largo { grid-column: 1 / -1; }
+.registro dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; white-space: pre-line; }
+.acoes-registro { display: flex; flex-direction: column; gap: var(--e2); }
+.coluna .acoes-registro .btn { margin: 0; width: 100%; min-width: 0; }
+.acoes-registro p { margin: 0; }
+
+/* ---------- Ficha (cliente, serviço): uma folha só, campos em duas colunas ---------- */
+.ficha { max-width: 880px; padding: var(--e2) var(--e5) var(--e4); }
+.ficha details { margin-bottom: 0; }
+.ficha .linha { column-gap: var(--e6); }
+.ficha-rodape { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); background: var(--papel); border-top: 1px solid var(--fio-forte); }
+.ficha .ficha-rodape .btn { width: auto; min-width: 14rem; margin: 0; }
+.ficha .ficha-rodape .btn-texto { min-width: 0; margin-left: auto; }
+.erro-campo.bloco { display: block; }
+.ficha form > .campo.largo { grid-column: 1 / -1; }
+
+/* Clientes e serviços. */
+.tabela-cadastro .col-cliente { width: 55%; }
+.tabela-servicos .col-cliente { width: 22%; }
+.tabela-servicos .col-num { width: 1%; }
+
+/* Linha que abre por botão: o brilho do toque (filter) prenderia a área clicável no nome, e o clique cairia fora. */
+.tabela .abre:active:not(:disabled) { filter: none; }
+/* Nome sem espaço quebra em vez de alargar a tabela. */
+.tabela .col-cliente { overflow-wrap: anywhere; }
+
+/* Letra muito grande no computador (a folha passa a ter poucas letras de largura): saem as colunas de apoio e o resto
+   quebra, para o valor não sair da tela. */
+.folha-lista { container-type: inline-size; }
+@media (min-width: 56.25em) {
+  @container (max-width: 48em) {
+    .tabela-notas .col-desc, .tabela-notas .col-num, .tabela-tomadas .col-num, .tabela-tomadas .col-doc { display: none; }
+    .tabela.densa th, .tabela.densa td { padding-inline: var(--e2); white-space: normal; overflow-wrap: anywhere; }
+    .tabela.densa td.col-valor, .tabela.densa td.col-valor .sob { white-space: nowrap; }
+    .tabela.densa .col-cliente .abre { min-width: 0; }
+    .tabela.densa .marcas { flex-wrap: wrap; }
+    .tabela.densa .selo, .tabela.densa .situacao, .tabela.densa .marcador, .tabela.densa .prazo { white-space: normal; overflow-wrap: normal; }
+  }
+}
+
+/* ---------- Baixar em lote (ZIP) ---------- */
+.lote-topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); }
+.lote-fechar { border: 0; background: none; color: var(--quieto); font-size: var(--t22); line-height: 1; min-width: 44px; min-height: 44px; border-radius: var(--r-botao); cursor: pointer; }
+.lote-fechar:hover { background: var(--papel-2); color: var(--tinta); }
+.lote-formatos { border: 0; margin: var(--e2) 0 0; padding: 0; min-width: 0; }
+.lote-formatos legend { font-weight: 700; margin: 0 0 var(--e1); padding: 0; }
+.lote-formatos > div { display: flex; flex-wrap: wrap; gap: 0 var(--e4); }
+.lote .lote-opcao { display: inline-flex; align-items: center; gap: var(--e2); min-height: 44px; margin: 0; font-weight: 500; cursor: pointer; }
+.lote-opcao input { margin: 0; }
+.lote-acoes { display: flex; flex-wrap: wrap; gap: var(--e2); margin-top: var(--e2); }
+.lote-acoes .btn { margin: 0; }
+.lote-progresso { margin-top: var(--e3); }
+.lote-progresso progress, .lote-andamento progress, .lote-empresas progress, .bk-andamento progress { width: 100%; height: 10px; accent-color: var(--azul); margin: 0; }
+.lote-estado, .lote-andamento p { margin: var(--e1) 0 0; font-size: var(--t13); }
+
+/* ---------- Computador: linhas densas, uma coluna para cada dado ---------- */
+@media (min-width: 56.25em) {
+  .periodo-datas .campo { flex: 0 1 14rem; }
+
+  a.linha-nota { display: grid; grid-template-columns: minmax(30%, 1fr) minmax(0, 7rem) minmax(0, 12rem) minmax(0, 8rem); gap: 0 var(--e4); align-items: center; }
+  a.linha-nota { min-height: 40px; padding-block: var(--e1); }
+  /* As duas linhas do celular se desfazem: cada parte vira uma coluna; o valor vai para o fim. */
+  .ln-l1, .ln-l2, .ln-meta { display: contents; }
+  .ln-valor { order: 5; }
+  .ln-meta > span, .ln-meta > span:empty { display: block; min-width: 0; color: var(--quieto); font-size: var(--t13); }
+  .ln-meta > span:not(:empty) + span:not(:empty)::before { content: none; }
+  .ln-sit { justify-self: start; margin-left: 0; }
+  a.linha-nota .ln-meta > .ln-num { display: none; }
+  .rodape-lista { position: sticky; bottom: 0; z-index: 3; }
+
+  .lista .item { min-height: 40px; padding-block: var(--e1); }
+  .lista .item-corpo { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 var(--e6); align-items: center; }
+  .lista .item-corpo > .marcadores { grid-column: 1 / -1; margin-top: 2px; }
+  .lote-acoes-finais { bottom: 0; }
+}
+@media (min-width: 75em) {
+  a.linha-nota { grid-template-columns: minmax(30%, 1fr) minmax(0, 9rem) minmax(0, 7rem) minmax(0, 13rem) minmax(0, 9rem); }
+  a.linha-nota .ln-meta > .ln-num { display: block; }
+  a.linha-nota.compacta { grid-template-columns: minmax(30%, 1fr) minmax(0, 7rem) minmax(0, 12rem) minmax(0, 8rem); }
+  a.linha-nota.compacta .ln-meta > .ln-num { display: none; }
+}
+/* A descrição só onde cabe sem apertar os nomes; o CNPJ e o número das tomadas, idem. */
+/* Sem lugar para tudo numa linha: as situações ficam na primeira; a busca e o mês, juntos na segunda. */
+@media (min-width: 56.25em) and (max-width: 84.9375em) {
+  .ferramentas > .filtros-caixa:first-child > .filtros, .emp-ferramentas .filtros { flex: 1 1 100%; }
+  .ferramentas > .troca-recebidas ~ .filtros-caixa > .filtros { flex: 1 0 auto; min-width: 24rem; }
+  .emp-ferramentas .filtros button { flex: none; }
+}
+@media (min-width: 80em) { .tabela-tomadas .col-doc { white-space: nowrap; } }
+@media (min-width: 56.25em) and (max-width: 79.9375em) { .tabela-notas .col-desc, .tabela-tomadas .col-doc { display: none; } }
+@media (min-width: 56.25em) and (max-width: 68.6875em) { .tabela-tomadas .col-num, .tabela-nfe .col-data { display: none; } .tabela.densa th, .tabela.densa td { padding-inline: var(--e2); } .tabela-notas .col-num { white-space: normal; } }
+/* A descrição ocupa o que sobra, numa linha só: quem pede duas linhas é o nome. O texto inteiro está na nota. */
+@media (min-width: 56.25em) { .tabela-notas .col-desc { width: 34%; max-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+@media (min-width: 80em) { .tabela-notas .col-cliente .abre, .tabela-tomadas .col-cliente .abre { min-width: 17rem; } }
+@media (max-width: 87.4375em) { .tabela-nfe .col-sit .marcas { flex-direction: column; align-items: flex-start; gap: 2px; } }
+
+/* ---------- Celular ---------- */
+@media (max-width: 56.1875em) {
+  /* Abertura: título e "Mais ações" na mesma linha; o que está parado embaixo. */
+  .abertura-lista:has(.mais-acoes) .abertura-acoes { order: 1; margin-left: auto; }
+  .abertura-lista:has(.mais-acoes) .frase { order: 2; width: 100%; }
+  .abertura-lista:has(.mais-acoes) .abertura-texto { row-gap: 0; padding-block: 0; }
+  .abertura-lista:has(.mais-acoes) + main { padding-top: var(--e1); }
+  .abertura-lista .so-largo { display: none; }
+  .abertura-lista .so-estreito { display: inline !important; }
+  .mais-acoes-botao { display: inline-flex; }
+  .mais-acoes-itens:not(:popover-open) { display: none; }
+  .mais-acoes-itens:popover-open { position: fixed; inset: auto 0 0; flex-direction: column; flex-wrap: nowrap; align-items: stretch; width: 100%; max-height: 80dvh; overflow: auto; padding: var(--e4) var(--e4) calc(var(--e4) + env(safe-area-inset-bottom)); background: var(--papel); color: var(--tinta); border-top: 3px solid var(--latao-fio); border-radius: var(--r-botao) var(--r-botao) 0 0; box-shadow: var(--sombra-painel); }
+  .mais-acoes-itens::backdrop { background: var(--veu); }
+  .abertura .mais-acoes-itens .btn { width: 100%; margin: 0; }
+  .so-celular-acao { display: inline-flex !important; }
+  .so-computador-acao { display: none !important; }
+
+  /* Ferramentas: situações rolando de lado; o mês (ou prazo) e o botão que abre a busca. */
+  .ferramentas { gap: var(--e2); padding-inline: var(--e2); }
+  .filtros-caixa { display: flex; flex: 1 1 100%; min-width: 0; }
+  .filtros-caixa > .filtros { flex: 1 1 100%; margin: 0; }
+  .filtros-caixa > .filtros button { min-width: 44px; padding-inline: 3px; font-size: var(--t13); }
+  .filtros-caixa.justas > .filtros button { gap: 2px; padding-inline: 2px; font-size: var(--t12); }
+  .filtros-caixa.sem-espaco { flex: 1.1 1 8.5rem; }
+  .filtros-caixa.sem-espaco > .filtros { display: none; }
+  .filtros-caixa.sem-espaco > .campo { display: block; flex: 1 1 100%; margin: 0; }
+  .filtros-caixa.sem-espaco select { width: 100%; }
+  /* Duas caixas na mesma linha: menos margem interna para o texto caber inteiro. */
+  .filtros-caixa.sem-espaco select, .filtros-caixa.sem-espaco ~ .campo:not(.busca-icone) select { padding-left: var(--e2); }
+  /* Com a caixa de situação, a busca fica à vista, na linha de baixo. */
+  .filtros-caixa.sem-espaco ~ .busca-caixa .busca-abrir { display: none; }
+  .filtros-caixa.sem-espaco ~ .busca-caixa .campo { display: block; }
+  .ferramentas .campo-mes, .ferramentas > .campo:not(.busca-icone) { flex: 1 1 9rem; }
+  .ferramentas .campo-mes select, .ferramentas > .campo select { width: 100%; }
+  .ferramentas > .busca-icone { flex: 1 1 100%; max-width: none; }
+  .busca-caixa { display: contents; }
+  .ferramentas > .campo:not(.busca-icone) { order: 1; }
+  .filtros-caixa.sem-espaco ~ .campo-mes, .filtros-caixa.sem-espaco ~ .campo:not(.busca-icone) { flex-basis: 8.5rem; }
+  .busca-caixa .busca-abrir { display: inline-flex; order: 2; width: auto; min-width: 0; margin: 0; }
+  .busca-caixa .campo { display: none; order: 3; flex: 1 1 100%; }
+  .busca-caixa.aberta .campo { display: block; }
+  .troca-recebidas { flex: 1 1 100%; flex-wrap: wrap; }
+  .troca-recebidas a { flex: 1 0 auto; min-height: 44px; padding-inline: var(--e1); font-size: var(--t13); }
+  .rodape-lista { padding: var(--e2) var(--e3); }
+
+  .tabela.densa td { height: auto; }
+  /* Nome sem espaço (ou letra grande) quebra em vez de passar por cima do valor; o cabeçalho do mês cresce junto. */
+  .cartoes.densa .col-cliente { min-width: 0; overflow-wrap: anywhere; }
+  .cartoes .col-cliente .abre { overflow-wrap: anywhere; }
+  .cartoes.densa tr.grupo th { height: auto; position: static; }
+  .tabela.densa .col-num, .tabela.densa .col-data, .tabela.densa .col-sit, .tabela.densa .col-valor, .tabela.densa .col-cliente { width: auto; }
+  /* O toque vale na linha inteira (.abre::after): o nome não precisa de altura própria. */
+  /* Área de toque de 44 px sem aumentar a linha: o preenchimento e a margem se anulam, e o nome comprido não encavala. */
+  .cartoes.densa .abre { min-height: 0; padding-block: 13px; margin-block: -13px; }
+  .cartoes.densa tbody tr[data-linha] { padding-block: var(--e2); row-gap: 2px; min-height: 56px; }
+  /* Pendente com número: o selo comprido desce, para não cobrir a data. */
+  .cartoes.tabela-notas tbody tr.linha-pendente[data-linha]:has(.col-num:not(:empty)) { grid-template-areas: "cli cli val" "num data data" "sit sit sit"; }
+  .cartoes.tabela-tomadas tbody tr[data-linha] { grid-template-areas: "cli cli val" "doc doc doc" "num data sit"; }
+  .cartoes .col-doc { grid-area: doc; font-size: var(--t12); color: var(--quieto); }
+  .cartoes .col-valor .sob { font-weight: 400; }
+  .cartoes.tabela-nfe tbody tr[data-linha] { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "marca cli val" "marca prazo data" "marca sit sit"; row-gap: 2px; }
+  .cartoes .col-marca { grid-area: marca; align-self: start; min-width: 44px; }
+  .cartoes .tabela-nfe .col-cliente, .cartoes.tabela-nfe .col-cliente { grid-area: cli; }
+  .cartoes.tabela-nfe .col-prazo { grid-area: prazo; justify-self: start; }
+  .cartoes.tabela-nfe .col-data { grid-area: data; justify-self: end; font-size: var(--t13); }
+  .cartoes.tabela-nfe .col-sit { grid-area: sit; justify-self: start; }
+  .cartoes.tabela-nfe .col-sit .marcas { flex-direction: row; }
+  .cartoes.tabela-nfe .marcar { width: 44px; height: 44px; }
+  .cartoes.tabela-cadastro tbody tr[data-linha] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "cli val" "doc doc"; }
+  .cartoes.tabela-cadastro .col-cliente { grid-area: cli; width: auto; }
+  .cartoes.tabela-cadastro .col-acao { grid-area: val; }
+  .cartoes.tabela-servicos tbody tr[data-linha] { grid-template-areas: "cli val" "num num" "desc desc"; }
+  .cartoes.tabela-servicos .col-num { grid-area: num; font-size: var(--t13); }
+  .cartoes.tabela-servicos .col-desc { display: block; grid-area: desc; }
+  .cartoes.tabela-servicos .col-cliente { width: auto; }
+  .cartoes.tabela-servicos .col-cliente, .cartoes.tabela-cadastro .col-cliente { min-width: 0; }
+  .registro { grid-template-columns: minmax(0, 1fr); padding-inline: var(--e3); }
+  .registro-topo, .registro-selos { padding-inline: var(--e3); }
+  .ficha { padding: var(--e1) var(--e3) var(--e3); }
+  .ficha .ficha-rodape .btn { flex: 1 1 100%; }
+  .ficha .ficha-rodape .btn-texto { margin: 0; }
+}
+/* Aparelho estreito: o texto da busca cabe inteiro. */
+@media (max-width: 25em) { .ferramentas input[type="search"]::placeholder { font-size: var(--t13); } }
+/* Muito estreito ou letra em 200%: cada dado da linha na sua própria linha, sem encavalar. */
+@media (max-width: 22em) {
+  .cartoes.densa tbody tr[data-linha] { display: flex; flex-direction: column; align-items: flex-start; }
+  .cartoes.densa tbody tr[data-linha] > td { max-width: 100%; white-space: normal; }
+  .cartoes.densa .col-valor { text-align: left; }
+}

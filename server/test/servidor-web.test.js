@@ -77,3 +77,9 @@ test('service worker: a versão da casca acompanha o conteúdo dela', async () =
   // O app abre da cópia guardada: arquivo novo com a versão antiga nunca chegaria a quem já usa o app.
   assert.equal(versaoAtual(), versaoEsperada(), 'algum arquivo de web/ mudou: rode "npm run versao-web" em server/');
 });
+
+test('lista cuja linha abre por botão: o efeito de apertado não encolhe a área clicável', async () => {
+  // A linha inteira clica pelo ::after do .abre; um filter no :active prenderia o ::after ao botão e o clique cairia no TR.
+  const css = (await get('/css/app.css')).body;
+  assert.match(css, /\.abre:active:not\(:disabled\)\s*\{\s*filter:\s*none;?\s*\}/);
+});

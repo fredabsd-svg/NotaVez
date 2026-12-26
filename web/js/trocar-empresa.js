@@ -1,7 +1,7 @@
 // Troca rápida de empresa: um painel sobre a tela atual (clique na empresa aberta ou Ctrl/⌘ + K).
 // A lista abre na hora com a última cópia em memória e se atualiza por trás. A pessoa continua na
 // mesma área (e no mesmo período) em que estava: Notas de novembro de uma → Notas de novembro da outra.
-import { h, aviso, icone, iniciais, plural, semAcento, dataDeInstante } from './ui.js';
+import { h, aviso, icone, iniciais, plural, semAcento, dataDeInstante, seloSituacao } from './ui.js';
 import { api } from './api.js';
 import { comCache } from './store.js';
 import { estado, entrarNaEmpresa, cancelarTroca, empresasRecentes, destinoDaTroca } from './app.js';
@@ -10,24 +10,28 @@ import { estado, entrarNaEmpresa, cancelarTroca, empresasRecentes, destinoDaTroc
 const corDa = (id) => { let n = 0; for (const c of String(id || '')) n = (n * 31 + c.charCodeAt(0)) >>> 0; return (n % 8) + 1; };
 export const avatarEmpresa = (e, classe = '') => h('span', { class: `avatar-empresa cor-${corDa(e.id)} ${classe}`.trim(), 'aria-hidden': 'true' }, iniciais(e.nome));
 
-// ----- situação de uma empresa em uma etiqueta: só o mais urgente -----
+// ----- o que pede atenção numa empresa -----
 const MES = 30 * 86400_000;
 export const venceEmBreve = (e) => !!e.certificadoValidoAte && !e.certificadoVencido && new Date(e.certificadoValidoAte) - Date.now() < MES;
 // Certificado próprio de quem emite por procuração, usado só na NF-e.
 const nfeVencendo = (e) => !!e.certificadoNfeValidoAte && new Date(e.certificadoNfeValidoAte) - Date.now() < MES;
 export const precisaAtencao = (e) => e.pendentes > 0 || e.rejeitadas > 0 || nfeVencendo(e) || e.certificadoVencido || !e.certificadoValidoAte || !!e.consultaRecusadaEm || venceEmBreve(e);
-export function sinalDaEmpresa(e) {
-  if (e.pendentes) return [plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'marcador-alerta'];
-  if (e.certificadoVencido) return ['Certificado vencido', 'marcador-erro'];
-  // A Receita recusou a última consulta: por procuração, é o sinal de que ela não está vigente.
-  if (e.consultaRecusadaEm) return [e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita', 'marcador-erro'];
-  // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
-  if (!e.certificadoValidoAte) return [e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'marcador-alerta'];
-  if (e.rejeitadas) return [plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas'), 'marcador-erro'];
-  if (venceEmBreve(e)) return [`Certificado vence ${dataDeInstante(e.certificadoValidoAte)}`, 'marcador-alerta'];
-  if (e.certificadoNfeVencido) return ['Certificado da NF-e vencido', 'marcador-erro'];
-  if (nfeVencendo(e)) return [`Certificado da NF-e vence ${dataDeInstante(e.certificadoNfeValidoAte)}`, 'marcador-alerta'];
-  return null;
+
+// Todos os motivos de uma empresa, na ordem de urgência: quem tem dois problemas mostra os dois.
+// [situação do selo, texto, tipo] — o tipo é o que a fila do Início usa para juntar as linhas.
+export function motivosDaEmpresa(e) {
+  return [
+    e.pendentes ? ['pendente', plural(e.pendentes, 'nota pendente', 'notas pendentes'), 'pendente'] : null,
+    e.certificadoVencido ? ['recusada', 'Certificado vencido', 'vencido'] : null,
+    // A Receita recusou a última consulta: por procuração, é o sinal de que ela não está vigente.
+    e.consultaRecusadaEm ? ['recusada', e.porProcuracao ? 'Procuração recusada pela Receita' : 'Consulta recusada pela Receita', 'recusa'] : null,
+    // Sem certificado (da empresa ou do escritório, por procuração) a empresa não emite pelo app.
+    !e.certificadoVencido && !e.certificadoValidoAte ? ['certificado', e.porProcuracao ? 'Sem certificado do escritório' : 'Sem certificado', 'semcert'] : null,
+    e.rejeitadas ? ['rejeitada', plural(e.rejeitadas, 'nota rejeitada', 'notas rejeitadas'), 'rejeitada'] : null,
+    venceEmBreve(e) ? ['certificado', `Certificado vence ${dataDeInstante(e.certificadoValidoAte)}`, 'vence'] : null,
+    e.certificadoNfeVencido ? ['recusada', 'Certificado da NF-e vencido', 'nfe']
+      : nfeVencendo(e) ? ['certificado', `Certificado da NF-e vence ${dataDeInstante(e.certificadoNfeValidoAte)}`, 'nfe'] : null,
+  ].filter(Boolean);
 }
 
 // Nome, cidade ou CNPJ (com ou sem pontuação). Várias palavras: todas precisam aparecer, em qualquer ordem.
@@ -61,12 +65,13 @@ async function buscarLista() {
   return empresas;
 }
 
-// A própria barra da empresa confirma a troca (um realce curto); o leitor de tela ouve o nome.
-function confirmarTroca(e) {
+// A porta-etiqueta confirma a troca (um realce curto e o recado com o nome completo); o leitor de tela ouve o nome.
+export function confirmarTroca(e) {
   const barra = document.getElementById('empresa-ativa');
   barra.classList.remove('trocou');
   requestAnimationFrame(() => { barra.classList.add('trocou'); setTimeout(() => barra.classList.remove('trocou'), 1600); });
   document.getElementById('anuncio').textContent = `Empresa aberta: ${e.nome || e.documentoFormatado || ''}`;
+  aviso(`Agora em: ${e.nome || e.documentoFormatado || ''}`, 3000, { calado: true });
 }
 
 const teclaMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
@@ -132,12 +137,11 @@ export function abrirTroca() {
   }
 
   const opcao = (e, n) => {
-    const sinal = sinalDaEmpresa(e);
     const el = h('div', { class: 'troca-item', role: 'option', id: `troca-op-${n}`, 'aria-selected': 'false' },
-      avatarEmpresa(e),
       h('span', { class: 'troca-nome' }, e.nome || 'Empresa sem nome'),
-      h('span', { class: 'troca-sub' }, e.documentoFormatado, e.municipio ? h('span', { class: 'troca-cidade' }, ` · ${e.municipio.nome} - ${e.municipio.uf}`) : null),
-      e.id === atual ? h('span', { class: 'marcador marcador-ok' }, 'Aberta') : sinal ? h('span', { class: `marcador ${sinal[1]}` }, sinal[0]) : null);
+      h('span', { class: 'troca-sub' }, e.documentoFormatado, e.municipio ? ` · ${e.municipio.nome} - ${e.municipio.uf}` : null),
+      h('span', { class: 'troca-motivos' }, e.id === atual ? h('span', { class: 'selo selo-neutro' }, 'Aberta agora') : null,
+        motivosDaEmpresa(e).map(([situacao, texto]) => seloSituacao(situacao, texto))));
     const o = { empresa: e, el };
     el.addEventListener('click', () => escolher(o));
     // O ponteiro e as setas usam o mesmo destaque: nunca há duas linhas realçadas.
@@ -155,7 +159,11 @@ export function abrirTroca() {
       // Sem busca: as abertas há pouco primeiro. Abrir o painel e apertar Enter volta à empresa anterior.
       const recentes = empresas.length > 5 ? empresasRecentes().filter((id) => id !== atual).map((id) => empresas.find((e) => e.id === id)).filter(Boolean).slice(0, 4) : [];
       if (recentes.length) grupos.push(['Abertas há pouco', recentes]);
-      grupos.push([recentes.length ? 'Todas' : null, porNome.filter((e) => !recentes.includes(e))]);
+      // Depois, quem precisa de atenção; o resto, por nome.
+      const outras = porNome.filter((e) => !recentes.includes(e));
+      const atencao = outras.filter(precisaAtencao);
+      grupos.push([`Precisam de atenção (${atencao.length})`, atencao]);
+      grupos.push([recentes.length || atencao.length ? 'Demais empresas' : null, outras.filter((e) => !atencao.includes(e))]);
     }
     opcoes = [];
     lista.replaceChildren(...grupos.filter(([, es]) => es.length).map(([titulo, es], g) => {

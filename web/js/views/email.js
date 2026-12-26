@@ -1,6 +1,6 @@
 // E-mail das notas: "Enviar ao cliente" (destinatário do cadastro, texto escrito pela IA, tudo editável,
 // PDF e XML em anexo) e a configuração do e-mail de envio da conta (Conta › E-mail para enviar notas).
-import { h, campo, aviso, icone, ICONES, dataHora, mostrarErros, recarregarTela, avisoErro, limparAvisoErro } from '../ui.js';
+import { h, campo, aviso, icone, ICONES, dataHora, dialogo, mostrarErros, recarregarTela, avisoErro, limparAvisoErro } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { ir } from '../app.js';
 
@@ -140,7 +140,7 @@ export async function enviar({ id }) {
   for (const c of Object.values(anexoMarcado)) c.addEventListener('change', () => { cCorpo.entrada.value = comFraseAnexos(cCorpo.entrada.value, marcados()); ajustarAltura(); });
 
   let enviando = false;
-  const envios = h('section', { class: 'em-envios' });
+  const envios = h('section', { class: 'folha-parte em-envios' });
   const pintarEnvios = (lista) => {
     envios.hidden = !lista.length;
     envios.replaceChildren(h('h3', {}, 'Já enviado'), h('ul', { class: 'lista-simples' }, lista.map((e) => h('li', { class: 'suave' },
@@ -151,6 +151,23 @@ export async function enviar({ id }) {
 
   const erroEnvio = h('p', { class: 'cartao cartao-erro', role: 'alert', hidden: true });
   const btnEnviar = h('button', { class: 'btn btn-primario btn-grande', type: 'submit', disabled: !configurado }, icone(ICONES.email), 'Enviar e-mail');
+  // O e-mail ao cliente não tem volta: antes, o que vai e para quem.
+  const confirmarEnvio = (para, anexos) => new Promise((ok) => {
+    let sim = false;
+    const par = (rotulo, valor) => h('div', {}, h('dt', {}, rotulo), h('dd', {}, valor));
+    const nomes = dados.anexos.filter((a) => anexos.includes(a.id)).map((a) => a.descricao);
+    const d = dialogo({
+      titulo: nomes.length ? 'Enviar este e-mail?' : 'Enviar sem o PDF e sem o XML da nota?',
+      conteudo: h('dl', { class: 'dados' }, par('Para', para.join(', ')), copia.checked ? par('Cópia para', dados.config.remetenteEmail) : null,
+        par('Assunto', cAssunto.entrada.value), par('Anexos', nomes.join(', ') || 'Nenhum')),
+      rodape: [h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Voltar e conferir'),
+        h('button', { class: 'btn btn-primario', type: 'button', onclick: () => { sim = true; d.close(); } }, 'Enviar agora')],
+    });
+    // O diálogo mora no <body>: se a tela mudar (Voltar do navegador ou do Android), fecha sem enviar.
+    const fechar = () => d.close();
+    window.addEventListener('hashchange', fechar);
+    d.addEventListener('close', () => { window.removeEventListener('hashchange', fechar); ok(sim); });
+  });
   async function enviarAgora(ev) {
     ev.preventDefault();
     if (redigindo || enviando) return;
@@ -164,9 +181,9 @@ export async function enviar({ id }) {
     if (!cCorpo.entrada.value.trim()) erros.corpo = 'Escreva a mensagem.';
     mostrarErros({ para: cPara, assunto: cAssunto, corpo: cCorpo }, erros);
     if (Object.keys(erros).length) return;
-    if (!anexos.length && !confirm('Enviar sem o PDF e sem o XML da nota?')) return;
-    btnEnviar.disabled = true;
     enviando = true;
+    if (!await confirmarEnvio(para, anexos)) { enviando = false; return; }
+    btnEnviar.disabled = true;
     const estavaOnline = navigator.onLine;
     const rotulo = btnEnviar.lastChild.textContent;
     btnEnviar.lastChild.textContent = 'Enviando…';
@@ -238,30 +255,31 @@ export async function enviar({ id }) {
     ev.preventDefault();
     if (ev.target === cInstrucao.entrada && !ev.isComposing && !btnAjustar.disabled) btnAjustar.click();
   };
-  const node = h('form', { class: 'form-estreito em-tela', novalidate: true, onsubmit: enviarAgora, onkeydown: semEnvioPorEnter },
-    h('div', { class: 'cartao em-resumo' },
+  const parte = (classe, ...x) => h('div', { class: `folha-parte ${classe}`.trim() }, ...x);
+  const node = h('form', { class: 'folha em-tela', novalidate: true, onsubmit: enviarAgora, onkeydown: semEnvioPorEnter },
+    parte('em-resumo',
       h('p', { class: 'em-resumo-titulo' }, h('strong', {}, `NFS-e nº ${resumo.numero}`), dados.clienteNome ? ` · ${dados.clienteNome}` : ''),
       h('p', {}, `Competência ${resumo.competencia} · ${resumo.valor}`),
       h('p', { class: 'suave' }, retencao),
       resumo.teste ? h('p', { class: 'em-teste' }, `Atenção: ${resumo.teste}.`) : null),
-    configurado
-      ? h('p', { class: 'suave em-de' }, 'De: ', h('strong', {}, dados.remetente.nome), ` <${dados.remetente.email}>`, dados.remetente.via ? ` · pela conta ${dados.remetente.via}` : '', ' · ', h('a', { href: '#/email?voltar=' + encodeURIComponent(`/notas/${id}/email`) }, 'alterar'))
-      : h('div', { class: 'cartao cartao-alerta' },
+    configurado ? null
+      : parte('em-falta',
         h('h2', { class: 'em-subtitulo' }, 'Falta configurar o e-mail de envio'),
         h('p', {}, 'O app envia a nota pelo seu próprio e-mail: entre com a sua conta Google ou Microsoft, ou use usuário e senha. É uma vez só e vale para todas as empresas.'),
         h('a', { class: 'btn btn-primario', href: '#/email?voltar=' + encodeURIComponent(`/notas/${id}/email`) }, icone(ICONES.ajustes), 'Configurar e-mail'),
         h('p', { class: 'suave' }, 'Ou, por enquanto, mande por outro caminho com o texto abaixo:'), alternativas),
-    cPara,
-    sugestoes,
-    dados.clienteSemEmail ? h('label', { class: 'caixa', for: 'em-salvar-cliente' }, salvarNoCliente, h('span', {}, 'Salvar este e-mail no cadastro do cliente')) : null,
-    configurado ? h('label', { class: 'caixa', for: 'em-copia' }, copia, h('span', {}, `Receber uma cópia (${dados.config.remetenteEmail})`)) : null,
-    h('fieldset', { class: 'em-anexos' }, h('legend', {}, 'Anexos'),
-      dados.anexos.map((a) => h('label', { class: 'caixa', for: `em-anexo-${a.id}` }, anexoMarcado[a.id], h('span', {}, a.descricao, h('br'), h('span', { class: 'suave em-arquivo', title: a.nome }, nomeCurto(a.nome)))))),
-    cAssunto, cCorpo, origem, faltas, blocoIa,
-    erroEnvio,
-    configurado ? btnEnviar : null,
-    envios,
-    h('a', { class: 'btn btn-texto', href: `#/notas/${id}` }, 'Voltar à nota'));
+    parte('',
+      configurado ? h('p', { class: 'suave em-de' }, 'De: ', h('strong', {}, dados.remetente.nome), ` <${dados.remetente.email}>`, dados.remetente.via ? ` · pela conta ${dados.remetente.via}` : '', ' · ', h('a', { href: '#/email?voltar=' + encodeURIComponent(`/notas/${id}/email`) }, 'alterar')) : null,
+      cPara,
+      sugestoes,
+      dados.clienteSemEmail ? h('label', { class: 'caixa', for: 'em-salvar-cliente' }, salvarNoCliente, h('span', {}, 'Salvar este e-mail no cadastro do cliente')) : null,
+      configurado ? h('label', { class: 'caixa', for: 'em-copia' }, copia, h('span', {}, `Receber uma cópia (${dados.config.remetenteEmail})`)) : null,
+      h('fieldset', { class: 'em-anexos' }, h('legend', {}, 'Anexos'),
+        dados.anexos.map((a) => h('label', { class: 'caixa', for: `em-anexo-${a.id}` }, anexoMarcado[a.id], h('span', {}, a.descricao, h('br'), h('span', { class: 'suave em-arquivo', title: a.nome }, nomeCurto(a.nome))))))),
+    parte('', cAssunto, cCorpo, origem, faltas, blocoIa),
+    parte('em-fim', erroEnvio,
+      h('div', { class: 'acoes' }, configurado ? btnEnviar : null, h('a', { class: 'btn btn-texto', href: `#/notas/${id}` }, 'Voltar à nota'))),
+    envios);
   escrever();
   return { titulo: 'Enviar ao cliente', aba: 'notas', voltar: true, tarefa: true, node };
 }
@@ -351,7 +369,7 @@ export async function configurar(_params, query = {}) {
     return b;
   };
   const algumDesligado = !oauth.google || !oauth.microsoft;
-  const blocoConectar = h('section', { class: 'cartao em-bloco' },
+  const blocoConectar = h('section', { class: 'folha-parte em-bloco' },
     h('h2', {}, conectada ? 'Conta conectada' : 'Conectar sua conta (recomendado)'),
     conectada
       ? h('p', { class: 'em-conectada' }, logo(atual.tipo), h('span', {}, h('strong', {}, atual.conta), ` · conta ${NOMES_OAUTH[atual.tipo]}`, atual.nomeConta ? ` (${atual.nomeConta})` : ''))
@@ -372,7 +390,7 @@ export async function configurar(_params, query = {}) {
       if (!confirm(`Desconectar ${atual.conta}? As notas deixam de ser enviadas pelo app até você conectar de novo.`)) return;
       try { await api('DELETE', '/api/email/config'); aviso('Conta desconectada.'); ir('/conta', { substituir: true }); } catch (e) { aviso(mensagemDe(e)); }
     } }, 'Desconectar');
-    blocoPreferencias = h('form', { class: 'cartao em-bloco', novalidate: true, onsubmit: async (ev) => {
+    blocoPreferencias = h('form', { class: 'folha-parte em-bloco', novalidate: true, onsubmit: async (ev) => {
       ev.preventDefault();
       btnPref.disabled = true;
       try {
@@ -416,7 +434,7 @@ export async function configurar(_params, query = {}) {
         aviso('Modelo padrão restaurado.');
       } catch (e) { aviso(mensagemDe(e)); }
     } }, 'Voltar ao modelo padrão');
-    blocoModelo = h('form', { class: 'cartao em-bloco', novalidate: true, onsubmit: async (ev) => {
+    blocoModelo = h('form', { class: 'folha-parte em-bloco', novalidate: true, onsubmit: async (ev) => {
       ev.preventDefault();
       btnModeloSalvar.disabled = true;
       try {
@@ -439,7 +457,7 @@ export async function configurar(_params, query = {}) {
   // ---------- Usuário e senha (SMTP)
   const atualSmtp = atual.tipo === 'smtp' ? atual : {};
   const preset = PROVEDORES.find((p) => p.host && p.host === atualSmtp.host) || (atualSmtp.host ? PROVEDORES.at(-1) : PROVEDORES[0]);
-  const dica = h('p', { class: 'cartao em-dica' });
+  const dica = h('p', { class: 'em-dica' });
   const cProvedor = campo({ rotulo: 'Seu e-mail é do', valor: preset.id, opcoes: PROVEDORES.map((p) => [p.id, p.nome]), onchange: () => aplicar(true) });
   const cRemetente = campo({ rotulo: 'E-mail que envia as notas', valor: atualSmtp.remetenteEmail || '', atributos: { type: 'email', inputmode: 'email', autocomplete: 'email', spellcheck: 'false', placeholder: 'voce@seudominio.com.br' },
     oninput: () => { if (!usuarioMexido) cUsuario.entrada.value = cRemetente.entrada.value.trim(); dicaSenha(); } });
@@ -514,7 +532,7 @@ export async function configurar(_params, query = {}) {
     if (salvo && conectada && node.isConnected) { recadoSmtp = estadoSmtp.textContent; recarregarTela(node); }
   }
 
-  const blocoSmtp = h('details', { class: 'cartao em-bloco em-smtp', open: atual.tipo === 'smtp' || (!oauth.google && !oauth.microsoft && !conectada) },
+  const blocoSmtp = h('details', { class: 'folha-parte em-bloco em-smtp', open: atual.tipo === 'smtp' || (!oauth.google && !oauth.microsoft && !conectada) },
     h('summary', {}, conectada ? 'Usar usuário e senha (SMTP) em vez da conta conectada' : 'Ou use usuário e senha (SMTP)'),
     h('form', { novalidate: true, onsubmit: salvar },
       cProvedor, dica, cRemetente, cNome, cUsuario, cSenha, servidor, cResponder,
@@ -532,10 +550,12 @@ export async function configurar(_params, query = {}) {
     testar().then((ok) => { if (ok && voltar) setTimeout(() => { if (node.isConnected) ir(voltar, { substituir: true }); }, 1500); });
   }
 
-  const node = h('div', { class: 'form-estreito em-config' },
-    h('p', {}, 'O app manda as notas aos clientes pelo seu próprio e-mail, com o PDF (DANFSe) e o XML em anexo. Configure uma vez: vale para todas as empresas da conta.'),
-    resultado, blocoConectar, blocoPreferencias, blocoModelo, blocoSmtp,
-    conectada ? null : estado,
+  const node = h('div', { class: 'em-config' },
+    resultado,
+    h('div', { class: 'folha' },
+      h('div', { class: 'folha-parte' }, h('p', {}, 'O app manda as notas aos clientes pelo seu próprio e-mail, com o PDF (DANFSe) e o XML em anexo. Configure uma vez: vale para todas as empresas da conta.')),
+      blocoConectar, blocoPreferencias, blocoModelo, blocoSmtp,
+      conectada ? null : estado),
     voltar ? h('a', { class: 'btn btn-texto', href: `#${voltar}` }, 'Voltar ao envio da nota') : null);
   return { titulo: 'E-mail para enviar notas', aba: 'conta', voltar: true, node };
 }

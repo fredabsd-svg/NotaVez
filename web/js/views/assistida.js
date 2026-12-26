@@ -56,44 +56,45 @@ export async function tela({ id }) {
     throw e;
   }
 
-  const secao = (s, i) => h('section', { class: 'cartao roteiro' },
-    h('h2', {}, `${i + 2}. ${s.titulo}`),
+  // Cada dado numa linha: rótulo, valor e o botão de copiar.
+  const linha = (rotulo, valor, copiar, nomeBotao, ajuda) => h('div', { class: 'copiar-linha' },
+    h('dt', {}, rotulo),
+    h('dd', { class: 'copiar-valor' }, valor),
+    copiar ? h('dd', { class: 'copiar-botao' }, h('button', { class: 'btn btn-pequeno', type: 'button', 'aria-label': `Copiar ${nomeBotao || rotulo}`, onclick: (e) => copiarTexto(copiar, e.currentTarget) }, 'Copiar')) : null,
+    ajuda ? h('dd', { class: 'copiar-ajuda suave' }, ajuda) : null);
+  const passo = (titulo, ...x) => h('section', { class: 'folha-parte' }, h('h2', {}, titulo), ...x);
+  const secao = (s, i) => passo(`${i + 2}. ${s.titulo}`,
     h('p', { class: 'suave' }, s.descricao),
-    s.campos.length ? h('dl', { class: 'dados' }, s.campos.map((c) => h('div', {},
-      h('dt', {}, c.rotulo),
-      h('dd', { class: 'copiavel' },
-        h('span', { style: 'white-space:pre-wrap' }, c.valor),
-        c.copiar ? h('button', { class: 'btn btn-pequeno', type: 'button', 'aria-label': `Copiar ${c.rotulo}`, onclick: (e) => copiarTexto(c.copiar, e.currentTarget) }, 'Copiar') : null),
-      c.ajuda ? h('dd', { class: 'suave', style: 'font-weight:400' }, c.ajuda) : null))) : null);
+    h('dl', { class: 'copiar-lista' }, s.campos.map((c) => linha(c.rotulo, c.valor, c.copiar, null, c.ajuda))));
 
+  const comCampos = d.roteiro.filter((s) => s.campos.length);
   return {
     titulo: 'Emissor Nacional', voltar: true, aba: 'emitir', tarefa: true,
-    node: h('div', {},
-      h('p', {}, 'Sem certificado digital no app, quem emite é você, no site oficial da NFS-e, entrando com ', h('strong', {}, 'usuário e senha, certificado ou gov.br'),
-        '. Aqui estão os dados desta nota na ordem das telas do Emissor Nacional, com botão de copiar. O Nota Sem Stress não pede nem guarda essa senha.'),
+    node: h('div', { class: 'assistida' },
       d.homologacao ? h('p', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Empresa no ambiente de testes: '), 'o link abre o Emissor Nacional de produção restrita, onde as notas não têm validade jurídica.') : null,
       d.avisos.length ? h('section', { class: 'cartao cartao-alerta', role: 'alert' },
         h('strong', {}, 'Confira antes de emitir'),
         h('ul', {}, d.avisos.map((a) => h('li', {}, a.mensagem, a.regra && /^E\d{4}$/.test(a.regra) ? h('span', { class: 'suave' }, ` (regra ${a.regra})`) : null))),
         h('p', { class: 'suave' }, 'O Emissor Nacional aplica as mesmas regras e deve recusar a nota com esses pontos.'),
         h('a', { class: 'btn btn-pequeno', href: `#/nota/${id}` }, 'Corrigir o rascunho')) : null,
-      h('section', { class: 'cartao roteiro' },
-        h('h2', {}, '1. Entre no Emissor Nacional'),
-        h('p', {}, 'Abra o site oficial em outra aba e entre com ', h('strong', {}, 'usuário e senha, certificado digital ou gov.br'), ' (conta nível prata ou ouro).'),
-        h('p', {}, h('strong', {}, 'Contador ou procurador: '), 'depois de entrar, clique na seta ao lado do seu nome (canto superior direito) › ',
-          h('strong', {}, '"Procuração/Representação"'), ', informe o CNPJ abaixo e toque em ', h('strong', {}, '"Representar"'),
-          '. Vale para quem é responsável legal da empresa ou tem procuração eletrônica NFS-e dela.'),
-        h('dl', { class: 'dados' }, h('div', {}, h('dt', {}, `Empresa a representar — ${d.emitente.nome || ''}`),
-          h('dd', { class: 'copiavel' }, h('span', {}, d.emitente.documentoFormatado),
-            h('button', { class: 'btn btn-pequeno', type: 'button', 'aria-label': 'Copiar CNPJ da empresa a representar', onclick: (e) => copiarTexto(d.emitente.documento, e.currentTarget) }, 'Copiar')))),
-        h('p', {}, 'Na empresa certa, escolha ', h('strong', {}, '"Emissão completa"'), '.'),
-        d.emissorNacional ? h('a', { class: 'btn btn-primario', href: d.emissorNacional, target: '_blank', rel: 'noopener' }, icone(ICONES.abrir), 'Abrir o Emissor Nacional') : null),
-      d.roteiro.filter((s) => s.campos.length).map(secao),
-      h('section', { class: 'cartao roteiro' },
-        h('h2', {}, `${d.roteiro.filter((s) => s.campos.length).length + 2}. Emita e traga o XML`),
-        h('p', {}, 'Confira o resumo no site e emita. Na nota emitida, use ', h('strong', {}, 'Baixar XML'), ' e envie o arquivo aqui: a nota entra no histórico com o DANFSe em PDF e pode ser clonada no mês que vem.'),
-        botaoImportarXml({ notaId: id }),
-        h('p', { class: 'suave' }, 'Enquanto o XML não chegar, esta nota continua como rascunho no app.')),
+      h('div', { class: 'folha roteiro' },
+        h('div', { class: 'folha-parte' },
+          h('p', {}, 'Sem certificado digital no app, quem emite é você, no site oficial da NFS-e, entrando com ', h('strong', {}, 'usuário e senha, certificado ou gov.br'),
+            '. Aqui estão os dados desta nota na ordem das telas do Emissor Nacional, com botão de copiar. O Nota Sem Stress não pede nem guarda essa senha.'),
+          h('p', { class: 'roteiro-uma-vez' }, h('strong', {}, 'Emita uma vez só. '), 'Se a Receita pode já ter emitido esta nota (um envio sem resposta, ou feita no site), não emita de novo: confira antes em Notas e no Emissor Nacional.')),
+        passo('1. Entre no Emissor Nacional',
+          h('p', {}, 'Abra o site oficial em outra aba e entre com ', h('strong', {}, 'usuário e senha, certificado digital ou gov.br'), ' (conta nível prata ou ouro).'),
+          h('p', {}, h('strong', {}, 'Contador ou procurador: '), 'depois de entrar, clique na seta ao lado do seu nome (canto superior direito) › ',
+            h('strong', {}, '"Procuração/Representação"'), ', informe o CNPJ abaixo e toque em ', h('strong', {}, '"Representar"'),
+            '. Vale para quem é responsável legal da empresa ou tem procuração eletrônica NFS-e dela.'),
+          h('dl', { class: 'copiar-lista' }, linha(`Empresa a representar — ${d.emitente.nome || ''}`, d.emitente.documentoFormatado, d.emitente.documento, 'CNPJ da empresa a representar')),
+          h('p', {}, 'Na empresa certa, escolha ', h('strong', {}, '"Emissão completa"'), '.'),
+          d.emissorNacional ? h('a', { class: 'btn btn-primario', href: d.emissorNacional, target: '_blank', rel: 'noopener' }, icone(ICONES.abrir), 'Abrir o Emissor Nacional') : null),
+        comCampos.map(secao),
+        passo(`${comCampos.length + 2}. Emita e traga o XML`,
+          h('p', {}, 'Confira o resumo no site e emita. Na nota emitida, use ', h('strong', {}, 'Baixar XML'), ' e envie o arquivo aqui: a nota entra no histórico com o DANFSe em PDF e pode ser clonada no mês que vem.'),
+          botaoImportarXml({ notaId: id }),
+          h('p', { class: 'suave' }, 'Enquanto o XML não chegar, esta nota continua como rascunho no app.'))),
       h('a', { class: 'btn btn-texto', href: `#/nota/${id}/revisao` }, 'Voltar à revisão')),
   };
 }

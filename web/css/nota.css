@@ -1,0 +1,352 @@
+/* O caminho da nota: a folha da nota (peça única, ui.js: folhaDaNota()), Nova nota, Revisão, resultado, registro e
+   dados. Só o que é deste grupo; variáveis e componentes comuns em app.css. */
+:root { --pe-papel: transparent; --pe-tinta: #1d2420; --pe-quieto: #56564a; --pe-fio: #e6dcc8; --pe-fio-forte: #877860; --pe-amb-tinta: #6d4400; --pe-amb-fio: #a87000;
+  --pe-palavra: #fffcf6; --pe-link: #0b5cab; --pe-amb: #fff0c9; --pe-rasc: #655640; --pe-neutro: #5c615d; --pe-neutro-claro: #eceae4; --pe-verm: #a82318; --pe-verm-claro: #fdecea; }
+/* No escuro, o bloco do carimbo continua papel claro: a tinta azul não precisa de disco atrás. */
+@media (prefers-color-scheme: dark) { :root { --pe-papel: #d9d2c1; --pe-link: #084a8c; } }
+
+/* ---------- A folha da nota ---------- */
+.nota { display: flex; flex-direction: column; min-width: 0; margin: 0 0 var(--e3); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); container: nota / inline-size; }
+.nota dl, .nota p, .nota h2, .nota h3 { margin: 0; }
+.nota-cab { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3); margin: 0 var(--e5); padding: var(--e3) 0 var(--e2); border-bottom: 4px double var(--fio-forte); }
+.nota .nota-cab :is(h2, h3) { font-size: var(--t18); }
+.nota-cab p { font-size: var(--t13); color: var(--quieto); }
+.nota-cab > .selo, .nota-cab > .situacao { margin-left: auto; }
+.nota .nota-faixa { padding: var(--e1) var(--e5); border-radius: var(--r-folha) var(--r-folha) 0 0; background: var(--neutro-claro); border-bottom: 1.5px dashed var(--neutro); color: var(--neutro); font-size: var(--t13); font-weight: 800; text-align: center; letter-spacing: .04em; }
+.nota-campos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--e6); padding: 0 var(--e5); }
+.nota-campo { min-width: 0; padding: 6px 0; border-bottom: 1px solid var(--fio); }
+.nota-campos > .nota-campo:last-child { border-bottom: 0; }
+.nota-larga { grid-column: 1 / -1; }
+.nota dt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); font-size: var(--t12); font-weight: 700; color: var(--quieto); }
+.nota dd { margin: 0; overflow-wrap: break-word; }
+.nota dd > b { display: block; }
+.nota-cliente { font: 750 var(--t22)/1.2 var(--f-titulo); }
+.nota-sub { display: block; font-size: var(--t13); color: var(--quieto); line-height: 1.4; }
+.nota-texto { white-space: pre-wrap; }
+/* Nota clonada ou substituta: o que ainda precisa de conferência. */
+.etiqueta-confira { padding: 0 6px; border-radius: 4px; border: 1.5px solid var(--amb-fio); background: var(--amb); color: var(--amb-tinta); font-size: var(--t12); }
+.nota-claro { --verm: var(--pe-verm); --verm-claro: var(--pe-verm-claro); --link: var(--pe-link); --amb: var(--pe-amb); --rasc: var(--pe-rasc); --neutro: var(--pe-neutro); --neutro-claro: var(--pe-neutro-claro); --tinta: var(--pe-tinta); --quieto: var(--pe-quieto); --fio: var(--pe-fio); --amb-tinta: var(--pe-amb-tinta); --amb-fio: var(--pe-amb-fio); background: var(--pe-papel); color: var(--tinta); }
+@media (prefers-color-scheme: dark) { .nota-claro { --fio-forte: var(--pe-fio-forte); } }
+/* Picote com dois recortes. */
+.nota-picote { position: relative; border-top: 2px dashed var(--fio-forte); min-height: 2px; }
+.nota-picote::before, .nota-picote::after { content: ""; position: absolute; top: -10px; width: 18px; height: 18px; border-radius: 50%; background: var(--chao); }
+.nota-picote::before { left: -9px; } .nota-picote::after { right: -9px; }
+.nota-divisa { height: 2px; }
+/* Valor e carimbo: se o valor não couber ao lado, o carimbo desce de linha (nunca por cima). */
+.nota-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); padding: var(--e3) var(--e5); border-radius: 0 0 var(--r-folha) var(--r-folha); }
+.nota-valor { min-width: 0; max-width: 100%; }
+.nota-pe > .nota-campo { border-bottom: 0; }
+.nota .nota-valor dd { font: 800 var(--t40)/1.1 var(--f-titulo); font-size: min(var(--t40), 11vw); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nota-carimbo { flex: none; margin-left: auto; }
+/* O lugar do carimbo (ui.js: lugarDoCarimbo()): vazio, ampulheta, a marca (só confirmada) ou a marca cinza com a palavra. */
+.carimbo-lugar { position: relative; display: grid; place-items: center; width: 96px; height: 96px; }
+.carimbo-lugar > img { width: 100%; height: 100%; }
+.carimbo-lugar > svg { position: absolute; width: 36px; height: 36px; fill: none; stroke: var(--pe-amb-fio); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.carimbo-palavra { position: absolute; padding: 0 var(--e2); border: 1.5px solid var(--pe-neutro); border-radius: 4px; background: var(--pe-palavra); color: var(--pe-quieto); font: 800 var(--t13)/1.5 var(--f-titulo); text-transform: uppercase; transform: rotate(-9deg); }
+/* Depois de enviar: cliente, competência, valor e carimbo no alto. */
+.nota-cab.nota-claro { margin: 0; padding-inline: var(--e5); border-radius: var(--r-folha) var(--r-folha) 0 0; }
+.nota-faixa + .nota-cab.nota-claro { border-radius: 0; }
+.nota-resumo { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--e4); padding: 0 var(--e5) var(--e3); }
+.nota-resumo > .nota-p-cliente, .nota-resumo > .nota-p-comp { flex: 0 0 100%; }
+.nota-resumo > .nota-valor { flex: 1 0 auto; padding-top: var(--e2); border-bottom: 0; }
+.nota-resumo > .nota-carimbo { padding-top: var(--e2); border-bottom: 0; }
+.nota-pendente .nota-valor dd { font-size: var(--t28); }
+.nota-cancelada .nota-valor dd { color: var(--quieto); text-decoration: line-through; }
+/* Folha estreita depois do envio: o valor logo abaixo do cliente (tem de caber na primeira tela), competência ao lado do carimbo. */
+@container nota (min-width: 21rem) and (max-width: 37.49rem) {
+  .nota-resumo { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "cli cli" "val val" "com car"; }
+  .nota-resumo > .nota-p-cliente { grid-area: cli; }
+  .nota-resumo > .nota-valor { grid-area: val; }
+  .nota-resumo > .nota-p-comp { grid-area: com; align-self: start; border-bottom: 0; }
+  .nota-resumo > .nota-carimbo { grid-area: car; }
+}
+@container nota (min-width: 37.5rem) {
+  .nota-resumo { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "cli cli car" "val com car"; column-gap: var(--e8); }
+  .nota-resumo > .nota-p-cliente { grid-area: cli; border-bottom: 0; }
+  .nota-resumo > .nota-p-comp { grid-area: com; align-self: end; border-bottom: 0; padding-bottom: var(--e2); }
+  .nota-resumo > .nota-valor { grid-area: val; }
+  .nota-resumo > .nota-carimbo { grid-area: car; padding: var(--e2) 0 0; }
+  .nota-resumo .carimbo-lugar { width: 132px; height: 132px; }
+}
+@container nota (max-width: 21rem) {
+  .nota .nota-valor dd { font-size: min(var(--t28), 9vw); overflow-wrap: anywhere; }
+  .nota-campos > .nota-campo { grid-column: 1 / -1; }
+}
+@media (min-width: 56.25em) and (min-height: 50em) {
+  .nota-campo { padding: var(--e3) 0; }
+  .nota-pe { padding-block: var(--e4); }
+  .nota-pe .carimbo-lugar { width: 112px; height: 112px; }
+  .nota-resumo .nota-campo { padding: var(--e2) 0; }
+}
+@media (max-width: 56.1875em) {
+  .nota-cab { margin-inline: var(--e4); }
+  .nota-cab.nota-claro { margin: 0; padding-inline: var(--e4); }
+  .nota-campos, .nota-resumo, .nota-pe { padding-inline: var(--e4); }
+  .nota-campos { column-gap: var(--e3); }
+  .nota-campo { grid-column: 1 / -1; padding: var(--e2) 0; }
+  .nota-meia { grid-column: auto; }
+  .carimbo-lugar, .nota-resumo .carimbo-lugar { width: 88px; height: 88px; }
+  .nota-resultado .nota-cliente { font-size: var(--t18); }
+}
+
+/* ---------- Nova nota e Revisão: a folha da nota ao lado do trabalho ---------- */
+/* Valor no botão: só no celular, onde a folha não está ao lado. */
+.no-celular { display: none; }
+@media (max-width: 56.1875em) { .no-celular { display: inline; white-space: nowrap; } }
+/* Cada erro leva ao campo que o corrige. */
+.erro-corrigir { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--link); }
+.erro-item .erro-corrigir { display: flex; min-height: 44px; }
+.cartao-erro h2 { margin: 0 0 var(--e2); }
+.destaque-campo { outline: 3px solid var(--foco); outline-offset: -3px; border-radius: var(--r-folha); transition: outline-color 1s ease 1.5s; }
+
+/* Formulário em uma folha só, com as quatro partes separadas por fio. */
+.formulario { margin: 0; }
+.formulario > .folha-parte { margin: 0; padding: var(--e3) var(--e5) var(--e4); }
+.formulario > details.folha-parte { padding-block: var(--e2); }
+.formulario > details.folha-parte[open] { padding-bottom: var(--e4); }
+.formulario .folha-parte > h2 { margin: var(--e1) 0 var(--e3); font-size: var(--t18); }
+.formulario .item { margin: 0; box-shadow: none; border: 1.5px solid var(--fio-forte); border-radius: var(--r-botao); background: var(--papel-2); }
+.formulario .item.selecionado { border-color: var(--fio-forte); }
+.formulario .trocar { color: var(--link); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.formulario .cartao { box-shadow: none; }
+.formulario input[inputmode]:not([type="search"]) { max-width: 20rem; }
+.sugestao-servico { margin: 0 0 var(--e3); background: var(--azul-claro); }
+.sugestao-nome { font-weight: 700; }
+.sugestao-servico .btn { margin: 0; }
+.bloco-ibs { margin-top: var(--e3); }
+/* Nota clonada: o que precisa ser conferido antes de emitir. */
+.formulario .revisar { padding: var(--e2) var(--e3); border-left: 4px solid var(--amb-fio); background: var(--amb-claro); border-radius: 4px; }
+/* Dados da obra (serviços de construção civil). */
+.opcoes-obra { border: 0; padding: 0; margin: var(--e2) 0; }
+.opcoes-obra .caixa { margin: var(--e2) 0; }
+.ret-titulo { margin: var(--e3) 0 var(--e1); }
+.nova-salvo { display: none; margin: 0; }
+.nova .coluna > .btn { align-self: flex-start; width: auto; min-width: 0; }
+
+/* A coluna da folha acompanha a rolagem; "Revisar nota" fica sempre à vista, e o valor no pé dela também. */
+.colunas-nova { grid-template-columns: minmax(0, 1fr) minmax(0, 27rem); }
+.nova-apoio { position: sticky; top: var(--e2); max-height: calc(100vh - 80px); max-height: calc(100dvh - 80px); }
+.nova-previa { min-height: 0; overflow-y: auto; padding: 0 9px 4px; margin: 0 -9px; border-radius: var(--r-folha); }
+.nova-previa .nota { margin: 0; }
+.nova-previa .nota-pe { position: sticky; bottom: 0; background: var(--pe-papel); box-shadow: 0 -1px 0 var(--fio); padding-block: var(--e2); }
+.nova-previa .nota-claro { --pe-papel: var(--papel); }
+.nova-previa .nota-cab { padding-block: var(--e2); }
+.nova-previa .nota-campo { padding: 4px 0; }
+.nova-previa .nota-cliente { font-size: var(--t16); }
+.nova-previa .nota-sub { font-size: var(--t12); }
+.nova-previa .nota-valor dd { font-size: var(--t28); }
+.nova-previa .carimbo-lugar { width: 68px; height: 68px; }
+.nova-apoio .rodape-fixo { position: static; margin: 0; padding: 0; border: 0; background: none; }
+.nova-apoio .rodape-fixo .btn { margin: 0; }
+@media (prefers-color-scheme: dark) { .nova-previa .nota-claro { --pe-papel: #d9d2c1; } }
+
+/* Revisão: a folha inteira de um lado; do outro, o carimbo parado, o que vai ser emitido e o botão. */
+.revisao-avisos > .cartao { margin: 0 0 var(--e3); }
+.revisao-avisos:empty { display: none; }
+.revisao-mesa { display: flex; flex-direction: column; }
+.revisao-mesa > .nota { margin-bottom: var(--e3); }
+.revisao-resumo { text-align: center; }
+.revisao-resumo p { margin: 0; }
+.revisao-resumo .suave { margin-top: var(--e2); }
+.revisao-peca { display: block; width: auto; height: min(264px, 32vh); margin: 0 auto var(--e3); pointer-events: none; filter: drop-shadow(-4px 6px 5px var(--sombra-contato)); transition: transform .35s ease; }
+.revisao.enviando .revisao-peca { transform: translateY(-14px) rotate(-4deg); }
+.revisao-vai, .revisao-como { font-size: var(--t16); overflow-wrap: anywhere; }
+.revisao-valor { font: 800 var(--t40)/1.15 var(--f-titulo); font-size: min(var(--t40), 11vw); overflow-wrap: anywhere; }
+.revisao-comp { font-size: var(--t13); color: var(--quieto); }
+.revisao-motivo { margin: var(--e2) 0 0; text-align: center; font-weight: 700; }
+.revisao-acao .btn { width: 100%; margin: var(--e3) 0 0; }
+.revisao-espera { margin: var(--e3) 0 0; text-align: center; font-weight: 700; outline: none; }
+.revisao-outro { text-align: center; }
+.revisao-outro .btn { width: 100%; height: auto; }
+@media (min-width: 56.25em) {
+  .revisao-mesa { display: grid; grid-template-columns: minmax(0, 1fr) var(--rev-apoio); grid-template-rows: auto auto auto 1fr; grid-template-areas: "folha resumo" "folha acao" "folha outro" "folha ."; column-gap: var(--e6); align-items: start; }
+  .revisao-mesa { --rev-apoio: 22rem; }
+  .revisao-mesa > .nota { grid-area: folha; margin: 0; }
+  .revisao-resumo { grid-area: resumo; padding-top: var(--e2); }
+  .revisao-acao { grid-area: acao; }
+  .revisao-outro { grid-area: outro; }
+}
+@media (min-width: 68.75em) and (max-height: 47.5em) {
+  .revisao-mesa > .nota .nota-campo { padding-block: 4px; }
+  .revisao-mesa > .nota .nota-pe { padding-block: var(--e2); }
+  .revisao-mesa > .nota .carimbo-lugar { width: 80px; height: 80px; }
+  .revisao-peca { height: 150px; margin-bottom: var(--e1); }
+}
+
+/* Entre o celular e o computador largo (tablet deitado, janela pela metade): as duas colunas continuam, mais justas. */
+@media (min-width: 56.25em) and (max-width: 68.6875em) {
+  .colunas-nova { grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); column-gap: var(--e4); }
+  .nova-previa .nota-pe { flex-wrap: nowrap; padding-inline: var(--e3); }
+  .nova-previa .nota-valor dd { font-size: var(--t22); }
+  .nova-previa .carimbo-lugar { width: 48px; height: 48px; }
+  .revisao-mesa { --rev-apoio: 16rem; column-gap: var(--e4); }
+  .revisao-peca { display: none; }
+}
+@media (max-width: 56.1875em) {
+  /* Nova nota no celular: uma coluna; a folha inteira aparece na revisão. */
+  .colunas-nova { display: flex; flex-direction: column; }
+  .nova-apoio { display: contents; }
+  .nova-previa { display: none; }
+  .nova-salvo { display: block; }
+  .formulario > .folha-parte { padding-inline: var(--e4); }
+  .formulario input[inputmode]:not([type="search"]) { max-width: none; }
+  .nova-apoio .rodape-fixo, .revisao-acao { position: sticky; align-self: stretch; bottom: calc(var(--barra) + env(safe-area-inset-bottom)); z-index: 5; margin: var(--e2) calc(var(--margem) * -1) 0; padding: var(--e2) var(--margem); background: var(--chao); border-top: 1px solid var(--fio-forte); }
+  .revisao-acao .btn { margin: 0; }
+  .revisao-acao .btn[aria-disabled="true"] { font-size: var(--t13); }
+  .revisao-espera { margin: var(--e2) 0 0; }
+  .revisao { max-width: 46rem; margin-inline: auto; }
+  .revisao-peca { display: none; }
+  .abertura-nova .frase { display: none; }
+}
+/* Tela baixa para a letra que se usa (deitado ou 200%): o botão volta para o fluxo. */
+@media (max-width: 56.1875em) and (max-height: 30em) {
+  .nova-apoio .rodape-fixo, .revisao-acao { position: static; }
+}
+
+/* ---------- Depois do envio: emitida, pendente, rejeitada, cancelada ---------- */
+.nota-frase p { margin: 0; }
+.nota-frase .nota-aviso-teste { margin-bottom: var(--e2); padding: var(--e1) var(--e3); border: 1.5px solid var(--amb-fio); border-radius: var(--r-botao); background: var(--amb); color: var(--amb-tinta); font-size: var(--t14); font-weight: 700; }
+.nota-acoes { display: flex; flex-wrap: wrap; gap: var(--e3); }
+.nota-acoes .btn { width: auto; min-width: 0; margin: 0; }
+.nota-verifica { margin: 0; max-width: 34ch; font-size: var(--t13); color: var(--na-parede-2); }
+.nota-link { font-weight: 700; }
+.nota-topo:empty { display: none; }
+.colunas-resultado .coluna > .cartao, .colunas-resultado .coluna > p { margin: 0; }
+.colunas-resultado .coluna > p { padding-inline: var(--e1); max-width: 70ch; }
+.colunas-resultado .coluna > p.cartao { padding: var(--e3) var(--e4); max-width: none; }
+.colunas-resultado .nota { margin: 0; }
+.colunas-resultado .coluna-apoio > .btn { align-self: stretch; width: 100%; margin: 0; }
+@container nota (min-width: 37.5rem) { .nota-emitida .nota-resumo .nota-valor dd { font-size: min(var(--t56), 9vw); } }
+.em-ja-enviado { display: flex; gap: var(--e2); align-items: flex-start; margin: 0; }
+.apoio-da-nota { margin: 0; }
+.apoio-da-nota .apoio-numero { font-size: var(--t22); }
+.apoio-da-nota .dados > div { border-bottom: 0; }
+.apoio-da-nota .dados:first-child { grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); column-gap: var(--e4); }
+.apoio-arquivos { display: flex; flex-direction: column; align-items: flex-start; }
+.apoio-da-nota .btn { width: auto; min-width: 0; margin: 0; justify-content: flex-start; padding-inline: 0; text-align: left; }
+.corrigir-nota { padding: var(--e2) var(--e4); }
+.corrigir-nota h3 { margin: var(--e1) 0; }
+.corrigir-nota details { border-top: 1px solid var(--fio); margin: 0; }
+.corrigir-nota form { display: block; }
+.corrigir-nota form .btn { width: 100%; justify-content: center; padding-inline: var(--e3); margin-top: var(--e3); }
+.apoio-registro { margin: 0; padding: var(--e1) var(--e4); }
+.apoio-registro li { margin: var(--e2) 0; }
+.motivo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e3) var(--e5); margin: 0; padding: var(--e3) var(--e4) var(--e4); border-top: 4px solid var(--verm-cheio); }
+.motivo-rascunho { border-top: 4px dashed var(--rasc); }
+.motivo ul { flex: 1 1 18rem; min-width: 0; }
+.motivo li { display: flex; gap: var(--e3); margin: 0 0 var(--e3); }
+.motivo li:last-child { margin-bottom: 0; }
+.motivo li > svg { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--verm); stroke-width: 2; stroke-linecap: round; }
+.motivo-rascunho li > svg { stroke: var(--rasc); }
+.motivo li > div { min-width: 0; }
+.motivo li strong { font: 700 var(--t18)/1.3 var(--f-titulo); }
+.motivo p { margin: var(--e1) 0 0; }
+.motivo > .btn { width: auto; margin: 0; }
+/* "Não emita de novo" é o maior texto da tela, também no celular. */
+.abertura-pendente h1 { font-size: var(--t40); }
+@media (max-width: 56.1875em) {
+  .abertura-momento.abertura-pendente h1 { font-size: var(--t40); line-height: 1.05; }
+  .abertura-pendente .abertura-acoes { flex-direction: column; align-items: stretch; gap: var(--e2); }
+  .abertura-pendente .nota-verifica { max-width: none; }
+  .abertura-pendente .frase { font-size: var(--t16); }
+  .nota-topo { margin-bottom: var(--e2); }
+  .colunas-resultado .nota-cab { padding-block: var(--e2) var(--e1); }
+  .colunas-resultado .nota-resumo { padding-bottom: var(--e2); }
+  .colunas-resultado .nota-resumo .nota-campo { padding-block: 5px; }
+  .nota-topo .nota-frase { margin-bottom: var(--e2); font-size: var(--t14); }
+  .nota-topo .nota-acoes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--e2); }
+  .nota-topo .nota-acoes .btn { grid-column: span 2; width: 100%; padding-inline: var(--e1); gap: var(--e1); }
+  /* WhatsApp e Clonar na primeira linha; E-mail, DANFSe e XML na segunda. */
+  .nota-topo .nota-acoes .btn-primario { grid-column: 1 / -1; grid-row: 1; min-height: 48px; }
+  .nota-topo .nota-acoes button.btn:not(.btn-primario) { grid-column: 4 / -1; grid-row: 1; }
+  .nota-topo .nota-acoes:has(button.btn:not(.btn-primario)) .btn-primario { grid-column: 1 / 4; }
+  .abertura-emitida .abertura-texto { padding-bottom: 0; }
+  /* Rejeitada no celular: sem a cena, o motivo e a correção vêm logo abaixo do título. */
+  .abertura-momento.abertura-rejeitada:not(.momento-objeto) { padding-bottom: var(--e4); background: var(--mesa-img) left bottom / 100% 10px no-repeat, var(--parede); }
+  .motivo > .btn { width: 100%; }
+}
+
+@media (forced-colors: active) { .btn.revisao-emitir:is(:disabled, [aria-disabled="true"]) { color: GrayText; border-color: GrayText; } }
+
+/* ---------- Dados em pares (número, chave, DPS, detalhes) ---------- */
+.dados { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; }
+.dados.cartao { padding-block: var(--e1); }
+.dados > div { min-width: 0; padding: var(--e2) 0; border-bottom: 1px solid var(--fio); }
+.dados > div:last-child { border-bottom: 0; }
+.dados dt { font-size: var(--t12); font-weight: 700; color: var(--quieto); }
+.dados dd { margin: 0; font-weight: 700; overflow-wrap: break-word; }
+.valor-grande { font: 800 var(--t40)/1.1 var(--f-titulo); font-size: min(var(--t40), 11vw); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Tela estreita: o valor grande desce um degrau da escala (o vw só segura a letra ampliada). */
+@media (max-width: 24em) { .revisao-valor, .valor-grande, .nota .nota-valor dd { font-size: min(var(--t28), 11vw); } }
+.chave { font-family: var(--f-mono); font-size: var(--t13); letter-spacing: .02em; overflow-wrap: anywhere; }
+
+/* ---------- Emissão assistida pelo Emissor Nacional ---------- */
+.assistida { max-width: 56rem; }
+.assistida > .cartao { margin: 0 0 var(--e3); }
+.roteiro > .folha-parte { padding: var(--e3) var(--e5) var(--e4); }
+.roteiro h2 { font-size: var(--t18); margin: 0 0 var(--e1); }
+.roteiro .btn { width: fit-content; }
+.roteiro-uma-vez { padding: var(--e2) var(--e3); border-left: 4px solid var(--amb-fio); background: var(--amb-claro); border-radius: 4px; }
+.copiar-lista { margin: var(--e2) 0; border-top: 1px solid var(--fio); }
+.copiar-linha { display: grid; grid-template-columns: 13rem minmax(0, 1fr) auto; grid-template-areas: "rotulo valor botao" ". ajuda ajuda"; align-items: center; column-gap: var(--e3); min-height: 48px; padding: 4px 0; border-bottom: 1px solid var(--fio); }
+.copiar-linha dt { grid-area: rotulo; font-size: var(--t13); color: var(--quieto); font-weight: 700; }
+.copiar-linha dd { margin: 0; min-width: 0; }
+.copiar-valor { grid-area: valor; font-weight: 700; font-size: var(--t16); white-space: pre-wrap; overflow-wrap: anywhere; }
+.copiar-botao { grid-area: botao; }
+.copiar-botao .btn { margin: 0; min-width: 6.5rem; justify-content: center; }
+.copiar-ajuda { grid-area: ajuda; }
+@media (max-width: 40em) {
+  .roteiro > .folha-parte { padding-inline: var(--e4); }
+  .copiar-linha { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "rotulo botao" "valor botao" "ajuda ajuda"; }
+  .roteiro .btn-primario { width: 100%; }
+}
+.passos { padding-left: 22px; } .passos li { margin: var(--e2) 0; }
+
+/* ---------- NF-e: manifestação ---------- */
+.acao-manifestacao { margin: var(--e3) 0; }
+.acao-manifestacao .btn { margin: 0; }
+.acao-manifestacao p { margin: var(--e1) 0 0; }
+.nota-rodape { margin-top: var(--e4); }
+@media print { .nota-picote::before, .nota-picote::after { display: none; } }
+
+/* E-mail da nota ao cliente (Enviar ao cliente) e configuração do envio: uma folha, partes separadas por fio. */
+.em-tela, .em-config { max-width: 56rem; }
+main form.em-tela { display: block; }
+.em-tela > .folha-parte, .em-config .folha > .folha-parte, .em-config .folha > details { margin: 0; padding: var(--e3) var(--e5) var(--e4); }
+.em-config .folha > .folha-parte + .folha-parte, .em-config .folha > details { border-top: 1px solid var(--fio); }
+.em-config .folha > .em-estado { margin: 0; padding: var(--e2) var(--e5); }
+.em-resumo p { margin: 0 0 var(--e1); }
+.em-resumo .em-resumo-titulo { font-size: var(--t16); }
+.em-teste { font-weight: 700; }
+.em-falta { background: var(--amb-claro); }
+.em-de { margin: 0; overflow-wrap: anywhere; }
+.em-subtitulo { margin: 0 0 var(--e2); font-size: var(--t16); }
+.em-anexos { border: 0; padding: 0; margin: var(--e2) 0 0; }
+.em-anexos legend { font-weight: 700; padding: 0; margin-bottom: var(--e1); }
+.em-anexos .caixa { margin: var(--e2) 0; }
+.em-arquivo { font-size: var(--t14); overflow-wrap: anywhere; }
+.em-mensagem { min-height: 16rem; line-height: 1.5; resize: vertical; overflow: hidden; }
+.em-alternativas { display: flex; flex-wrap: wrap; gap: var(--e2); }
+.em-alternativas .btn { margin: 0; width: auto; }
+.em-origem { margin-top: var(--e2); }
+.em-faltas { color: var(--amb-tinta); background: var(--amb); border-radius: var(--r-botao); padding: var(--e2) var(--e3); }
+.em-ia { margin: var(--e2) 0 0; }
+.em-envios h3 { margin: 0 0 var(--e1); }
+.em-ja-enviado .icone { flex: none; }
+.em-dica { padding: var(--e2) var(--e3); border-radius: var(--r-botao); background: var(--azul-claro); }
+.em-servidor { margin: var(--e2) 0 var(--e3); }
+.em-bloco h2 { margin: 0 0 var(--e2); font-size: var(--t16); }
+.em-oauth { display: inline-flex; align-items: center; justify-content: center; gap: var(--e2); }
+.em-logo { width: 20px; height: 20px; flex: none; }
+.em-conectada { display: flex; gap: var(--e2); align-items: center; overflow-wrap: anywhere; }
+.em-estado { margin-top: var(--e2); }
+.em-campos { margin: var(--e2) 0 var(--e3); }
+.em-campos li { margin: var(--e2) 0; display: grid; grid-template-columns: minmax(8.5rem, auto) 1fr; gap: var(--e2); align-items: baseline; }
+.em-campos li .em-campo { justify-self: start; }
+.em-campo { font-family: var(--f-mono); min-height: 36px; margin: 0; padding-inline: var(--e2); }
+.em-fim > .acoes { margin: 0; }
+.em-fim > .cartao { margin-top: 0; }
+@media (max-width: 56.1875em) {
+  .em-tela > .folha-parte, .em-config .folha > .folha-parte, .em-config .folha > details { padding-inline: var(--e4); }
+  .em-fim .btn, .em-alternativas .btn { width: 100%; }
+}

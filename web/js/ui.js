@@ -73,9 +73,10 @@ export function mascaraDocumento(v) {
     .replace(/\.(\w{3})(\w)/, '.$1/$2').replace(/(\w{4})(\d{1,2})$/, '$1-$2');
 }
 
-export function aviso(texto, ms = 4000) {
+// `calado`: só visual (o leitor de tela ouve o mesmo por outra região).
+export function aviso(texto, ms = 4000, { calado = false } = {}) {
   const caixa = document.getElementById('aviso');
-  const m = h('div', {}, texto);
+  const m = h('div', calado ? { 'aria-hidden': 'true' } : {}, texto);
   caixa.append(m);
   setTimeout(() => m.remove(), ms);
 }
@@ -166,26 +167,256 @@ export function mostrarErros(campos, erros = {}) {
   primeiro?.focus();
 }
 
-export const situacaoSelo = (n) => h('span', { class: `situacao s-${n.situacao}` }, n.rotulo || n.situacao);
+// ----- situação da nota: sempre palavra e ícone -----
+// Cada forma é [d do caminho SVG, tracejado, espessura]; o desenho segue a cor do texto.
+const CIRCULO = 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18z';
+const AMPULHETA = 'M6 3h12M6 21h12M7.5 3c0 5 3 6.5 4.5 9-1.5 2.5-4.5 4-4.5 9M16.5 3c0 5-3 6.5-4.5 9 1.5 2.5 4.5 4 4.5 9';
+const FORMAS = {
+  // Selo de carimbo: só para nota confirmada.
+  emitida: [['M12 1.5a10.5 10.5 0 1 0 0 21 10.5 10.5 0 1 0 0-21z'], ['M12 4.4a7.6 7.6 0 1 0 0 15.2 7.6 7.6 0 1 0 0-15.2z', '1 1.4', '.9'], ['m8 12.4 2.8 2.8 5.3-6', null, '2.4']],
+  pendente: [[AMPULHETA]],
+  rejeitada: [[CIRCULO], ['m8.5 8.5 7 7M15.5 8.5l-7 7']],
+  cancelada: [[CIRCULO], ['M5.8 5.8l12.4 12.4']],
+  rascunho: [[CIRCULO, '3.6 3.5']],
+  simulacao: [[CIRCULO, '3.6 3.5'], ['M7 17 17 7']],
+  recusada: [['M12 4 2.5 20h19zM12 10v4.5M12 17.5h.01']],
+  certificado: [['M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11 12l8-8M16 7l3 3M14 9l2 2']],
+};
+FORMAS.enviando = FORMAS.pendente;
+FORMAS.teste = FORMAS.simulacao;
+const PALAVRAS = { emitida: 'Emitida', pendente: 'Pendente', enviando: 'Enviando', rejeitada: 'Rejeitada', cancelada: 'Cancelada', rascunho: 'Rascunho', simulacao: 'Simulação', teste: 'Teste', recusada: 'Procuração recusada', certificado: 'Sem certificado' };
+
+export function desenhoSituacao(chave) {
+  if (!FORMAS[chave]) return null;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [d, traco, espessura] of FORMAS[chave]) {
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d);
+    if (traco) p.setAttribute('stroke-dasharray', traco);
+    if (espessura) p.setAttribute('stroke-width', espessura);
+    svg.append(p);
+  }
+  return svg;
+}
+
+// Selo avulso (fila, carteira, folha): seloSituacao('recusada') ou seloSituacao('pendente', '2 notas pendentes').
+export const seloSituacao = (chave, texto) => h('span', { class: `selo selo-${chave}` }, desenhoSituacao(chave), texto || PALAVRAS[chave] || chave);
+
+// Modo demonstração (faixa "Receita simulada"): nada ali parece nota emitida. app.js escreve data-demo no <html>:
+// "sim", "nao" ou vazio (ainda não se sabe). A marca azul do carimbo exige o "nao".
+const demoMarcado = () => (typeof document !== 'undefined' ? document.documentElement?.dataset?.demo : undefined);
+export const emDemonstracao = () => demoMarcado() === 'sim';
+
+// O selo de uma nota. Emitida de teste ou de demonstração não leva o carimbo azul: fica cinza, com a palavra.
+export function situacaoSelo(n) {
+  const demo = emDemonstracao();
+  if (n.situacao === 'emitida' && (n.homologacao || demo)) {
+    return h('span', { class: 'selo selo-simulacao situacao' }, desenhoSituacao('simulacao'), `${n.rotulo || PALAVRAS.emitida} · ${demo ? 'simulação' : 'teste'}`);
+  }
+  // XML do Emissor Nacional que o app não conferiu com a Receita: sem o carimbo azul.
+  if (n.situacao === 'emitida' && n.importadaConferida === false) {
+    return h('span', { class: 'selo selo-simulacao situacao' }, desenhoSituacao('simulacao'), `${n.rotulo || PALAVRAS.emitida} · não conferida`);
+  }
+  return h('span', { class: `selo selo-${n.situacao} situacao s-${n.situacao}` }, desenhoSituacao(n.situacao), n.rotulo || n.situacao);
+}
 
 export function carregando(texto = 'Carregando…') {
   return h('div', { class: 'carregando', role: 'status' }, h('div', { class: 'girando', 'aria-hidden': 'true' }), texto);
 }
 
-// Esqueleto de uma tela comum (título e linhas): só é mostrado quando a tela demora a chegar.
+// Esqueleto de uma tela comum (uma folha com linhas): só é mostrado quando a tela demora a chegar.
 export function esqueleto() {
   return h('div', { class: 'esqueleto', role: 'status', 'aria-label': 'Carregando…' },
     h('div', { class: 'esq esq-titulo' }), h('div', { class: 'esq esq-curta' }),
     h('div', { class: 'esq esq-bloco' }), h('div', { class: 'esq esq-bloco' }), h('div', { class: 'esq esq-bloco' }));
 }
 
+// Peça da família (/img/pecas): enfeite, sempre com alt vazio e tamanho declarado.
+export const peca = (nome, lado = 160, classe) => h('img', { class: classe, src: `/img/pecas/${nome}.webp`, srcset: `/img/pecas/${nome}-p.webp 240w, /img/pecas/${nome}.webp 480w`, sizes: `${lado}px`, alt: '', width: String(lado), height: String(lado), loading: 'lazy' });
+
 // Lista vazia: diz o que vai aparecer ali e oferece o próximo passo (nunca só "nada aqui").
-export function vazio({ icone: ic = ICONES.documento, titulo, texto, acoes = [] }) {
-  return h('div', { class: 'vazio' },
-    h('div', { class: 'vazio-icone', 'aria-hidden': 'true' }, icone(ic)),
+// `peca`: nome em /img/pecas (padrão: "busca" para busca sem resultado, "vazio" no resto); false = só o ícone.
+export function vazio({ icone: ic = ICONES.documento, peca: nome, titulo, texto, acoes = [] }) {
+  const figura = nome === false ? h('div', { class: 'vazio-icone', 'aria-hidden': 'true' }, icone(ic))
+    : peca(nome || (ic === ICONES.busca ? 'busca' : 'vazio'));
+  return h('div', { class: 'vazio' }, figura,
     h('p', { class: 'vazio-titulo' }, titulo),
     texto ? h('p', { class: 'vazio-texto' }, texto) : null,
-    acoes);
+    acoes.length ? h('div', { class: 'vazio-acoes' }, acoes) : null);
+}
+
+// Tela que não abriu. tipo: 'erro' | 'semRede' | 'naoEncontrado' | 'semAcesso'.
+const PECA_DO_ERRO = { erro: 'erro', semRede: 'erro', naoEncontrado: 'busca', semAcesso: 'sem-acesso' };
+export function blocoErro({ tipo = 'erro', titulo, texto, acoes = [] }) {
+  return h('div', { class: 'vazio', role: 'alert' }, peca(PECA_DO_ERRO[tipo] || 'erro'),
+    titulo ? h('p', { class: 'vazio-titulo' }, titulo) : null,
+    [texto].flat().filter(Boolean).map((t) => h('p', { class: 'vazio-texto' }, t)),
+    h('div', { class: 'vazio-acoes' }, acoes));
+}
+
+// Aviso dentro da página. tipo: 'atencao' | 'erro' | 'info' | 'neutro'.
+export function alerta(tipo, conteudo, { acoes, atributos = {} } = {}) {
+  return h('div', { class: `alerta alerta-${tipo}`, role: tipo === 'erro' ? 'alert' : 'note', ...atributos }, h('div', {}, conteudo), acoes);
+}
+
+// Folha de papel: cabeçalho (título, texto quieto, ações à direita), conteúdo e rodapé. Nunca folha dentro de folha.
+export function folha({ titulo, nivel = 'h2', quieto, acoes, rodape, classe = '', atributos = {} } = {}, ...conteudo) {
+  const id = titulo ? `folha${++seq}` : undefined;
+  return h('section', { class: `folha ${classe}`.trim(), 'aria-labelledby': id, ...atributos },
+    titulo || quieto || acoes ? h('header', { class: 'folha-cab' }, titulo ? h(nivel, { id }, titulo) : null,
+      quieto ? h('span', { class: 'quieto' }, quieto) : null, acoes ? h('div', { class: 'acoes' }, acoes) : null) : null,
+    conteudo,
+    rodape ? h('footer', { class: 'folha-rodape' }, rodape) : null);
+}
+
+// ----- a folha da nota: a peça única (Nova nota, Revisão, Emitida, Pendente, Rejeitada, Simulação) -----
+const DEPOIS_DO_ENVIO = new Set(['emitida', 'pendente', 'rejeitada', 'cancelada', 'simulacao']);
+
+// O lugar do carimbo. A marca azul só com "emitida", fora da demonstração e do ambiente de testes.
+export function lugarDoCarimbo(situacao, { simulacao = false, teste = false } = {}) {
+  const img = (arquivo, alt) => h('img', { src: `/img/${arquivo}.svg`, alt, width: '132', height: '132' });
+  const palavra = (t) => h('b', { class: 'carimbo-palavra' }, t);
+  const sim = simulacao || situacao === 'simulacao' || (situacao === 'emitida' && emDemonstracao());
+  const tst = teste && situacao === 'emitida';
+  const conteudo = sim || tst ? [img('marca-simulacao', sim ? 'Carimbo de simulação' : 'Carimbo de teste'), palavra(sim ? 'Simulação' : 'Teste')]
+    : situacao === 'emitida' && demoMarcado() === 'nao' ? [img('marca', 'Carimbo de nota emitida')]
+      : situacao === 'pendente' || situacao === 'enviando' ? [img('marca-vazia', 'Lugar do carimbo, vazio: aguardando a Receita'), desenhoSituacao('pendente')]
+        : situacao === 'cancelada' ? [img('marca-vazia', 'Lugar do carimbo, vazio'), palavra('Cancelada')]
+          : [img('marca-vazia', 'Lugar do carimbo, vazio')];
+  return h('div', { class: 'carimbo-lugar', dataset: { situacao } }, conteudo);
+}
+
+const temValor = (v) => !(v === undefined || v === null || v === false || v === '' || (Array.isArray(v) && !v.length));
+// `dados` (textos já prontos ou Nodes): emitente {nome, documento, local}, assinatura {titulo, detalhe}, cliente {nome, documento, endereco},
+// substitui, servico, descricao, competencia (aaaa-mm-dd), local, obra, imovel, tributacao, cTribMun, cNbs, valor,
+// confira: ['competencia', 'valor', 'descricao', 'tributacao'] (nota clonada), simulacao, teste.
+// Cada dado leva data-campo com o nome acima: a tela acha e atualiza sem remontar a folha.
+export function folhaDaNota(dados = {}, situacao = 'rascunho', { titulo = 'Nota de serviço', quieto, rotulo, nivel = 'h2' } = {}) {
+  const depois = DEPOIS_DO_ENVIO.has(situacao);
+  const demo = emDemonstracao();
+  const simulacao = !!dados.simulacao || situacao === 'simulacao' || (situacao === 'emitida' && demo);
+  // Antes do envio vale o ambiente da empresa aberta (app.js escreve data-ambiente); depois, o que a própria nota diz.
+  const teste = !!dados.teste || (!depois && typeof document !== 'undefined' && document.documentElement?.dataset?.ambiente === 'producao_restrita');
+  const confira = new Set(dados.confira || []);
+  const campoNota = (nome, rot, conteudo, classe = '') => h('div', { class: `nota-campo ${classe}`.trim(), dataset: { campo: nome } },
+    h('dt', {}, rot, confira.has(nome) ? h('span', { class: 'etiqueta-confira' }, 'confira: nota clonada') : null),
+    h('dd', {}, temValor(conteudo) ? conteudo : '—'));
+  const opcional = (nome, rot, conteudo, classe) => (temValor(conteudo) ? campoNota(nome, rot, conteudo, classe) : null);
+  const sub = (t) => (temValor(t) ? h('span', { class: 'nota-sub' }, t) : null);
+
+  const em = dados.emitente || {};
+  const emitente = campoNota('emitente', 'Emitente (você)', em.nome ? [h('b', {}, em.nome), sub(em.documento), sub(em.local)] : null, 'nota-meia');
+  const assinatura = dados.assinatura ? campoNota('assinatura', 'Assinatura', [h('b', {}, dados.assinatura.titulo), sub(dados.assinatura.detalhe)], 'nota-meia') : null;
+  const c = dados.cliente;
+  const cliente = campoNota('cliente', 'Cliente (tomador)', c?.nome ? [h('b', { class: 'nota-cliente' }, c.nome), sub(c.documento), sub(c.endereco)] : null, depois ? 'nota-p-cliente' : 'nota-larga');
+  const competencia = campoNota('competencia', 'Competência', dados.competencia ? h('b', {}, data(dados.competencia)) : null, depois ? 'nota-p-comp' : 'nota-meia');
+  const corpo = [
+    opcional('substitui', 'Substitui', dados.substitui, 'nota-larga'),
+    campoNota('servico', 'Serviço (lista nacional)', dados.servico, 'nota-meia'),
+    campoNota('descricao', 'Descrição na nota', dados.descricao ? h('span', { class: 'nota-texto' }, dados.descricao) : null, (dados.descricao || '').length > 140 ? 'nota-larga' : 'nota-meia'), // texto comprido usa a linha toda
+    depois ? null : competencia,
+    campoNota('local', 'Local da prestação', dados.local, 'nota-meia'),
+    opcional('obra', 'Obra', dados.obra, 'nota-larga'),
+    opcional('imovel', 'Imóvel (IBS/CBS)', dados.imovel, 'nota-larga'),
+    campoNota('tributacao', 'Tributação', dados.tributacao, 'nota-larga'),
+    opcional('cTribMun', 'Código municipal', dados.cTribMun, 'nota-meia'),
+    opcional('cNbs', 'Código NBS', dados.cNbs, 'nota-meia'),
+  ];
+  const valor = campoNota('valor', 'Valor do serviço', temValor(dados.valor) ? moeda(dados.valor) : null, 'nota-valor');
+  const carimbo = h('div', { class: 'nota-campo nota-carimbo', dataset: { campo: 'carimbo' } }, h('dt', { class: 'visualmente-oculto' }, 'Carimbo'),
+    h('dd', {}, lugarDoCarimbo(situacao, { simulacao, teste })));
+  const faixa = simulacao || (!depois && demo) ? h('p', { class: 'nota-faixa' }, 'SIMULAÇÃO: esta nota não vale como nota fiscal')
+    : teste ? h('p', { class: 'nota-faixa' }, 'AMBIENTE DE TESTES: nota sem validade jurídica') : null;
+  const id = `nota${++seq}`;
+  const selo = situacao === 'emitida' && (simulacao || teste) ? seloSituacao(simulacao ? 'simulacao' : 'teste', rotulo)
+    : situacao === 'enviando' ? seloSituacao('enviando', rotulo) : seloSituacao(situacao, rotulo || (situacao === 'pendente' ? 'Pendente de confirmação' : undefined));
+  const cab = h('header', { class: `nota-cab${depois ? ' nota-claro' : ''}` }, h(nivel, { id }, titulo), quieto ? h('p', {}, quieto) : null, selo);
+  return h('article', { class: `nota nota-${situacao}${depois ? ' nota-resultado' : ''}`, 'aria-labelledby': id }, faixa, cab,
+    depois
+      ? [h('dl', { class: 'nota-resumo nota-claro' }, cliente, competencia, valor, carimbo),
+        h('div', { class: 'nota-picote nota-divisa' }),
+        h('dl', { class: 'nota-campos' }, emitente, assinatura, corpo)]
+      : [h('dl', { class: 'nota-campos' }, emitente, assinatura, cliente, corpo),
+        h('div', { class: 'nota-picote nota-divisa' }),
+        h('dl', { class: 'nota-pe nota-claro' }, valor, carimbo)]);
+}
+
+// ----- tabela de trabalho ordenável -----
+// colunas: [{ id: 'cliente', rotulo: 'Cliente', ordenar: true }] → classe col-<id> (cliente, desc, num, data, sit, valor).
+// linhas: [{ href | onclick, classe: 'linha-pendente', celulas: { cliente: texto|Node, valor: { conteudo, ordem: 1200.5 } } }]
+// grupos (em vez de linhas): [{ titulo, extra, linhas }]. A ordem de chegada é a da tela até a pessoa tocar num cabeçalho.
+export function tabela({ legenda, colunas, linhas = [], grupos, cartoes = true, classe = '' }) {
+  const celula = (l, col, i) => {
+    const v = l.celulas?.[col.id];
+    const par = v && typeof v === 'object' && !(v instanceof Node) && !Array.isArray(v);
+    let conteudo = par ? v.conteudo : v;
+    const ordem = par ? v.ordem : undefined;
+    if (i === 0 && (l.href || l.onclick)) conteudo = l.href ? h('a', { class: 'abre', href: l.href, onclick: l.onclick }, conteudo) : h('button', { class: 'abre', type: 'button', onclick: l.onclick }, conteudo);
+    return h('td', { class: `col-${col.id}`, 'data-v': ordem === undefined || ordem === null ? null : String(ordem) }, conteudo);
+  };
+  const linha = (l) => h('tr', { class: l.classe, dataset: { linha: '1' } }, colunas.map((col, i) => celula(l, col, i)));
+  const corpo = (g) => h('tbody', {}, g.titulo ? h('tr', { class: 'grupo' }, h('th', { colspan: String(colunas.length), scope: 'rowgroup' }, h('b', {}, g.titulo), g.extra)) : null, g.linhas.map(linha));
+  const t = h('table', { class: `tabela${cartoes ? ' cartoes' : ''} ${classe}`.trim() },
+    legenda ? h('caption', { class: 'visualmente-oculto' }, legenda) : null,
+    h('thead', {}, h('tr', {}, colunas.map((col) => h('th', { class: `col-${col.id}`, scope: 'col' },
+      col.ordenar ? h('button', { class: 'ordenar', type: 'button', onclick: (e) => ordenar(t, e.currentTarget.closest('th')) }, col.rotulo) : col.rotulo)))),
+    (grupos || [{ linhas }]).map(corpo));
+  return t;
+}
+function ordenar(t, th) {
+  const k = th.cellIndex;
+  const sobe = th.getAttribute('aria-sort') !== 'ascending';
+  for (const x of t.querySelectorAll('th[aria-sort]')) x.removeAttribute('aria-sort');
+  th.setAttribute('aria-sort', sobe ? 'ascending' : 'descending');
+  const chave = (tr) => tr.cells[k].dataset.v ?? tr.cells[k].textContent.trim();
+  const comparar = (a, b) => {
+    const x = chave(a); const y = chave(b);
+    return x !== '' && y !== '' && Number.isFinite(Number(x)) && Number.isFinite(Number(y)) ? Number(x) - Number(y) : x.localeCompare(y, 'pt-BR', { numeric: true });
+  };
+  for (const corpo of t.tBodies) corpo.append(...[...corpo.querySelectorAll('tr[data-linha]')].sort((a, b) => (sobe ? 1 : -1) * comparar(a, b)));
+}
+
+// ----- fila do que está parado -----
+// itens: [{ situacao, rotulo, quem, motivo, detalhe, acao: { texto, href | onclick } }] ou, para vários nomes numa linha,
+// { situacao, grupo: [{ nome, conta, href | onclick }] }. `curta`: sem a coluna da empresa (conta com uma só).
+export function filaPendencias(itens, { curta = false } = {}) {
+  const ligar = (a, filhos, classe) => (a.href ? h('a', { class: classe, href: a.href, onclick: a.onclick }, filhos) : h('button', { class: classe, type: 'button', onclick: a.onclick }, filhos));
+  return h('ul', { class: `fila${curta ? ' fila-curta' : ''}` }, itens.map((i) => (i.grupo
+    ? h('li', { class: 'fila-item fila-grupo' }, seloSituacao(i.situacao, i.rotulo),
+      h('ul', {}, i.grupo.map((g) => h('li', {}, ligar(g, [g.nome, g.conta ? h('span', { class: 'fila-conta' }, String(g.conta)) : null])))))
+    : h('li', { class: `fila-item fila-${i.situacao}` }, seloSituacao(i.situacao, i.rotulo),
+      curta || !i.quem ? null : h('b', { class: 'fila-quem' }, i.quem),
+      h('div', { class: 'fila-motivo' }, i.motivo, i.detalhe ? h('span', {}, i.detalhe) : null),
+      i.acao ? ligar(i.acao, i.acao.texto, 'btn') : null))));
+}
+
+// Etiqueta do que está parado, na abertura: etiquetaParado('pendente', '1 nota espera a Receita: não emita de novo', '#/notas?situacao=pendente').
+export function etiquetaParado(situacao, texto, href) {
+  return typeof href === 'string'
+    ? h('a', { class: `parado parado-${situacao}`, href }, desenhoSituacao(situacao), texto)
+    : h('button', { class: `parado parado-${situacao}`, type: 'button', onclick: href }, desenhoSituacao(situacao), texto);
+}
+
+// Diálogo modal: título, corpo e rodapé; Esc, o × e o toque fora fecham e o foco volta a quem abriu.
+// `baixo`: folha que sobe do pé da tela (o "Mais" do celular).
+export function dialogo({ titulo, conteudo, rodape, baixo = false, classe = '' }) {
+  const id = `dlg${++seq}`;
+  const d = h('dialog', { class: `dialogo${baixo ? ' dialogo-baixo' : ''} ${classe}`.trim(), 'aria-labelledby': id },
+    h('header', {}, h('h2', { id }, titulo), h('button', { class: 'btn-icone', type: 'button', 'aria-label': 'Fechar', onclick: () => d.close() }, icone('M6 6l12 12M18 6L6 18'))),
+    h('div', { class: 'dialogo-corpo' }, conteudo),
+    rodape ? h('footer', {}, rodape) : null);
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  // "Voltar" do navegador ou do aparelho leva a outra tela: o diálogo não pode ficar sobre ela (um "Enviar agora"
+  // ainda enviaria). O redesenho da mesma tela (hashchange criado pelo app) não mexe nele.
+  const aoNavegar = (e) => { if (e.isTrusted) d.close(); };
+  window.addEventListener('hashchange', aoNavegar);
+  d.addEventListener('close', () => { window.removeEventListener('hashchange', aoNavegar); d.remove(); });
+  document.body.append(d);
+  d.showModal();
+  return d;
 }
 
 // Planilha em CSV para o contador: ponto e vírgula e vírgula decimal, como as planilhas em português esperam.

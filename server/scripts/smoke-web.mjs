@@ -92,6 +92,13 @@ try {
   const servico = (await post('/api/servicos', { apelido: 'Teste', cTribNac: '010101', descricao: 'Serviço de teste', valorPadrao: '150,00' })).servico;
   const nota = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id } })).nota;
   await page.goto(`${base}/#/nota/${nota.id}/revisao`);
+  // No celular, "Emitir nota" só liga depois que a nota inteira passou pela tela: desligado, ele diz o que falta ver e
+  // leva até lá (também pelo teclado). Ligado, um toque repetido logo em seguida não emite.
+  const emitir = page.locator('.revisao-emitir');
+  await page.getByRole('button', { name: /^Falta ver: / }).waitFor();
+  assert.equal(await emitir.getAttribute('aria-disabled'), 'true');
+  for (let i = 0; i < 20 && await emitir.getAttribute('aria-disabled') === 'true'; i++) { await emitir.press('Enter'); await page.waitForTimeout(400); }
+  await page.waitForTimeout(1000);
   await page.getByRole('button', { name: 'Emitir nota', exact: true }).click();
   await page.getByRole('heading', { name: 'Emitida (simulação)', exact: true }).waitFor();
   // Enviar ao cliente em um toque: WhatsApp (mensagem curta e PDF) ou e-mail.
@@ -103,24 +110,62 @@ try {
   const xml = await ctx.request.get(`${base}/api/notas/${nota.id}/xml`);
   assert.equal(xml.status(), 200);
   assert.match(await xml.text(), /<NFSe/);
-  // Início: primeiro as ações e as notas recentes; o resumo (por competência) e o limite do MEI ficam num cartão recolhível.
+  // Perfil lento: a nota confirmada aparece sem esperar por ele, e o emitente entra quando ele chega.
+  await page.route(/\/api\/perfil\?leve=1/, async (r) => { await new Promise((ok) => { setTimeout(ok, 4000); }); await r.continue(); });
+  await page.goto(`${base}/#/notas/${nota.id}`);
+  await page.locator('.nota [data-campo="valor"]').waitFor({ timeout: 3000 });
+  assert.equal(await page.locator('.nota [data-campo="emitente"]').count(), 0);
+  await page.locator('.nota [data-campo="emitente"]').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
+  await page.unroute(/\/api\/perfil\?leve=1/);
+  // Confirmação do e-mail aberta e a pessoa volta: o diálogo fecha e nada é enviado.
+  const rotaEmail = `**/api/notas/${nota.id}/email`;
+  let emailsEnviados = 0;
+  await page.route(rotaEmail, async (r) => {
+    if (r.request().method() === 'POST') { emailsEnviados++; return r.abort(); }
+    const resposta = await r.fetch();
+    return r.fulfill({ response: resposta, json: { ...(await resposta.json()), config: { configurado: true, remetenteEmail: 'teste@example.invalid', copiaParaMim: false }, remetente: { nome: 'Teste', email: 'teste@example.invalid', responderPara: 'teste@example.invalid' } } });
+  });
+  await page.goto(`${base}/#/notas/${nota.id}/email`);
+  await page.locator('#conteudo input[type=email]').first().fill('cliente@example.invalid');
+  await page.getByRole('button', { name: 'Enviar e-mail', exact: true }).click();
+  await page.getByRole('button', { name: 'Enviar agora' }).waitFor();
+  await page.goBack();
+  await page.getByRole('button', { name: 'Enviar agora' }).waitFor({ state: 'detached' });
+  assert.equal(emailsEnviados, 0);
+  await page.unroute(rotaEmail);
+  // Nota clonada: o botão desligado diz o que falta, sem esconder valor e empresa; a folha leva a faixa de simulação.
+  const clone = (await post(`/api/notas/${nota.id}/clonar`, {})).nota;
+  await page.goto(`${base}/#/nota/${clone.id}/revisao`);
+  await page.getByText('competência, valor, descrição e tributação (nota clonada).').waitFor();
+  await page.getByText('Falta conferir 4 campos.').waitFor();
+  await page.getByText('Você vai emitir').waitFor();
+  assert.equal(await page.locator('.revisao-emitir').isDisabled(), true);
+  assert.match(await page.locator('.nota-faixa').textContent(), /SIMULAÇÃO/);
+  // Descrição mais alta que a tela: saltar do começo ao fim não conta como ter visto o meio.
+  const longa = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id, descricao: 'Serviço prestado no período. '.repeat(34) } })).nota;
+  await page.goto(`${base}/#/nota/${longa.id}/revisao`);
+  await page.getByRole('button', { name: /^Falta ver: / }).waitFor();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(500);
+  assert.match(await page.locator('.revisao-emitir').textContent(), /^Falta ver: .*descrição/);
+  for (let i = 0; i < 30 && await page.locator('.revisao-emitir').getAttribute('aria-disabled') === 'true'; i++) { await page.locator('.revisao-emitir').press('Enter'); await page.waitForTimeout(300); }
+  await page.getByRole('button', { name: 'Emitir nota', exact: true }).waitFor();
+  for (const rascunho of [clone, longa]) assert.equal((await ctx.request.delete(`${base}/api/notas/${rascunho.id}`, { headers: { 'X-NotaVez': '1' } })).status(), 200);
+  // Início: o que está parado, clonar e as notas recentes; o que foi emitido (por competência) e o limite do MEI ficam à vista.
   await page.goto(`${base}/#/`);
   await page.getByRole('heading', { name: 'Notas recentes' }).waitFor();
-  assert.equal(await page.getByText('Limite anual do MEI').first().isVisible(), false, 'resumo recolhido por padrão');
-  await page.getByText('Resumo das notas emitidas').click();
+  await page.getByText('Nenhuma nota pendente ou rejeitada nesta empresa.').or(page.locator('.parados')).first().waitFor({ state: 'attached' });
   await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByText('Notas de teste, sem validade').waitFor();
-  // A escolha de deixar aberto fica guardada neste aparelho (gravada no evento "toggle", que vem logo depois do toque).
-  await page.waitForFunction(() => localStorage.getItem('notavez:inicio:resumo-aberto') === '1');
-  await page.reload();
-  await page.getByText('Limite anual do MEI').first().waitFor();
   await page.getByRole('link', { name: /150,00 em 1 nota emitida/ }).click();
   // A barra do mês abre as emitidas daquela competência; a lista vem agrupada por mês, com o total.
   await page.getByText('Emitidas no mês:').waitFor();
   await page.getByText(/150,00 em 1 emitida/).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Emitidas', exact: true }).getAttribute('aria-pressed'), 'true');
   // Exportar CSV: a lista mostrada, em formato de planilha em português.
-  const [baixado] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar CSV' }).click()]);
+  // No celular, exportar, baixar em lote e buscar na Receita ficam em "Mais ações".
+  const maisAcoes = async (nome) => { await page.getByRole('button', { name: 'Mais ações' }).click(); await page.getByRole('button', { name: nome }).click(); };
+  const [baixado] = await Promise.all([page.waitForEvent('download'), maisAcoes('Exportar CSV')]);
   const csv = await readFile(await baixado.path(), 'utf8');
   assert.match(csv, /^\uFEFF"Competência";"Número da NFS-e";"Cliente";"Situação";"Valor \(R\$\)";"Chave de acesso";"Ambiente"\r\n/);
   assert.match(csv, /"Cliente fictício";"Emitida";"150,00";"\d{50}";"Testes"\r\n$/);
@@ -191,7 +236,7 @@ try {
   assert.equal(await campoValor.inputValue(), '150,00', 'sem valor digitado, entra o de costume do serviço');
   await campoValor.fill('');
   await campoValor.pressSequentially('1.300', { delay: 60 });
-  await page.getByText('R$ 1.300,00').waitFor();
+  await page.locator('.formulario').getByText('R$ 1.300,00').waitFor();
   await page.getByRole('button', { name: 'Teste', exact: true }).click(); // tocar de novo no serviço não troca o valor digitado
   assert.equal(await campoValor.inputValue(), '1.300');
   const idValor = page.url().split('/nota/')[1];
@@ -231,6 +276,8 @@ try {
 
   // Segunda empresa (Lucro Presumido): dados do outro CNPJ, ambiente próprio.
   await page.goto(`${base}/#/empresas`);
+  // No celular as ações menos usadas da lista ficam em "Mais ações".
+  await page.getByText('Mais ações').click();
   await page.getByRole('link', { name: 'Adicionar empresa' }).click();
   await page.getByLabel('CNPJ da empresa').fill('11444777000161');
   await page.getByText('Dados encontrados na Receita').waitFor();
@@ -259,7 +306,9 @@ try {
   assert.equal(draftsSegunda.length, 0, 'rascunhos ficam no ambiente da empresa');
   await page.goto(`${base}/#/empresas`);
   await page.getByText('2 de 2 empresas').waitFor();
-  await page.getByRole('button', { name: /EMPRESA FICTICIA SMOKE MEI/ }).click();
+  // A linha inteira abre a empresa, não só o nome: toque na coluna do CNPJ.
+  const colunaCnpj = await page.locator('#conteudo tr', { hasText: 'EMPRESA FICTICIA SMOKE MEI' }).locator('.col-doc').boundingBox();
+  await page.mouse.click(colunaCnpj.x + colunaCnpj.width / 2, colunaCnpj.y + colunaCnpj.height / 2);
   await page.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
   await page.getByRole('link', { name: 'Nova nota', exact: true }).first().waitFor();
   const draftsPrimeira = await page.evaluate(async () => (await import('/js/store.js')).rascunhosLocais());
@@ -271,11 +320,11 @@ try {
   // Nota emitida FORA do app (no portal): a busca na Receita traz a nota para "Notas" e, depois, o cancelamento dela.
   const fora = sefin.adicionarTomada({ prestador: '11222333000181', tomador: '11444777000161', valor: '820.00', descricao: 'Emitida no portal' });
   await page.goto(`${base}/#/notas`);
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).click();
+  await maisAcoes('Buscar na Receita agora');
   await page.getByText(/1 nota emitida fora do app entrou em Notas/).waitFor();
   await page.locator('.linha-nota', { hasText: '820,00' }).getByText('Emitida (fora do app)').waitFor();
   sefin.cancelarTomada(fora.chave);
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).click();
+  await maisAcoes('Buscar na Receita agora');
   await page.locator('.linha-nota', { hasText: '820,00' }).getByText('Cancelada').waitFor();
   await page.locator('.linha-nota', { hasText: '820,00' }).click();
   await page.getByRole('heading', { name: 'Cancelada', exact: true }).waitFor();
@@ -285,7 +334,7 @@ try {
   assert.match(notaDaMei, /#\/notas\/[\w-]+$/);
   const mesAtual = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
   await page.goto(`${base}/#/notas?situacao=emitida&mes=${mesAtual}`);
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.getByRole('button', { name: 'Mais ações' }).waitFor();
   await page.locator('#empresa-ativa').click();
   const troca = page.getByRole('dialog', { name: 'Trocar de empresa' });
   await troca.waitFor();
@@ -301,7 +350,7 @@ try {
   await page.evaluate(() => history.back());
   await page.getByText('Aquela tela era de outra empresa.', { exact: false }).waitFor();
   await page.waitForFunction(() => location.hash === '#/notas');
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.getByRole('button', { name: 'Mais ações' }).waitFor();
   // Só pelo teclado: Ctrl+K, seta e Enter. Duas trocas quase juntas: vale a última.
   await page.keyboard.press('Control+k');
   await troca.waitFor();
@@ -324,6 +373,40 @@ try {
   await aba2.reload();
   await aba2.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
   await aba2.close();
+  // Troca de empresa com o resumo demorando: nada da empresa anterior fica na parede enquanto a resposta não chega.
+  await page.goto(`${base}/#/`);
+  await page.waitForFunction(() => document.getElementById('titulo').textContent === 'CONSULTORIA FICTICIA LTDA');
+  await page.route('**/api/inicio', async (r) => { await new Promise((ok) => { setTimeout(ok, 2000); }); await r.continue(); });
+  await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id); }, ids['EMPRESA FICTICIA SMOKE MEI']);
+  await page.locator('#empresa-ativa').getByText('EMPRESA FICTICIA SMOKE MEI').waitFor();
+  assert.doesNotMatch(await page.locator('#abertura').textContent(), /CONSULTORIA/, 'a abertura não guarda dados da outra empresa');
+  assert.doesNotMatch(await page.title(), /CONSULTORIA/);
+  await page.getByRole('heading', { name: 'Notas recentes' }).waitFor();
+  await page.unroute('**/api/inicio');
+  await page.goto(`${base}/#/notas`); // as notas da MEI: há emitida e cancelada
+  await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  // Impresso: o menu sai, mas a folha diz de qual empresa é.
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.locator('#empresa-ativa .ctx-nome').isVisible(), true, 'o nome da empresa sai no papel');
+  assert.equal(await page.locator('#abas').isVisible(), false);
+  await page.emulateMedia({ media: 'screen' });
+  // No celular a barra de baixo vem depois do conteúdo (Tab e leitor de tela).
+  assert.equal(await page.evaluate(() => document.getElementById('abas').previousElementSibling?.id), 'conteudo');
+  // Demonstração que só se descobre depois da tela desenhada: nada fica com a tinta azul de nota emitida.
+  await page.route('**/api/saude', async (r) => { await new Promise((ok) => { setTimeout(ok, 2500); }); await r.fulfill({ json: { ok: true, demo: true } }); });
+  await page.evaluate(() => localStorage.removeItem('nss-demo'));
+  await page.reload();
+  await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.demo), '', 'ainda não se sabe se é demonstração');
+  await page.locator('#faixa-demo:visible').waitFor();
+  assert.equal(await page.locator('.selo-emitida, .situacao.s-emitida').count(), 0, 'o selo azul não sobra depois da faixa');
+  await page.unroute('**/api/saude');
+  await page.evaluate(() => localStorage.removeItem('nss-demo'));
+  await page.reload();
+  await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
+  // Volta para onde o roteiro estava.
+  await page.evaluate(async (id) => { await (await import('/js/app.js')).entrarNaEmpresa(id, '/'); }, ids['CONSULTORIA FICTICIA LTDA']);
+  await page.locator('#empresa-ativa').getByText('CONSULTORIA FICTICIA LTDA').waitFor();
   // Retenção digitada na tela chega ao rascunho (e à nota): INSS calculado, IRRF digitado com ponto de milhar.
   await page.goto(`${base}/#/nova`); await page.getByLabel(/^Valor do serviço/).fill('10.000,00');
   await page.getByText('Retenções federais').first().click();
@@ -345,7 +428,7 @@ try {
   await page.getByLabel(/^IRRF retido/).fill('1.150,00');
   await page.getByText('Não entendi este valor.').waitFor({ state: 'hidden' });
   // Fechar o painel no meio da troca cancela a troca; uma busca que termina por trás não o fecha.
-  await page.goto(`${base}/#/notas`); await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.goto(`${base}/#/notas`); await page.getByRole('button', { name: 'Mais ações' }).waitFor();
   await page.route('**/api/conta?empresa=*', async (r) => { await new Promise((ok) => { setTimeout(ok, 900); }); await r.continue(); });
   await page.keyboard.press('Control+k'); await troca.waitFor();
   await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
@@ -400,6 +483,7 @@ try {
   await page.goto(`${base}/#/empresas`);
   // A lista de empresas começa pelo certificado do escritório, com quantas empresas o usam.
   await page.getByRole('link', { name: /Certificado do escritório \(procuração\).*1 de 2 empresas por procuração/ }).waitFor();
+  await page.getByText('Mais ações').click();
   await page.getByRole('button', { name: 'Buscar notas de todas na Receita' }).click();
   await page.getByText(/Última busca em todas as empresas/).waitFor();
   // Procuração em várias empresas de uma vez, na tela do certificado do escritório.
@@ -420,7 +504,8 @@ try {
 
   // Conectado no aparelho: a saída fica à vista no Início e volta à tela de usuário e senha.
   await page.goto(`${base}/#/`);
-  await page.getByText('Conectado como 529.982.247-25').waitFor();
+  // A moldura também diz quem está conectado (escondido no celular, fica no "Mais"): vale o que está à vista.
+  await page.getByText('Conectado como 529.982.247-25').filter({ visible: true }).first().waitFor();
   await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
   await page.getByLabel('CPF, CNPJ ou e-mail').waitFor();
   // Esqueci a senha: troca com o código de recuperação (sem e-mail) e recebe um código novo.

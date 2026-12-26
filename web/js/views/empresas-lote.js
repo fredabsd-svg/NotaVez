@@ -1,7 +1,7 @@
 // Cadastro de empresas em lote (escritórios): cole os CNPJs ou envie a planilha; o app consulta cada um
 // na base pública do CNPJ, sugere o regime (MEI, Simples, Presumido ou Real), a IA da conta revisa cada
 // empresa e só então as escolhidas são salvas.
-import { h, campo, aviso, icone, ICONES, plural } from '../ui.js';
+import { h, campo, aviso, icone, ICONES, plural, folha } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { carregarConta, estado } from '../app.js';
 
@@ -77,12 +77,17 @@ export async function tela() {
   oferecerProcuracao();
   const erroPasso1 = h('p', { class: 'erro-campo', role: 'alert', hidden: true });
   const consultar = h('button', { class: 'btn btn-primario', type: 'submit' }, icone(ICONES.busca), 'Consultar CNPJs');
-  const passo1 = h('form', { class: 'cartao lote-entrada', novalidate: true },
-    h('h2', { class: 'lote-titulo' }, '1. Informe as empresas'),
-    cLista,
-    h('div', { class: 'lote-arquivo' }, botaoArquivo, entradaArquivo, chipArquivo),
-    h('p', { class: 'suave' }, 'Na planilha, o app procura a coluna CNPJ e, se houver, Regime (MEI, Simples, Presumido ou Real), Inscrição municipal, E-mail e Razão social. Até 300 empresas por vez.'),
-    caixaProcuracao, erroPasso1, consultar);
+  // Depois da consulta, o passo 1 se recolhe numa linha: a conferência fica no alto.
+  const mudarLista = h('button', { class: 'link lote-mudar', type: 'button', hidden: true, onclick: () => { recolher(false); cLista.entrada.focus(); } }, 'Mudar a lista');
+  const passo1 = h('form', { class: 'folha lote-entrada', novalidate: true },
+    h('header', { class: 'folha-cab' }, h('h2', {}, '1. Informe as empresas'), mudarLista),
+    h('div', { class: 'folha-corpo' },
+      h('p', { class: 'quieto' }, 'Para escritórios: informe vários CNPJs de uma vez. O app busca razão social, município, atividade e enquadramento (MEI, Simples, Presumido ou Real) na base pública da Receita, a IA confere cada empresa e você salva só as que aprovar.'),
+      cLista,
+      h('div', { class: 'lote-arquivo' }, botaoArquivo, entradaArquivo, chipArquivo),
+      h('p', { class: 'suave' }, 'Na planilha, o app procura a coluna CNPJ e, se houver, Regime (MEI, Simples, Presumido ou Real), Inscrição municipal, E-mail e Razão social. Até 300 empresas por vez.'),
+      caixaProcuracao, erroPasso1, consultar));
+  function recolher(sim) { passo1.classList.toggle('recolhida', sim); mudarLista.hidden = !sim; }
   // Arrastar a planilha para o cartão também funciona.
   passo1.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); passo1.classList.add('arrastando'); } });
   passo1.addEventListener('dragleave', () => passo1.classList.remove('arrastando'));
@@ -95,12 +100,15 @@ export async function tela() {
   let ultimaRevisao = null;  // contagem da última revisão, para o resumo perto dos botões
   let soAtencao = false;     // lista mostra só as empresas que precisam de atenção
   let avisosPadrao = {};
-  const resumo = h('p', { class: 'suave', role: 'status', 'aria-live': 'polite' });
+  const resumo = h('p', { class: 'quieto', role: 'status', 'aria-live': 'polite' });
   const barra = h('progress', { max: 1, value: 0, hidden: true });
   const lista = h('ul', { class: 'lista lote-lista' });
   const acoes = h('div', { class: 'lote-acoes-finais' });
-  const passo2 = h('section', { hidden: true, 'aria-label': 'Conferência das empresas' }, h('h2', { class: 'lote-titulo' }, '2. Confira e revise'), resumo, barra, lista, acoes);
-  const passo3 = h('section', { class: 'cartao', hidden: true, 'aria-live': 'polite' });
+  const passo2 = h('section', { class: 'folha lote-conferencia', hidden: true, 'aria-label': 'Conferência das empresas' },
+    h('header', { class: 'folha-cab' }, h('h2', {}, '2. Confira e revise'), resumo), barra,
+    h('div', { class: 'lote-colunas', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'Empresa'), h('span', {}, 'Regime'), h('span', {}, 'Situação')),
+    lista, acoes);
+  const passo3 = h('section', { class: 'folha lote-pronto', hidden: true, 'aria-live': 'polite' });
 
   const incluivel = (it) => it.preparada && ['pronta', 'revisar'].includes(it.preparada.situacao) && it.situacao !== 'salva';
   const escolhidas = () => itens.filter((it) => incluivel(it) && it.incluir && it.regime);
@@ -310,13 +318,12 @@ export async function tela() {
       await carregarConta({ permitirOffline: false }).catch(() => {});
       if (!falhas.length) guardado = null; // salvo: a próxima visita começa do zero
       passo3.hidden = false;
-      passo3.replaceChildren(...[
-        h('h2', { class: 'lote-titulo' }, '3. Pronto'),
+      passo3.replaceChildren(h('header', { class: 'folha-cab' }, h('h2', {}, '3. Pronto')), h('div', { class: 'folha-corpo' }, ...[
         h('p', {}, h('strong', {}, `${plural(r.criadas, 'empresa cadastrada', 'empresas cadastradas')}`), porProcuracao?.checked ? ', já por procuração.' : '. Envie o certificado A1 de cada uma para emitir e buscar notas.'),
         falhas.length ? h('div', { class: 'cartao cartao-alerta' }, h('strong', {}, `${plural(falhas.length, 'empresa não foi salva', 'empresas não foram salvas')}:`),
           h('ul', {}, falhas.map((f) => h('li', {}, `${f.cnpj}: ${f.erro}`)))) : null,
         h('p', { class: 'suave' }, 'Os parâmetros fiscais entraram com os padrões do regime: confira cada empresa em Dados da empresa (percentual de tributos, ISS do município).'),
-        h('a', { class: 'btn btn-primario', href: '#/empresas' }, 'Ver empresas')].filter(Boolean));
+        h('a', { class: 'btn btn-primario', href: '#/empresas' }, 'Ver empresas')].filter(Boolean)));
       passo3.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
       aviso(e.status === 0 ? 'Sem internet: tente de novo quando a conexão voltar.' : e.message, 8000);
@@ -340,6 +347,7 @@ export async function tela() {
       guardado = { usuarioId, node, retomar };
       passo2.hidden = false;
       passo3.hidden = true;
+      recolher(true);
       const extras = [r.invalidos?.length ? `${plural(r.invalidos.length, 'CNPJ inválido ignorado', 'CNPJs inválidos ignorados')} (${r.invalidos.slice(0, 3).join(', ')}${r.invalidos.length > 3 ? '…' : ''})` : null,
         r.repetidos ? plural(r.repetidos, 'repetido ignorado', 'repetidos ignorados') : null,
         r.excedente ? `${r.excedente} além do limite de ${r.maximo} ficaram de fora` : null].filter(Boolean);
@@ -361,8 +369,6 @@ export async function tela() {
     consultarFila();
   }
 
-  const node = h('div', { class: 'lote-empresas' },
-    h('p', {}, 'Para escritórios: informe vários CNPJs de uma vez. O app busca razão social, município, atividade e enquadramento (MEI, Simples, Presumido ou Real) na base pública da Receita, a IA confere cada empresa e você salva só as que aprovar.'),
-    passo1, passo2, passo3);
+  const node = h('div', { class: 'lote-empresas' }, passo1, passo2, passo3);
   return { ...TITULO, node };
 }

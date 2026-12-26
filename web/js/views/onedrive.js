@@ -1,6 +1,6 @@
 // Salvar no OneDrive: de hora em hora, os XML e PDF das notas de todas as empresas da conta vão para o OneDrive,
 // separados por empresa, tipo de nota e mês.
-import { h, campo, aviso, dataHora, plural, recarregarTela } from '../ui.js';
+import { h, anexar, campo, aviso, dataHora, plural, recarregarTela, folha } from '../ui.js';
 import { api } from '../api.js';
 
 const ERROS_CONEXAO = {
@@ -21,8 +21,7 @@ export async function tela(_, query) {
   const raiz = e.pastaRaiz || 'Nota Sem Stress';
   const estrutura = h('pre', { class: 'arvore-pastas', 'aria-label': 'Estrutura das pastas no OneDrive' },
     `${raiz}/\n  EMPRESA LTDA - 11222333000181/\n    ${e.pastas.nfe_entrada}/2026-12/\n    ${e.pastas.nfe_saida}/2026-12/\n    ${e.pastas.nfse_prestada}/2026-12/\n    ${e.pastas.nfse_tomada}/2026-12/`);
-  const explicacao = h('section', { class: 'cartao' },
-    h('h2', { style: 'margin-top:0' }, 'Salvar no OneDrive'),
+  const explicacao = h('div', { class: 'folha-corpo' },
     h('p', {}, 'De hora em hora, o app copia para o seu OneDrive o XML e o PDF de cada nota nova de todas as empresas desta conta: uma pasta por empresa, uma por tipo de nota e uma por mês.'),
     estrutura,
     h('p', { class: 'suave' }, 'Em cada pasta do mês ficam o XML e o PDF de cada nota (DANFSe na NFS-e; DANFE na NF-e completa).'),
@@ -31,10 +30,16 @@ export async function tela(_, query) {
       h('li', {}, 'Mês: competência da NFS-e ou data de emissão da NF-e. NFS-e cancelada depois é copiada de novo, com a marca CANCELADA no PDF. NF-e de entrada cancelada pelo fornecedor ganha um arquivo com CANCELADA no nome.'),
       h('li', {}, 'Copiar de novo substitui o mesmo arquivo: nada fica duplicado. O app só grava nesta pasta; não lê nem apaga nada do seu OneDrive.'),
       h('li', {}, `"${e.pastas.nfe_saida}" começa a ser preenchida quando a emissão de NF-e estiver no app.`)));
+  const comoFunciona = () => folha({ titulo: 'O que é copiado' }, explicacao);
+  // O estado atual primeiro, numa folha; o que é copiado, ao lado.
+  const tela2 = (...filhos) => anexar(h('div', { class: 'colunas colunas-leitura' }), anexar(h('div', { class: 'coluna' }), daTela, erroConexao, ...filhos));
 
+  const passos = () => h('ol', { class: 'passos-numerados' },
+    h('li', {}, 'Entre com a conta Microsoft do escritório.'), h('li', {}, 'Aceite a permissão de gravar arquivos.'), h('li', {}, 'A cópia acontece sozinha, de hora em hora.'));
+  const comExplicacao = (node) => { node.append(h('div', { class: 'coluna' }, comoFunciona())); return node; };
   if (!e.disponivel) {
-    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, daTela, erroConexao, explicacao,
-      h('p', { class: 'cartao cartao-alerta' }, 'O botão ainda não foi ativado neste servidor. É o mesmo cadastro do app na Microsoft usado no "Entrar com a Microsoft" do e-mail das notas (passo a passo no guia "Entrar com Google e Microsoft").')) };
+    return { titulo: 'OneDrive', voltar: true, node: comExplicacao(tela2(folha({ titulo: 'Salvar no OneDrive' }, h('div', { class: 'folha-corpo' },
+      h('p', { class: 'cartao cartao-alerta' }, 'O botão ainda não foi ativado neste servidor. É o mesmo cadastro do app na Microsoft usado no "Entrar com a Microsoft" do e-mail das notas (passo a passo no guia "Entrar com Google e Microsoft").'))))) };
   }
 
   const conectar = h('button', { class: 'btn btn-primario', type: 'button', onclick: async () => {
@@ -43,8 +48,8 @@ export async function tela(_, query) {
   } }, e.conectado ? 'Conectar de novo' : 'Conectar o OneDrive');
 
   if (!e.conectado) {
-    return { titulo: 'OneDrive', voltar: true, node: h('div', { class: 'form-estreito' }, daTela, erroConexao, explicacao,
-      h('section', { class: 'cartao' }, h('p', {}, 'Entre com a conta Microsoft do escritório (pessoal ou Microsoft 365) e aceite a permissão de gravar arquivos.'), conectar)) };
+    return { titulo: 'OneDrive', voltar: true, node: comExplicacao(tela2(folha({ titulo: 'Salvar no OneDrive' }, h('div', { class: 'folha-corpo' },
+      passos(), h('p', {}, 'Entre com a conta Microsoft do escritório (pessoal ou Microsoft 365) e aceite a permissão de gravar arquivos.'), conectar)))) };
   }
 
   const ativo = h('input', { type: 'checkbox', id: 'od-ativo', checked: e.ativo, onchange: async (ev) => {
@@ -72,17 +77,19 @@ export async function tela(_, query) {
 
   return {
     titulo: 'OneDrive', voltar: true,
-    node: h('div', { class: 'form-estreito' }, daTela, erroConexao,
-      h('section', { class: 'cartao cartao-ok' },
-        h('p', { style: 'margin-top:0' }, h('strong', {}, 'Conectado: '), e.nome ? `${e.nome} (${e.conta})` : e.conta),
-        h('p', { class: 'suave' }, e.ultimaExportacaoEm ? `Última cópia: ${dataHora(e.ultimaExportacaoEm)} · ${plural(total, 'arquivo copiado', 'arquivos copiados')} até agora.` : 'A primeira cópia acontece na próxima rodada de hora em hora.'),
-        h('ul', { class: 'suave' }, Object.entries(e.pastas).map(([k, nome]) => h('li', {}, `${nome}: ${plural(Number(t[k] || 0), 'arquivo', 'arquivos')}`)))),
-      e.ultimoErro ? h('div', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'Última cópia com problema: '), e.ultimoErro,
-        /[Cc]onecte de novo/.test(e.ultimoErro) ? h('div', {}, conectar) : null) : null,
-      e.aguardando ? h('p', { class: 'cartao cartao-alerta', role: 'status' }, `${plural(e.aguardando, 'arquivo ainda não foi copiado', 'arquivos ainda não foram copiados')} por causa de falhas (por exemplo, DANFE indisponível na ACBr). O app tenta de novo sozinho, no máximo uma vez por dia para cada um.`) : null,
-      h('label', { class: 'caixa cartao', for: 'od-ativo' }, ativo, h('span', {}, h('strong', {}, 'Copiar de hora em hora'), h('span', { class: 'ajuda' }, 'Desmarque para pausar sem desconectar.'))),
-      enviar,
-      h('details', {}, h('summary', {}, 'Estrutura e pasta principal'), explicacao, pasta, salvarPasta),
-      desconectar),
+    node: comExplicacao(tela2(
+      folha({ titulo: 'Salvar no OneDrive' },
+        h('div', { class: 'folha-corpo' },
+          h('p', {}, h('strong', {}, 'Conectado: '), e.nome ? `${e.nome} (${e.conta})` : e.conta),
+          h('p', { class: 'suave' }, e.ultimaExportacaoEm ? `Última cópia: ${dataHora(e.ultimaExportacaoEm)} · ${plural(total, 'arquivo copiado', 'arquivos copiados')} até agora.` : 'A primeira cópia acontece na próxima rodada de hora em hora.'),
+          h('ul', { class: 'suave' }, Object.entries(e.pastas).map(([k, nome]) => h('li', {}, `${nome}: ${plural(Number(t[k] || 0), 'arquivo', 'arquivos')}`))),
+          e.ultimoErro ? h('div', { class: 'cartao cartao-erro', role: 'alert' }, h('strong', {}, 'Última cópia com problema: '), e.ultimoErro,
+            /[Cc]onecte de novo/.test(e.ultimoErro) ? h('div', {}, conectar) : null) : null,
+          e.aguardando ? h('p', { class: 'cartao cartao-alerta', role: 'status' }, `${plural(e.aguardando, 'arquivo ainda não foi copiado', 'arquivos ainda não foram copiados')} por causa de falhas (por exemplo, DANFE indisponível na ACBr). O app tenta de novo sozinho, no máximo uma vez por dia para cada um.`) : null,
+          h('label', { class: 'caixa', for: 'od-ativo' }, ativo, h('span', {}, h('strong', {}, 'Copiar de hora em hora'), h('span', { class: 'ajuda' }, 'Desmarque para pausar sem desconectar.'))),
+          enviar),
+        h('div', { class: 'folha-parte folha-corpo' },
+          h('details', {}, h('summary', {}, 'Estrutura e pasta principal'), h('div', {}, pasta, salvarPasta)),
+          desconectar)))),
   };
 }

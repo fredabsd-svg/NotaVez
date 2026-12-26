@@ -127,13 +127,6 @@ export async function configurar() {
       return false;
     }
   }
-  const form = h('form', { novalidate: true, onsubmit: async (e) => {
-    e.preventDefault();
-    salvar.disabled = true;
-    try { if (await gravar()) { aviso('Assistente configurado.'); ir('/assistente'); } } finally { salvar.disabled = false; }
-  } }, cProvedor, onde, cChave, cModelo, cModeloLivre, h('div', { class: 'ia-carregar-modelos' }, botaoModelos, estadoModelos), cEsforco, modo, maisOpcoes, cSenha, erroGeral, okTeste,
-  h('div', { class: 'rodape-fixo' }, salvar));
-
   const testar = h('button', { class: 'btn', type: 'button', onclick: async () => {
     testar.disabled = true; okTeste.hidden = true; erroGeral.hidden = true;
     try {
@@ -143,6 +136,16 @@ export async function configurar() {
       okTeste.hidden = false;
     } catch (err) { erroGeral.textContent = err.message; erroGeral.hidden = false; } finally { testar.disabled = false; }
   } }, 'Salvar e testar a conexão');
+
+  const parte = (titulo, ...filhos) => h('div', { class: 'folha-parte folha-corpo' }, h('h2', {}, titulo), filhos);
+  const form = h('form', { class: 'formulario-partes', novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    salvar.disabled = true;
+    try { if (await gravar()) { aviso('Assistente configurado.'); ir('/assistente'); } } finally { salvar.disabled = false; }
+  } }, parte('Provedor e chave', cProvedor, onde, cChave),
+  parte('Modelo e raciocínio', cModelo, cModeloLivre, h('div', { class: 'ia-carregar-modelos' }, botaoModelos, estadoModelos), cEsforco),
+  parte('Emissão', modo, maisOpcoes, cSenha, erroGeral, okTeste),
+  h('div', { class: 'folha-rodape rodape-fixo' }, salvar, testar));
 
   const remover = atual.chaveFinal ? h('button', { class: 'btn btn-texto btn-perigo', type: 'button', onclick: async () => {
     if (!confirm('Remover a chave de API e a configuração do assistente?')) return;
@@ -157,10 +160,11 @@ export async function configurar() {
 
   return {
     titulo: 'Configurar assistente', aba: 'assistente', voltar: true, tarefa: true,
-    node: h('div', {},
-      config.origem === 'servidor' ? h('p', { class: 'cartao' }, `Esta instalação já oferece um provedor padrão (${config.provedorNome}, ${config.modelo}). Configure aqui só se quiser usar a sua própria chave.`) : null,
-      h('p', { class: 'suave' }, 'A chave fica guardada cifrada no servidor e nunca volta para o aparelho. As mensagens e os dados que o assistente consulta (clientes, valores, notas) são enviados ao provedor escolhido, sob a política de privacidade dele.'),
-      form, testar, remover),
+    node: h('div', { class: 'folha folha-leitura' },
+      h('div', { class: 'folha-corpo' },
+        config.origem === 'servidor' ? h('p', {}, h('strong', {}, `Esta instalação já oferece um provedor padrão (${config.provedorNome}, ${config.modelo}). Configure aqui só se quiser usar a sua própria chave.`)) : null,
+        h('p', { class: 'suave' }, 'A chave fica guardada cifrada no servidor e nunca volta para o aparelho. As mensagens e os dados que o assistente consulta (clientes, valores, notas) são enviados ao provedor escolhido, sob a política de privacidade dele.')),
+      form, remover ? h('div', { class: 'folha-parte folha-corpo' }, remover) : null),
   };
 }
 

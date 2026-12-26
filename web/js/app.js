@@ -1,6 +1,6 @@
 // Roteador e inicialização do PWA.
 import { api, ErroApi, urlConta, saidaPendente, marcarSaida } from './api.js';
-import { h, aviso, limparAvisoErro, esqueleto } from './ui.js';
+import { h, anexar, aviso, limparAvisoErro, esqueleto, blocoErro, dialogo, icone, ICONES } from './ui.js';
 import { definirConta, recuperarContaOffline, sessaoEncerrada, temLegadoEmQuarentena, excluirDadosDaConta, sincronizarTodos, contaGuardada, contaNaoFoiGuardada, apagarCopiasDaConta, esquecerContaNestaAba } from './store.js';
 import * as entrar from './views/entrar.js';
 import * as conta from './views/conta.js';
@@ -24,7 +24,7 @@ import * as assistenteConfig from './views/assistente-config.js';
 import * as empresasLote from './views/empresas-lote.js';
 import * as backup from './views/backup.js';
 import * as email from './views/email.js';
-import { abrirTroca, fecharTroca, avatarEmpresa, ATALHO } from './trocar-empresa.js';
+import { abrirTroca, fecharTroca, ATALHO } from './trocar-empresa.js';
 import { periodoDaRota, paramsDaRota } from './periodo.js';
 
 const rotas = [
@@ -126,7 +126,101 @@ const marcarVolta = () => { voltouEm = performance.now(); };
 window.navigation?.addEventListener('navigate', (e) => { if (e.navigationType === 'traverse') marcarVolta(); });
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; // a posição é devolvida aqui, depois que a tela chega
 
+// ----- a abertura: a parede com o título, em cima da mesa -----
+// Toda view devolve { titulo, node, aba, voltar, tarefa, semAbas, daEmpresa, erro, abertura }. `abertura` é opcional:
+//   { tipo: 'inicio'|'momento'|'lista'|'trabalho'|'entrada', titulo (h1, quando difere do título da página), sobre, frase,
+//     acoes: Node[], peca: 'notas', cena: 'limpa'|'marca', classe }
+// Sem ela, a moldura monta a da rota. 'lista' tem a peça pequena em pé no tampo; 'momento' com `peca` e sem `cena`
+// mostra a peça no lugar da cena. A cena com a marca só vale para nota confirmada, fora de demonstração e testes.
+const ABERTURAS = {
+  '/': { tipo: 'inicio' }, '/entrar': { tipo: 'entrada' },
+  '/notas': { tipo: 'lista', peca: 'carimbo', nome: 'Notas' }, '/tomadas': { tipo: 'lista', peca: 'escaninho', nome: 'Notas tomadas' },
+  '/nfe-recebidas': { tipo: 'lista', peca: 'nfe', nome: 'Notas tomadas', titulo: 'Notas tomadas' }, '/empresas': { tipo: 'lista', peca: 'fichario', nome: 'Empresas' },
+  '/clientes': { tipo: 'lista', peca: 'clientes', nome: 'Clientes' }, '/servicos': { tipo: 'lista', peca: 'servicos', nome: 'Serviços salvos' },
+};
+const aberturaDaRota = (caminho) => ABERTURAS[caminho] || { tipo: 'trabalho' };
+const no = (id) => document.getElementById(id);
+
+function mostrarAbertura(a) {
+  const { tipo = 'trabalho', peca: nome } = a;
+  const acoes = [a.acoes].flat().filter(Boolean);
+  const marca = a.cena === 'marca' && estado.demo === false && estado.conta?.empresaAmbiente !== 'producao_restrita';
+  const objeto = tipo === 'momento' && !!nome && !a.cena;
+  const el = no('abertura');
+  el.className = ['abertura', `abertura-${tipo}`, marca ? 'com-marca' : '', objeto ? 'momento-objeto' : '', a.classe || ''].filter(Boolean).join(' ');
+  for (const [id, conteudo] of [['abertura-sobre', a.sobre], ['abertura-frase', a.frase], ['abertura-acoes', acoes]]) {
+    const alvo = no(id);
+    alvo.replaceChildren();
+    anexar(alvo, conteudo ?? []);
+    alvo.hidden = !alvo.childNodes.length;
+  }
+  // Peça: enfeite pequeno na lista (240 px) e grande no momento; nas outras aberturas a cena já é o desenho.
+  const img = no('abertura-peca');
+  const usa = !!nome && (tipo === 'lista' || objeto);
+  img.hidden = !usa;
+  if (usa) {
+    const [l, a2] = nome === 'carimbo' ? (objeto ? [584, 900] : [156, 240]) : (objeto ? [480, 480] : [240, 240]);
+    img.width = l; img.height = a2;
+    const src = `/img/pecas/${nome}${objeto ? '' : '-p'}.webp`;
+    if (img.getAttribute('src') !== src) img.src = src;
+  }
+  document.body.classList.toggle('tela-entrada', tipo === 'entrada');
+  no('conteudo').className = tipo === 'inicio' || tipo === 'momento' ? 'mesa mesa-sobre' : 'mesa';
+}
+
+// ----- "Mais" (celular): o que não cabe na barra de baixo, numa folha que sobe -----
+const NO_MAIS = [['/clientes', 'clientes', 'Clientes'], ['/servicos', 'servicos', 'Serviços'], ['/assistente', 'assistente', 'Assistente'],
+  ['/empresas', 'empresas', 'Empresas'], ['/conta', 'conta', 'Conta'], ['/nfe-recebidas', null, 'NF-e recebidas', ICONES.recebida], ['/perfil', null, 'Dados da empresa', ICONES.ajustes]];
+let folhaMais = null;
+function abrirMais() {
+  if (folhaMais?.open) return;
+  const aqui = `/${(location.hash.slice(2) || '').split(/[/?]/)[0]}`;
+  const itens = NO_MAIS.map(([rota, aba, rotulo, desenho]) => h('li', {}, h('a', { href: `#${rota}`, 'aria-current': aqui === rota ? 'page' : null, onclick: () => folhaMais.close() },
+    aba ? document.querySelector(`.abas a[data-aba="${aba}"] svg`).cloneNode(true) : icone(desenho), rotulo)));
+  folhaMais = dialogo({
+    titulo: 'Mais', baixo: true,
+    conteudo: [h('ul', { class: 'menu-folha' }, itens,
+      h('li', {}, h('button', { type: 'button', onclick: () => { folhaMais.close(); sair(); } }, icone('M14 4H5v16h9M10 12h11M17 8l4 4-4 4'), 'Sair da conta'))),
+    h('p', { class: 'menu-folha-pe' }, `Conectado como ${estado.conta?.documentoFormatado || estado.conta?.email || 'você'}`)],
+  });
+}
+
+// No celular a barra de baixo vem depois do conteúdo, para o Tab e o leitor de tela seguirem o que se vê;
+// no computador ela é o meio do menu lateral.
+const celular = window.matchMedia('(max-width: 56.1875em)');
+function posicionarAbas() {
+  if (celular.matches) no('conteudo').after(no('abas')); else no('menu').append(no('abas'));
+}
+celular.addEventListener('change', posicionarAbas);
+posicionarAbas();
+
+// ----- demonstração -----
+// Nada pode parecer nota emitida antes de se saber se a Receita é simulada. O último valor visto neste aparelho vale
+// na hora; `data-demo` no <html> ("sim" | "nao" | vazio = não se sabe) é o que ui.js e o CSS consultam.
+const CHAVE_DEMO = 'nss-demo';
+function marcarDemo(demo) {
+  estado.demo = demo;
+  document.documentElement.dataset.demo = demo === true ? 'sim' : demo === false ? 'nao' : '';
+  no('faixa-demo').hidden = demo !== true;
+}
+let digitou = false; // há algo digitado nesta tela que um redesenho apagaria
+let saude = null;
+function consultarSaude() {
+  let guardado = null;
+  try { guardado = localStorage.getItem(CHAVE_DEMO); } catch { /* armazenamento indisponível */ }
+  marcarDemo(guardado === '1' ? true : guardado === '0' ? false : undefined);
+  saude = fetch('/api/saude').then((r) => r.json()).then((s) => {
+    if (typeof s?.demo !== 'boolean') return;
+    const mudou = estado.demo !== s.demo;
+    marcarDemo(s.demo);
+    try { localStorage.setItem(CHAVE_DEMO, s.demo ? '1' : '0'); } catch { /* segue sem guardar */ }
+    // A resposta chegou depois de a tela ser desenhada: desenha de novo, se isso não apagar nada.
+    if (mudou && renderizando && !digitou && !estado.emitindo) renderizar();
+  }).catch(() => {});
+}
+
 let renderizando = 0;
+let chaveNaTela = null;
 async function renderizar() {
   const meu = ++renderizando;
   if (enderecoNaTela !== null) {
@@ -155,13 +249,30 @@ async function renderizar() {
 
   const rota = casar(caminho) || casar('/');
   // Filtro mudado pelo teclado: depois de redesenhar, o foco volta ao mesmo filtro (e não ao começo da tela).
-  const focoAntes = main.contains(document.activeElement) ? document.activeElement.dataset.foco : null;
+  const focoAntes = document.activeElement?.dataset.foco || null;
+  // Tela nova ou empresa nova: nada da anterior fica na parede enquanto a resposta não chega (o caminho sozinho não
+  // basta: a troca de empresa acontece sem mudar de endereço). A parede já toma a forma da tela que vem.
+  const chave = `${caminho}|${empresaAgora}`;
+  if (chaveNaTela !== null && chaveNaTela !== chave) {
+    const previa = aberturaDaRota(caminho);
+    const inicial = caminho === '/' ? estado.conta?.empresaNome : null;
+    mostrarAbertura(inicial ? { ...previa, classe: 'titulo-da-empresa' } : previa);
+    const titulo = previa.nome || inicial || 'Carregando…';
+    no('titulo').textContent = titulo;
+    document.title = `${titulo === 'Carregando…' ? '' : `${titulo} · `}Nota Sem Stress`;
+    no('voltar').hidden = true;
+    digitou = false;
+  }
+  chaveNaTela = chave;
   // O esqueleto entra escondido e só aparece se a tela demorar: telas rápidas não piscam.
   // (Por tempo, não por animação: vale também para quem pediu "reduzir movimento".)
   const espera = esqueleto();
   espera.hidden = true;
   main.replaceChildren(espera);
   setTimeout(() => { espera.hidden = false; }, 250);
+  // Só na primeira visita do aparelho: espera saber se é demonstração antes de desenhar uma nota.
+  if (estado.demo === undefined) await Promise.race([saude, new Promise((ok) => { setTimeout(ok, 1500); })]);
+  if (meu !== renderizando) return;
   let tela;
   try {
     tela = await rota.fn(rota.params, query);
@@ -169,45 +280,63 @@ async function renderizar() {
     // Sem internet não é erro: tela neutra, com o que dá para fazer agora e "Tentar de novo".
     const semRede = e instanceof ErroApi && e.status === 0;
     tela = {
-      titulo: semRede ? 'Sem internet' : 'Não foi possível abrir', erro: true,
-      node: h('div', { class: `cartao ${semRede ? 'cartao-alerta' : 'cartao-erro'}`, role: 'alert' },
-        h('p', {}, semRede ? 'Esta tela precisa de conexão. Você pode continuar preparando notas: elas ficam salvas como rascunho neste aparelho.'
-          : e instanceof ErroApi ? e.message : 'Não foi possível abrir esta tela.'),
-        // Veio de um rascunho (escolher cliente/serviço): o caminho principal é voltar a ele, não abrir outro.
-        semRede && query.para ? h('a', { class: 'btn btn-primario', href: `#/nota/${encodeURIComponent(query.para)}` }, 'Voltar ao rascunho') : null,
-        // Registro que não existe nesta empresa: tentar de novo dá o mesmo erro; o caminho é a lista da área.
-        e.status === 404 && listaDo(caminho)
-          ? [h('p', {}, 'O registro pode ter sido apagado ou ser de outra empresa. Confira a empresa aberta e procure na lista.'),
-            h('a', { class: 'btn btn-primario', href: `#${listaDo(caminho)}` }, 'Ver a lista')]
-          : h('button', { class: `btn ${semRede ? '' : 'btn-primario'}`, type: 'button', onclick: () => renderizar() }, 'Tentar de novo'),
-        semRede && !query.para && estado.conta?.prestadorId ? h('a', { class: 'btn btn-primario', href: '#/nova' }, 'Preparar uma nota') : null,
-        h('a', { class: 'btn btn-texto', href: '#/' }, 'Voltar ao início')),
+      titulo: semRede ? 'Sem internet' : 'Não foi possível abrir', erro: true, abertura: { tipo: 'trabalho' },
+      node: h('div', {}, blocoErro({
+        tipo: semRede ? 'semRede' : e.status === 404 ? 'naoEncontrado' : e.status === 403 ? 'semAcesso' : 'erro',
+        texto: [semRede ? 'Esta tela precisa de conexão. Você pode continuar preparando notas: elas ficam salvas como rascunho neste aparelho.'
+          : e instanceof ErroApi ? e.message : 'Não foi possível abrir esta tela.',
+        e.status === 404 && listaDo(caminho) ? 'O registro pode ter sido apagado ou ser de outra empresa. Confira a empresa aberta e procure na lista.' : null],
+        acoes: [
+          // Veio de um rascunho (escolher cliente/serviço): o caminho principal é voltar a ele, não abrir outro.
+          semRede && query.para ? h('a', { class: 'btn btn-primario', href: `#/nota/${encodeURIComponent(query.para)}` }, 'Voltar ao rascunho') : null,
+          // Registro que não existe nesta empresa: tentar de novo dá o mesmo erro; o caminho é a lista da área.
+          e.status === 404 && listaDo(caminho) ? h('a', { class: 'btn btn-primario', href: `#${listaDo(caminho)}` }, 'Ver a lista')
+            : h('button', { class: `btn ${semRede ? '' : 'btn-primario'}`, type: 'button', onclick: () => renderizar() }, 'Tentar de novo'),
+          semRede && !query.para && estado.conta?.prestadorId ? h('a', { class: 'btn btn-primario', href: '#/nova' }, 'Preparar uma nota') : null,
+          h('a', { class: 'btn btn-texto', href: '#/' }, 'Voltar ao início'),
+        ].filter(Boolean),
+      })),
     };
     if (!(e instanceof ErroApi)) console.error(e);
   }
   if (meu !== renderizando || !tela) return; // navegação mais nova em andamento
   estado.telaComErro = !!tela.erro;
-  document.getElementById('titulo').textContent = tela.titulo || 'Nota Sem Stress';
-  document.title = `${tela.titulo ? `${tela.titulo} · ` : ''}Nota Sem Stress`;
+  const abertura = tela.abertura || aberturaDaRota(caminho);
+  // No Início o título da parede é o nome completo da empresa aberta (no celular ele já está no alto).
+  const nomeNoInicio = !tela.erro && abertura.tipo === 'inicio' && !abertura.titulo ? estado.conta?.empresaNome : null;
+  mostrarAbertura(nomeNoInicio ? { ...abertura, classe: `${abertura.classe || ''} titulo-da-empresa` } : abertura);
+  // As duas abas de Tomadas (NFS-e e NF-e) têm o mesmo título, para a troca não parecer outra área.
+  const nome = (!tela.erro && ABERTURAS[caminho]?.titulo) || tela.titulo;
+  document.getElementById('titulo').textContent = abertura.titulo || nomeNoInicio || nome || 'Nota Sem Stress';
+  document.title = `${nome ? `${nome} · ` : ''}Nota Sem Stress`;
   document.getElementById('voltar').hidden = !tela.voltar;
   // Telas de conta/escritório não são de uma empresa; telas de tarefa (nova nota, revisão…) escondem as abas no celular.
   // `daEmpresa`: a tela também abre sem empresa, mas agora mostra dados da que está aberta (conversas do assistente).
   const naEmpresa = !!estado.conta?.prestadorId && (!semEmpresa(caminho) || !!tela.daEmpresa) && !tela.semAbas;
   document.getElementById('abas').hidden = !estado.conta || !estado.conta.prestadorId || tela.semAbas;
   document.body.classList.toggle('sem-abas', !!tela.tarefa || !!tela.semAbas);
+  document.body.classList.toggle('sem-menu', !estado.conta?.prestadorId || !!tela.semAbas);
+  // Na Revisão a "Nova nota" do menu recua (na Pendente, o CSS faz o mesmo ao ver a nota pendente).
+  document.body.classList.toggle('nova-rebaixada', /\/revisao$/.test(caminho) || !!tela.novaRebaixada);
   document.body.dataset.tela = caminho.split('/')[1] || 'inicio';
   document.body.classList.toggle('sem-empresa', !estado.conta?.prestadorId || !!tela.semAbas);
   const empresa = document.getElementById('empresa-ativa');
   // No computador a empresa aberta mora no alto da barra lateral e está sempre à vista; no celular, só nas telas dela.
   empresa.hidden = !estado.conta?.prestadorId || !!tela.semAbas;
   empresa.classList.toggle('fora-da-empresa', !naEmpresa);
+  no('conectado').textContent = estado.conta?.documentoFormatado || estado.conta?.email || 'você';
   mostrarEmpresa();
+  // js/arranque.js usa isto para a moldura já abrir com (ou sem) o menu, sem pular.
+  try { localStorage.setItem('nss-menu', estado.conta?.prestadorId ? '1' : '0'); } catch { /* segue sem guardar */ }
+  if (NO_MAIS.some(([, aba]) => aba && aba === tela.aba) || tela.aba === 'perfil') no('mais').setAttribute('aria-current', 'true');
+  else no('mais').removeAttribute('aria-current');
   for (const a of document.querySelectorAll('.abas a')) {
     // Só destinos com data-aba (a marca da barra lateral não é um): tela sem aba não marca nada.
     if (a.dataset.aba && a.dataset.aba === tela.aba) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   main.replaceChildren(tela.node);
-  const mesmoFiltro = focoAntes ? [...main.querySelectorAll('[data-foco]')].find((x) => x.dataset.foco === focoAntes) : null;
+  digitou = false;
+  const mesmoFiltro = focoAntes ? [...document.querySelectorAll('#abertura [data-foco], #conteudo [data-foco]')].find((x) => x.dataset.foco === focoAntes) : null;
   (mesmoFiltro || main).focus({ preventScroll: true });
   window.scrollTo(0, rolagem);
   enderecoNaTela = location.hash;
@@ -220,20 +349,18 @@ function mostrarEmpresa() {
   const el = document.getElementById('empresa-ativa');
   barraDe = `${c?.prestadorId || null}`;
   if (!c?.prestadorId) return;
-  el.querySelector('.ctx-avatar').replaceChildren(avatarEmpresa({ id: c.prestadorId, nome: c.empresaNome }));
+  el.querySelector('.ctx-atalho').textContent = ATALHO;
   el.querySelector('.ctx-nome').textContent = c.empresaNome || 'Empresa';
   el.querySelector('.ctx-cnpj').textContent = c.empresaDocumentoFormatado || '';
   const porProcuracao = !!c.empresaPorProcuracao;
   el.querySelector('.ctx-proc').hidden = !porProcuracao;
   mostrarAmbiente(el.querySelector('.ctx-ambiente'), c.empresaAmbiente);
   el.title = `${c.empresaNome || 'Empresa'}\nTrocar de empresa (${ATALHO})`;
-  // O rótulo substitui o conteúdo para o leitor de tela: sem o documento, matriz e filial soam iguais.
-  const documento = c.empresaDocumentoFormatado || '';
-  el.setAttribute('aria-label', `Empresa aberta: ${c.empresaNome || ''}${documento ? `, ${documento.replace(/[^0-9A-Z]/gi, '').length > 11 ? 'CNPJ' : 'documento'} ${documento}` : ''}${porProcuracao ? ', por procuração' : ''}${c.empresaAmbiente === 'producao_restrita' ? ' (ambiente de testes)' : ''}. Trocar de empresa`);
 }
 
 // Produção é o normal e não leva selo; o que foge do normal (ambiente de testes, notas sem validade) aparece.
 function mostrarAmbiente(amb, ambiente) {
+  document.documentElement.dataset.ambiente = ambiente || ''; // ui.js: faixa de teste na folha da nota
   amb.hidden = ambiente !== 'producao_restrita';
   amb.textContent = 'Testes';
   amb.className = 'selo ctx-ambiente selo-teste';
@@ -378,12 +505,14 @@ function atualizarOnline() {
 // O roteador é por hash: seguir "#conteudo" trocaria de tela e apagaria o formulário. Só leva o foco ao conteúdo.
 document.querySelector('.pular').addEventListener('click', (e) => { e.preventDefault(); document.getElementById('conteudo').focus(); });
 document.getElementById('empresa-ativa').addEventListener('click', abrirTroca);
+document.getElementById('mais').addEventListener('click', abrirMais);
+document.getElementById('sair-menu').addEventListener('click', sair);
 document.getElementById('voltar').addEventListener('click', () => {
   // Navegadores sem a API de navegação: o botão Voltar do app também devolve a posição da lista.
   if (history.length > 1) { marcarVolta(); history.back(); } else ir('/');
 });
 // Navegação de verdade fecha a troca de empresa; a tela que só se redesenha (busca terminada) não mexe no painel aberto.
-window.addEventListener('hashchange', (e) => { if (e.isTrusted) fecharTroca(); renderizar(); });
+window.addEventListener('hashchange', (e) => { if (e.isTrusted) { fecharTroca(); folhaMais?.close(); } renderizar(); });
 window.addEventListener('online', atualizarOnline);
 window.addEventListener('offline', atualizarOnline);
 // "Sair" sem internet numa aba vale para as outras na hora (com internet, o 401 já as encerra).
@@ -454,6 +583,10 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedi
 export const pedirInstalacao = () => pedidoInstalacao;
 export const consumirPedidoInstalacao = (usado) => { if (pedidoInstalacao === usado) pedidoInstalacao = null; }; // não apaga um mais novo
 
+// O rascunho da nota se salva sozinho; os outros formulários, não.
+document.getElementById('conteudo').addEventListener('input', (e) => { if (e.target.type !== 'search') digitou = true; });
+window.addEventListener('hashchange', () => { digitou = false; });
+
 // ----- versão nova do app -----
 // O app abre da cópia guardada (rápido, e com todos os arquivos da mesma versão). Quando uma versão nova termina de
 // ser guardada: se a pessoa acabou de abrir e ainda não tocou em nada, recarrega; senão, oferece.
@@ -467,10 +600,6 @@ if ('serviceWorker' in navigator) {
     if (!mexeu && performance.now() - aberto < 15_000) { location.reload(); return; }
     document.getElementById('faixa-versao').hidden = false;
   });
-  // O rascunho da nota se salva sozinho; os outros formulários, não.
-  let digitou = false;
-  document.getElementById('conteudo').addEventListener('input', (e) => { if (e.target.type !== 'search') digitou = true; });
-  window.addEventListener('hashchange', () => { digitou = false; });
   document.getElementById('atualizar-versao').addEventListener('click', () => {
     if (estado.emitindo) { aviso('Aguarde a resposta da Receita antes de atualizar.'); return; }
     if (digitou && !/^#\/nota\//.test(location.hash) && !confirm('O que você digitou nesta tela ainda não foi salvo e vai se perder. Atualizar mesmo assim?')) return;
@@ -488,8 +617,7 @@ if ('serviceWorker' in navigator) {
 }
 
 document.getElementById('faixa-offline').hidden = navigator.onLine;
-// Só para a faixa de demonstração: a primeira tela não espera por ela.
-fetch('/api/saude').then((r) => r.json()).then((s) => { estado.demo = !!s?.demo; document.getElementById('faixa-demo').hidden = !estado.demo; }).catch(() => {});
+consultarSaude(); // em paralelo: a primeira tela só espera quando este aparelho nunca soube a resposta
 if (saidaPendente()) await concluirSaida();
 // Volta do gov.br: há um cookie novo, apesar da marca "sessão encerrada" que este aparelho guardava.
 const voltouGovbr = /[?&]govbr=entrou/.test(location.hash);

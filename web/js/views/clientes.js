@@ -1,10 +1,11 @@
-import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, iniciais, vazio, semAcento } from '../ui.js';
+import { h, campo, mostrarErros, aviso, avisoErro, limparAvisoErro, mascaraDocumento, icone, ICONES, buscaComSugestoes, plural, vazio, semAcento, folha, tabela } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { comCache, buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { aplicar } from '../rascunho.js';
 import { ir } from '../app.js';
 import { consultaAutomatica } from '../cnpj.js';
 import { levarAoCampo } from '../corrigir.js';
+import { ordemMantida } from './historico.js';
 
 async function escolherParaNota(notaId, c) {
   try {
@@ -22,28 +23,33 @@ export async function lista(_, query) {
   const { clientes, total = clientes.length } = await comCache('clientes', () => api('GET', '/api/clientes'));
   // A conta manda só os mais recentes: com mais do que isso, o nome também é procurado no servidor.
   const cortada = total > clientes.length;
-  const ul = h('ul', { class: 'lista', 'aria-live': 'polite' });
-  const semItens = h('div', {});
-  const contador = h('p', { class: 'suave', role: 'status' });
+  const corpo = h('div', {});
+  const comOrdem = ordemMantida();
+  const contador = h('p', { role: 'status' });
   const novoCliente = `#/clientes/novo${para ? `?para=${para}` : ''}`;
 
-  const itemCliente = (c) => h('li', {}, h('button', {
-    class: 'item', type: 'button',
+  const linhaCliente = (c) => ({
     onclick: () => (para ? escolherParaNota(para, c) : ir(`/clientes/${c.id}`)),
-  },
-  h('span', { class: 'avatar', 'aria-hidden': 'true' }, iniciais(c.nome)),
-  h('div', { class: 'item-corpo' }, h('div', { class: 'item-titulo' }, c.nome), h('div', { class: 'item-sub' }, `${c.tipo} ${c.documentoExibicao}`)),
-  para ? h('span', { class: 'marcador' }, 'Escolher') : null));
+    celulas: {
+      cliente: c.nome,
+      doc: `${c.tipo} ${c.documentoExibicao}`,
+      acao: para ? h('span', { class: 'marcador' }, 'Escolher') : null,
+    },
+  });
 
   function exibir(itens, filtrando) {
     contador.textContent = filtrando ? plural(itens.length, 'encontrado', 'encontrados')
       : cortada ? `${total} clientes. Aqui estão os ${itens.length} mais recentes: busque pelo nome para achar os outros.` : plural(itens.length, 'cliente', 'clientes');
-    ul.replaceChildren(...itens.map(itemCliente));
-    semItens.replaceChildren(...(itens.length ? [] : [filtrando
+    if (itens.length) {
+      corpo.replaceChildren(comOrdem(tabela({ legenda: 'Clientes', classe: 'densa tabela-cadastro', linhas: itens.map(linhaCliente),
+        colunas: [{ id: 'cliente', rotulo: 'Nome', ordenar: true }, { id: 'doc', rotulo: 'CPF ou CNPJ', ordenar: true }, ...(para ? [{ id: 'acao', rotulo: h('span', { class: 'visualmente-oculto' }, 'Ação') }] : [])] })));
+      return;
+    }
+    corpo.replaceChildren(filtrando
       ? vazio({ icone: ICONES.busca, titulo: 'Nenhum cliente encontrado', texto: 'Confira o nome ou o CPF/CNPJ digitado, ou cadastre um cliente novo.',
         acoes: [h('a', { class: 'btn', href: novoCliente }, icone(ICONES.mais), 'Novo cliente')] })
-      : vazio({ icone: ICONES.pessoas, titulo: 'Seus clientes aparecem aqui', texto: 'Cadastre uma vez e, nas próximas notas, é só escolher. Com o CNPJ, buscamos os dados na Receita.',
-        acoes: [h('a', { class: 'btn btn-primario', href: novoCliente }, icone(ICONES.mais), 'Novo cliente')] })]));
+      : vazio({ peca: 'clientes', titulo: 'Seus clientes aparecem aqui', texto: 'Cadastre uma vez e, nas próximas notas, é só escolher. Com o CNPJ, buscamos os dados na Receita.',
+        acoes: [h('a', { class: 'btn btn-primario', href: novoCliente }, icone(ICONES.mais), 'Novo cliente')] }));
   }
 
   // Nome: filtra no aparelho. CPF/CNPJ (3+ dígitos): o servidor compara o documento completo.
@@ -77,10 +83,12 @@ export async function lista(_, query) {
   mostrar();
   return {
     titulo: para ? 'Escolher cliente' : 'Clientes', aba: 'clientes', voltar: !!para,
-    node: h('div', {},
-      h('div', { class: 'barra-lista' }, busca, contador,
-        h('a', { class: 'btn btn-pequeno', href: novoCliente }, icone(ICONES.mais), 'Novo cliente')),
-      ul, semItens),
+    // Lista vazia já oferece "Novo cliente" no meio dela: não repete na abertura.
+    abertura: { tipo: 'lista', peca: 'clientes', acoes: clientes.length ? [h('a', { class: 'btn', href: novoCliente }, icone(ICONES.mais), 'Novo cliente')] : [] },
+    node: folha({ classe: 'folha-lista', atributos: { 'aria-label': 'Clientes' } },
+      h('div', { class: 'ferramentas' }, busca),
+      corpo,
+      clientes.length ? h('footer', { class: 'folha-rodape rodape-lista' }, contador) : null),
   };
 }
 
@@ -97,6 +105,7 @@ export async function formulario({ id }, query) {
     oninput: (e) => { e.target.value = mascaraDocumento(e.target.value); atualizarEndereco(); },
   });
   const nome = campo({ rotulo: 'Nome ou razão social', valor: c.nome, atributos: { autocomplete: 'off', required: true, maxlength: 300 } });
+  nome.classList.add('largo'); // razão social pode ter 150 caracteres: a linha inteira
   const email = campo({ rotulo: 'E-mail', ajuda: 'Opcional', tipo: 'email', valor: c.email || '', atributos: { inputmode: 'email', maxlength: 80 } });
   const fone = campo({ rotulo: 'Telefone', ajuda: 'Opcional. DDD + número', tipo: 'tel', valor: c.fone || '', atributos: { inputmode: 'tel', maxlength: 20 } });
   const cep = campo({ rotulo: 'CEP', valor: end.cep || '', atributos: { inputmode: 'numeric', maxlength: 9, autocomplete: 'postal-code' } });
@@ -112,7 +121,7 @@ export async function formulario({ id }, query) {
   const complemento = campo({ rotulo: 'Complemento', ajuda: 'Opcional', valor: end.complemento || '', atributos: { maxlength: 156 } });
   const bairro = campo({ rotulo: 'Bairro', valor: end.bairro || '', atributos: { maxlength: 60 } });
 
-  const blocoEndereco = h('details', { open: !!c.endereco },
+  const blocoEndereco = h('details', { class: 'ficha-endereco', open: !!c.endereco },
     h('summary', {}, 'Endereço'),
     h('p', { class: 'suave', id: 'endereco-ajuda' }, ''),
     h('div', { class: 'linha' }, cep, numero), municipio, logradouro, complemento, bairro);
@@ -218,10 +227,10 @@ export async function formulario({ id }, query) {
         if (document.activeElement === document.body && salvar.isConnected) salvar.focus();
       }
     },
-  }, doc, consulta, nome, email, fone, blocoEndereco, erroGeral, h('div', { class: 'rodape-fixo' }, salvar));
+  }, doc, consulta, nome, email, fone, blocoEndereco, erroGeral);
 
   const excluir = id ? h('button', {
-    class: 'btn btn-texto btn-perigo', type: 'button',
+    class: 'btn btn-texto btn-perigo ficha-excluir', type: 'button',
     onclick: async () => {
       if (!confirm(`Excluir o cliente "${c.nome}"? As notas já emitidas não são afetadas.`)) return;
       limparAvisoErro();
@@ -229,9 +238,12 @@ export async function formulario({ id }, query) {
     },
   }, 'Excluir cliente') : null;
 
+  form.append(h('div', { class: 'rodape-fixo ficha-rodape' }, salvar, excluir));
+
   // Vindo de um erro da nota: abre o endereço ou põe o cursor no campo que corrige.
   if (query.campo === 'endereco') { blocoEndereco.open = true; levarAoCampo(cep.entrada); } else if (query.campo === 'documento') levarAoCampo(doc.entrada);
   else if (query.campo === 'email') levarAoCampo(email.entrada); else if (query.campo === 'fone') levarAoCampo(fone.entrada);
 
-  return { titulo: id ? 'Editar cliente' : 'Novo cliente', tarefa: true, aba: 'clientes', voltar: true, node: h('div', {}, form, excluir) };
+  return { titulo: id ? 'Editar cliente' : 'Novo cliente', tarefa: true, aba: 'clientes', voltar: true,
+    node: folha({ classe: 'ficha', atributos: { 'aria-label': 'Ficha do cliente' } }, form) };
 }
