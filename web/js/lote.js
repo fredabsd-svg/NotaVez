@@ -31,12 +31,12 @@ export function baixarEmLote({ notas, url, nomePadrao, rotulo, nomeZip, planilha
   const iniciar = h('button', { class: 'btn btn-primario', type: 'button' }, icone(ICONES.baixar), 'Baixar ZIP');
   const cancelar = h('button', { class: 'btn', type: 'button', hidden: true }, 'Cancelar');
   const fechar = h('button', { class: 'lote-fechar', type: 'button', 'aria-label': 'Fechar' }, '×');
-  const painel = h('section', { class: 'cartao lote', hidden: true, 'aria-label': 'Baixar em lote' },
+  const painel = h('section', { class: 'lote', hidden: true, 'aria-label': 'Baixar em lote' },
     h('div', { class: 'lote-topo' }, h('strong', {}, 'Baixar em lote (ZIP)'), fechar),
     resumo, formatos,
     h('label', { class: 'lote-opcao' }, comPlanilha, h('span', {}, 'Incluir a relação das notas em planilha (CSV)')),
     h('div', { class: 'lote-acoes' }, iniciar, cancelar), progresso);
-  const botao = h('button', { class: 'btn btn-pequeno', type: 'button', 'aria-expanded': 'false', title: 'Baixa XML e/ou PDF de todas as notas da lista num arquivo ZIP' },
+  const botao = h('button', { class: 'btn', type: 'button', 'aria-expanded': 'false', title: 'Baixa XML e/ou PDF de todas as notas da lista num arquivo ZIP' },
     icone(ICONES.baixar), 'Baixar em lote');
 
   let rodando = null;

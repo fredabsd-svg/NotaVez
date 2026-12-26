@@ -115,7 +115,9 @@ try {
   await page.getByText(/150,00 em 1 emitida/).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Emitidas', exact: true }).getAttribute('aria-pressed'), 'true');
   // Exportar CSV: a lista mostrada, em formato de planilha em português.
-  const [baixado] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar CSV' }).click()]);
+  // No celular, exportar, baixar em lote e buscar na Receita ficam em "Mais ações".
+  const maisAcoes = async (nome) => { await page.getByRole('button', { name: 'Mais ações' }).click(); await page.getByRole('button', { name: nome }).click(); };
+  const [baixado] = await Promise.all([page.waitForEvent('download'), maisAcoes('Exportar CSV')]);
   const csv = await readFile(await baixado.path(), 'utf8');
   assert.match(csv, /^\uFEFF"Competência";"Número da NFS-e";"Cliente";"Situação";"Valor \(R\$\)";"Chave de acesso";"Ambiente"\r\n/);
   assert.match(csv, /"Cliente fictício";"Emitida";"150,00";"\d{50}";"Testes"\r\n$/);
@@ -268,11 +270,11 @@ try {
   // Nota emitida FORA do app (no portal): a busca na Receita traz a nota para "Notas" e, depois, o cancelamento dela.
   const fora = sefin.adicionarTomada({ prestador: '11222333000181', tomador: '11444777000161', valor: '820.00', descricao: 'Emitida no portal' });
   await page.goto(`${base}/#/notas`);
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).click();
+  await maisAcoes('Buscar na Receita agora');
   await page.getByText(/1 nota emitida fora do app entrou em Notas/).waitFor();
   await page.locator('.linha-nota', { hasText: '820,00' }).getByText('Emitida (fora do app)').waitFor();
   sefin.cancelarTomada(fora.chave);
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).click();
+  await maisAcoes('Buscar na Receita agora');
   await page.locator('.linha-nota', { hasText: '820,00' }).getByText('Cancelada').waitFor();
   await page.locator('.linha-nota', { hasText: '820,00' }).click();
   await page.getByRole('heading', { name: 'Cancelada', exact: true }).waitFor();
@@ -282,7 +284,7 @@ try {
   assert.match(notaDaMei, /#\/notas\/[\w-]+$/);
   const mesAtual = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
   await page.goto(`${base}/#/notas?situacao=emitida&mes=${mesAtual}`);
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.getByRole('button', { name: 'Mais ações' }).waitFor();
   await page.locator('#empresa-ativa').click();
   const troca = page.getByRole('dialog', { name: 'Trocar de empresa' });
   await troca.waitFor();
@@ -298,7 +300,7 @@ try {
   await page.evaluate(() => history.back());
   await page.getByText('Aquela tela era de outra empresa.', { exact: false }).waitFor();
   await page.waitForFunction(() => location.hash === '#/notas');
-  await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.getByRole('button', { name: 'Mais ações' }).waitFor();
   // Só pelo teclado: Ctrl+K, seta e Enter. Duas trocas quase juntas: vale a última.
   await page.keyboard.press('Control+k');
   await troca.waitFor();
@@ -376,7 +378,7 @@ try {
   await page.getByLabel(/^IRRF retido/).fill('1.150,00');
   await page.getByText('Não entendi este valor.').waitFor({ state: 'hidden' });
   // Fechar o painel no meio da troca cancela a troca; uma busca que termina por trás não o fecha.
-  await page.goto(`${base}/#/notas`); await page.getByRole('button', { name: 'Buscar na Receita agora' }).waitFor();
+  await page.goto(`${base}/#/notas`); await page.getByRole('button', { name: 'Mais ações' }).waitFor();
   await page.route('**/api/conta?empresa=*', async (r) => { await new Promise((ok) => { setTimeout(ok, 900); }); await r.continue(); });
   await page.keyboard.press('Control+k'); await troca.waitFor();
   await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
