@@ -1,4 +1,4 @@
-import { h, moeda, data, carregando, aviso, cep, codigoServico, avisoErro, limparAvisoErro } from '../ui.js';
+import { h, anexar, moeda, data, aviso, cep, codigoServico, avisoErro, limparAvisoErro, icone, ICONES, folhaDaNota, lugarDoCarimbo, seloSituacao, emDemonstracao } from '../ui.js';
 import { api, ErroApi } from '../api.js';
 import { rascunhoLocal, removerLocal, contextoConta, conferirContexto } from '../store.js';
 import { salvarAgora } from '../rascunho.js';
@@ -15,7 +15,7 @@ const CAMPO_TELA = {
 };
 
 // Dados da obra (construção civil) ou do imóvel (IBS/CBS) em uma linha: endereço, CIB ou CNO, e a inscrição imobiliária.
-function textoObra(o) {
+export function textoObra(o) {
   if (!o) return 'Falta informar';
   const e = o.endereco || {};
   const id = o.tipo === 'cib' ? `CIB ${o.cib || '—'}` : o.tipo === 'cno' ? `CNO/CEI ${o.cno || '—'}`
@@ -24,7 +24,7 @@ function textoObra(o) {
 }
 
 // Retenções federais (INSS, IRRF, PIS/COFINS/CSLL) e o líquido estimado.
-function linhasRetencoes(r, valor, bloco) {
+export function linhasRetencoes(r, valor, bloco) {
   const rf = r.retencoesFederais || {};
   const retidas = ['pis', 'cofins', 'csll'].filter((k) => rf[k]).map((k) => k.toUpperCase());
   const totalRet = Number(rf.valorContribuicoes || 0) + Number(rf.irrf || 0) + Number(rf.cp || 0);
@@ -33,46 +33,170 @@ function linhasRetencoes(r, valor, bloco) {
     bloco(h('span', { class: 'suave' }, `Líquido estimado a receber: ${moeda(Number(valor) - totalRet)} (antes do ISS retido, se houver).`))];
 }
 
+// Linha de apoio dentro da folha da nota.
+const sob = (...x) => h('span', { class: 'nota-sub' }, ...x);
+const pct = (v) => `${Number(v).toFixed(2).replace('.', ',')}%`;
+
 function textoNaoOptante(p, r, ex, valor) {
-  const pct = (v) => `${Number(v).toFixed(2).replace('.', ',')}%`;
-  const bloco = (...x) => h('span', { style: 'display:block;margin-top:4px' }, ...x);
   const a = ex?.aliquota;
   const aliq = r.pAliq ?? p.aliqIss;
-  const partes = [bloco(`Lucro ${p.apuracao === 'real' ? 'Real' : 'Presumido'}. ISS ${r.issRetido ? 'retido pelo cliente' : 'não retido'}. `,
-    a?.modo === 'obrigatoria' ? (aliq ? `Alíquota na nota: ${pct(aliq)}.` : 'Alíquota: falta informar.') : a?.modo === 'proibida' ? `Alíquota não vai na nota: ${a.motivo}`
+  const partes = [h('b', {}, `Lucro ${p.apuracao === 'real' ? 'Real' : 'Presumido'}. ISS ${r.issRetido ? 'retido pelo cliente' : 'não retido'}.`),
+    sob(a?.modo === 'obrigatoria' ? (aliq ? `Alíquota na nota: ${pct(aliq)}.` : 'Alíquota: falta informar.') : a?.modo === 'proibida' ? `Alíquota não vai na nota: ${a.motivo}`
       : a?.modo === 'opcional' ? (r.pAliq ? `Alíquota na nota: ${pct(r.pAliq)}.` : `Alíquota não vai na nota. ${a.motivo}`) : '')];
   const pc = ex?.pisCofins;
   if (pc) {
-    partes.push(bloco(h('span', { class: 'suave' }, `PIS/COFINS: CST ${pc.cst} (${pc.descricao})`,
-      pc.vPis !== null && pc.vPis !== undefined ? ` — PIS ${moeda(pc.vPis)}, COFINS ${moeda(pc.vCofins)}` : '')));
+    partes.push(sob(`PIS/COFINS: CST ${pc.cst} (${pc.descricao})`,
+      pc.vPis !== null && pc.vPis !== undefined ? ` — PIS ${moeda(pc.vPis)}, COFINS ${moeda(pc.vCofins)}` : ''));
   }
-  partes.push(...linhasRetencoes(r, valor, bloco));
+  partes.push(...linhasRetencoes(r, valor, sob));
   const ibs = ex?.ibscbs?.grupo;
   // Serviço prestado antes de 2026: a nota não leva IBS/CBS.
   if (r.competencia < '2026-01-01') return partes;
-  partes.push(bloco(h('span', { class: 'suave' }, ibs
+  partes.push(sob(ibs
     ? `IBS/CBS: NBS ${ibs.cNBS}, classificação ${ibs.cClassTrib} (CST ${ibs.CST}), operação ${ibs.cIndOp}, uso pessoal: ${ibs.indFinal === '1' ? 'sim' : 'não'}. Valores calculados pela Receita.`
-    : 'IBS/CBS: falta completar a classificação.')));
+    : 'IBS/CBS: falta completar a classificação.'));
   return partes;
 }
 
 // Resumo da tributação que vai na nota, conforme o regime e o que a regra oficial exige.
 function textoTributacao(p, r, ex, valor) {
-  if (p.opSimpNac === '2') return ['ISS tributável, sem retenção. MEI: impostos pagos no DAS (sem alíquota na nota).'];
+  if (p.opSimpNac === '2') return [h('b', {}, 'ISS tributável, sem retenção. MEI: impostos pagos no DAS (sem alíquota na nota).')];
   if (p.opSimpNac === '1') return textoNaoOptante(p, r, ex, valor);
   if (p.opSimpNac !== '3') return ['Regime não informado no perfil.'];
   const reg = { 1: 'tudo pelo Simples', 2: 'federais pelo Simples, ISS fora', 3: 'tudo fora do Simples' }[p.regApTribSN] || '—';
-  const pct = (v) => `${Number(v).toFixed(2).replace('.', ',')}%`;
   const aliq = r.pAliq ?? (r.issRetido && p.regApTribSN === '1' ? p.aliqIssSN : null);
-  const partes = [`ME/EPP (${reg}). `, r.issRetido ? 'ISS retido pelo cliente. ' : 'ISS não retido. '];
+  const partes = [h('b', {}, `ME/EPP (${reg}). `, r.issRetido ? 'ISS retido pelo cliente.' : 'ISS não retido.')];
   const a = ex?.aliquota;
-  if (a?.modo === 'obrigatoria') partes.push(aliq ? `Alíquota do ISS na nota: ${pct(aliq)}` : 'Alíquota do ISS: falta informar', aliq && r.issRetido ? ` (≈ ${moeda(Number(valor) * Number(aliq) / 100)} retidos). ` : '. ');
-  else if (a?.modo === 'proibida') partes.push('Alíquota não vai na nota: ', a.motivo, ' ');
-  else if (a?.modo === 'opcional') partes.push(r.pAliq ? `Alíquota do ISS na nota: ${pct(r.pAliq)}. ` : `Alíquota não vai na nota. ${a.motivo} `);
+  if (a?.modo === 'obrigatoria') partes.push(sob(aliq ? `Alíquota do ISS na nota: ${pct(aliq)}` : 'Alíquota do ISS: falta informar', aliq && r.issRetido ? ` (≈ ${moeda(Number(valor) * Number(aliq) / 100)} retidos).` : '.'));
+  else if (a?.modo === 'proibida') partes.push(sob('Alíquota não vai na nota: ', a.motivo));
+  else if (a?.modo === 'opcional') partes.push(sob(r.pAliq ? `Alíquota do ISS na nota: ${pct(r.pAliq)}.` : `Alíquota não vai na nota. ${a.motivo}`));
   const tot = r.pTotTribSN ?? p.pTotTribSN;
-  partes.push(h('span', { class: 'suave', style: 'display:block' }, `Tributos aproximados (Simples): ${tot ? pct(tot) : 'falta informar'}`));
-  partes.push(...linhasRetencoes(r, valor, (...x) => h('span', { style: 'display:block;margin-top:4px' }, ...x)));
+  partes.push(sob(`Tributos aproximados (Simples): ${tot ? pct(tot) : 'falta informar'}`));
+  partes.push(...linhasRetencoes(r, valor, sob));
   return partes;
+}
+
+export const regimeDaEmpresa = (p) => ({ 2: 'MEI', 3: 'ME/EPP (Simples Nacional)', 1: p.apuracao === 'real' ? 'Lucro Real' : 'Lucro Presumido' })[p.opSimpNac] || '';
+export const enderecoEmLinha = (e) => (e?.cep ? `${e.logradouro}, ${e.numero}${e.complemento ? ` ${e.complemento}` : ''} · ${e.bairro} · CEP ${cep(e.cep)}` : '');
+
+// ----- no celular, "Emitir nota" só liga depois que a folha inteira passou pela tela -----
+const CELULAR = window.matchMedia('(max-width: 56.1875em)');
+const NOME_DO_CAMPO = { emitente: 'emitente', assinatura: 'assinatura', cliente: 'cliente', substitui: 'substituição', servico: 'serviço', descricao: 'descrição',
+  competencia: 'competência', local: 'local', obra: 'obra', imovel: 'imóvel', tributacao: 'tributação', cTribMun: 'código municipal', cNbs: 'código NBS', valor: 'valor' };
+const juntar = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l.at(-1)}` : l[0]);
+
+// `botao` fica com aria-disabled (nunca disabled: dá para chegar nele pelo teclado e pelo leitor de tela), dizendo o que
+// falta; tocar nele leva ao primeiro trecho não visto. O que já cabe na tela conta na hora.
+function exigirLeitura({ folha, botao, rotulo, acao }) {
+  const visto = new Set();
+  const comecou = new Set(); // o alto do campo já passou pela tela
+  const campos = () => [...folha.querySelectorAll('.nota-campo')].filter((c) => NOME_DO_CAMPO[c.dataset.campo]);
+  const faltam = () => campos().filter((c) => !visto.has(c));
+  const anuncio = () => document.getElementById('anuncio');
+  let ativo = true;
+  let ultimo = null;
+  let olhou = false; // a primeira conferência (o que já cabe) liga na hora
+  let ligadoEm = -Infinity;
+  // O pedaço da janela em que se lê: abaixo do topo fixo e acima do botão e da barra.
+  const janela = () => {
+    const topo = document.querySelector('.menu-topo');
+    const alto = topo && getComputedStyle(topo).position === 'sticky' ? Math.max(0, topo.getBoundingClientRect().bottom) : 0;
+    let baixo = innerHeight;
+    for (const el of [document.getElementById('abas'), acao]) {
+      if (!el || !['fixed', 'sticky'].includes(getComputedStyle(el).position)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height && r.top > innerHeight / 3) baixo = Math.min(baixo, r.top);
+    }
+    return [alto, baixo];
+  };
+  const pintar = () => {
+    const f = CELULAR.matches ? faltam() : [];
+    const nomes = f.map((c) => NOME_DO_CAMPO[c.dataset.campo]);
+    const texto = !f.length ? '' : `Falta ver: ${nomes.length > 3 ? `${nomes.slice(0, 3).join(', ')} e mais ${nomes.length - 3}` : juntar(nomes)}`;
+    if (texto === ultimo) return;
+    const estava = ultimo;
+    ultimo = texto;
+    botao.replaceChildren(...(texto ? [texto] : rotulo));
+    if (texto) botao.setAttribute('aria-disabled', 'true'); else botao.removeAttribute('aria-disabled');
+    if (!texto && estava && olhou) ligadoEm = performance.now();
+    if (!texto && estava && anuncio()) anuncio().textContent = 'Você já viu a nota inteira. O botão Emitir nota está ligado.';
+  };
+  const olhar = () => {
+    if (!ativo || !folha.isConnected) return;
+    const [alto, baixo] = janela();
+    for (const c of campos()) {
+      const r = c.getBoundingClientRect();
+      if (r.top >= alto - 1 && r.top < baixo) comecou.add(c);
+      if (comecou.has(c) && r.bottom > alto && r.bottom <= baixo + 1) visto.add(c);
+    }
+    pintar();
+    olhou = true;
+  };
+  const observador = new ResizeObserver(() => olhar());
+  const parar = () => {
+    ativo = false;
+    observador.disconnect();
+    removeEventListener('scroll', aoRolar);
+    removeEventListener('resize', aoRolar);
+  };
+  const aoRolar = () => { if (folha.isConnected) olhar(); else if (comecouNaTela) parar(); };
+  let comecouNaTela = false;
+  addEventListener('scroll', aoRolar, { passive: true });
+  addEventListener('resize', aoRolar);
+  pintar();
+  // Só conta depois que a tela está no lugar e as letras chegaram (com a letra provisória a folha é mais curta).
+  document.fonts.ready.then(() => requestAnimationFrame(() => { if (!ativo) return; comecouNaTela = true; observador.observe(folha); olhar(); }));
+  return {
+    parar,
+    acabouDeLigar: () => performance.now() - ligadoEm < 900,
+    levar() {
+      const c = faltam()[0];
+      if (!c) return;
+      const [alto, baixo] = janela();
+      const r = c.getBoundingClientRect();
+      // Trecho maior que a janela (letra em 200%, descrição longa): primeiro o começo, no toque seguinte o fim.
+      const passo = r.height < baixo - alto - 16 ? (r.top + r.bottom) / 2 - (alto + baixo) / 2 : !comecou.has(c) ? r.top - alto - 4 : r.bottom - baixo + 4;
+      // Salto, sem rolagem animada: a animação passaria pela folha inteira e contaria o que ninguém chegou a ver.
+      scrollBy({ top: passo, behavior: 'instant' });
+      if (anuncio()) anuncio().textContent = `Mostrando: ${NOME_DO_CAMPO[c.dataset.campo]}.`;
+      requestAnimationFrame(olhar);
+    },
+  };
+}
+
+// O carimbo só desce com a confirmação da Receita: vai até o lugar vazio, deixa a marca e volta. Sem movimento, só troca.
+async function baterCarimbo(folha, peca, confirmar) {
+  const lugar = folha.querySelector('.carimbo-lugar');
+  if (!lugar) return;
+  const marcar = () => {
+    const novo = lugarDoCarimbo('emitida');
+    lugar.replaceWith(novo);
+    folha.querySelector('.nota-cab > .selo')?.replaceWith(seloSituacao('emitida'));
+    const quieto = folha.querySelector('.nota-cab > p');
+    if (quieto) quieto.textContent = 'NFS-e confirmada pela Receita.';
+    confirmar();
+    return novo;
+  };
+  const espera = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { marcar(); await espera(250); return; }
+  if (!peca?.getClientRects().length) {
+    marcar().animate([{ transform: 'scale(1.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 500, easing: 'ease-in' });
+    await espera(900);
+    return;
+  }
+  // O centro da borracha (45% da largura, 91% da altura da peça) vai ao centro do lugar do carimbo.
+  const a = peca.getBoundingClientRect();
+  const b = lugar.getBoundingClientRect();
+  const k = 0.6;
+  const dx = b.left + b.width / 2 - (a.left + a.width / 2 - a.width * 0.05 * k);
+  const dy = b.top + b.height / 2 - (a.top + a.height / 2 + a.height * 0.41 * k);
+  const de = getComputedStyle(peca).transform;
+  const em = `translate(${dx}px, ${dy}px) scale(${k})`;
+  peca.animate([{ transform: de }, { transform: em }], { duration: 500, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' });
+  await espera(500);
+  marcar();
+  peca.animate([{ transform: em }, { transform: 'none' }], { duration: 350, delay: 120, easing: 'ease-out', fill: 'forwards' });
+  await espera(850);
 }
 
 export async function tela({ id }) {
@@ -109,11 +233,9 @@ export async function tela({ id }) {
   const eleg = perfil.elegibilidade;
   const pode = validacao.ok && eleg.podeEmitir;
 
-  const linha = (rotulo, ...valor) => h('div', {}, h('dt', {}, rotulo), h('dd', {}, ...valor));
-  const end = t?.endereco;
   const erros = validacao.erros.length
     ? h('div', { class: 'cartao cartao-erro', role: 'alert' },
-      h('h2', { style: 'font-size:19px;margin-top:0' }, 'Corrija antes de emitir'),
+      h('h2', {}, 'Corrija antes de emitir'),
       h('ul', {}, validacao.erros.map((e) => {
         // Cada erro leva ao lugar que o corrige (cadastro do cliente, Dados da empresa ou o campo da nota).
         const d = destinoDoErro(e, { notaId: id, clienteId: nota.rascunho?.clienteId, porProcuracao: !!estado.conta?.empresaPorProcuracao });
@@ -124,58 +246,92 @@ export async function tela({ id }) {
       validacao.erros.some((e) => !destinoDoErro(e, { notaId: id })) ? h('a', { class: 'btn btn-pequeno', href: `#/nota/${id}` }, 'Corrigir') : null)
     : null;
 
-  const botao = h('button', { class: 'btn btn-primario btn-grande', type: 'button', disabled: !pode }, 'Emitir nota');
+  const teste = (perfil.perfil?.ambiente || (nota.homologacao ? 'producao_restrita' : '')) === 'producao_restrita';
+  const emp = perfil.perfil;
+  const local2 = emp.municipio ? `${emp.municipio.nome} - ${emp.municipio.uf}` : '';
+  const folha = folhaDaNota({
+    emitente: { nome: emp.nome || emp.documentoFormatado, documento: emp.documentoFormatado, local: [local2, regimeDaEmpresa(emp)].filter(Boolean).join(' · ') },
+    // Por procuração, quem assina e envia é o certificado do escritório, em nome da empresa.
+    assinatura: perfil.certificado?.procurador ? { titulo: 'Por procuração eletrônica', detalhe: `Certificado do escritório: ${perfil.certificado.titular || ''}` } : null,
+    cliente: t ? { nome: t.nome, documento: `${t.tipo} ${t.documentoExibicao}`, endereco: enderecoEmLinha(t.endereco) } : null,
+    substitui: r.substituicao?.chave ? `NFS-e nº ${r.substituicao.nNfse || '—'}: ao emitir esta, a Receita cancela a original.` : null,
+    servico: nota.servicoNacional ? `${codigoServico(nota.servicoNacional.codigo)} — ${nota.servicoNacional.descricao}` : null,
+    descricao: r.descricao,
+    competencia: r.competencia,
+    local: nota.localPrestacao ? `${nota.localPrestacao.nome} - ${nota.localPrestacao.uf}` : null,
+    obra: nota.servicoNacional?.grupoExigido === 'obra' ? textoObra(r.obra) : null,
+    // Serviço sobre imóvel no Presumido/Real: o imóvel vai no grupo IBS/CBS (E0932).
+    imovel: validacao.exigencias?.ibscbs?.grupo?.imovel || validacao.erros?.some((e) => e.campo === 'imovel') ? textoObra(r.obra) : null,
+    tributacao: textoTributacao(emp, r, validacao.exigencias, nota.valor),
+    cTribMun: r.cTribMun,
+    cNbs: r.cNBS,
+    valor: nota.valor,
+    confira: nota.origemId && !r.substituicao ? ['competencia', 'valor', 'descricao', 'tributacao'] : [],
+  }, 'rascunho', { quieto: 'Ainda não é nota fiscal.' });
+
   // Sem certificado no app, o caminho principal é o Emissor Nacional (usuário e senha ou gov.br).
   const semCertificado = !eleg.podeEmitir && eleg.pendencias.every((p) => String(p.id).startsWith('cert'));
   const assistida = h('a', { class: `btn ${semCertificado ? 'btn-primario btn-grande' : 'btn-texto'}`, href: `#/nota/${id}/assistida` },
     semCertificado ? 'Emitir pelo Emissor Nacional' : 'Prefiro emitir pelo Emissor Nacional (usuário e senha ou gov.br)');
-  const corpo = h('div', { class: 'tela-tarefa' },
-    h('div', { class: 'cabecalho-acoes' }, h('span', { class: 'suave' }, 'Confira os dados antes de enviar à Receita.'),
-      h('a', { class: 'btn btn-pequeno', href: `#/nota/${id}` }, 'Editar')),
-    (perfil.perfil?.ambiente || (nota.homologacao ? 'producao_restrita' : '')) === 'producao_restrita' ? h('p', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Ambiente de testes: '), 'a nota será emitida sem validade jurídica.') : null,
+  const rotulo = ['Emitir nota', h('span', { class: 'no-celular', 'aria-hidden': 'true' }, ` · ${moeda(nota.valor)}`)];
+  const botao = h('button', { class: 'btn btn-primario btn-grande revisao-emitir', type: 'button', disabled: !pode, 'aria-describedby': 'revisao-como' }, rotulo);
+  const peca = h('img', { class: 'revisao-peca', src: '/img/pecas/carimbo.webp', alt: '', width: '584', height: '900' });
+  const acao = h('div', { class: 'revisao-acao' }, semCertificado ? assistida : botao,
+    semCertificado || !pode ? null : h('p', { class: 'visualmente-oculto', id: 'revisao-como' }, 'No celular, o botão liga depois que a nota inteira passar pela tela. Tocar nele antes disso leva ao trecho que falta ver.'));
+  const resumo = h('div', { class: 'revisao-resumo' }, peca,
+    pode ? [h('p', { class: 'revisao-vai' }, 'Você vai emitir'),
+      h('p', { class: 'revisao-valor num' }, moeda(nota.valor)),
+      h('p', { class: 'revisao-como' }, 'como ', h('strong', {}, emp.nome || emp.documentoFormatado)),
+      h('p', { class: 'revisao-comp' }, `Competência ${data(r.competencia)}`)] : null,
+    h('p', { class: 'suave' }, 'Confira os dados antes de enviar à Receita.'));
+  const outro = h('div', { class: 'revisao-outro' },
+    semCertificado ? null : assistida,
+    !pode ? h('p', { class: 'suave' }, 'O rascunho continua salvo. Nada foi enviado à Receita.') : null);
+  const editar = h('a', { class: 'btn', href: `#/nota/${id}` }, icone(ICONES.rascunho), 'Editar');
+  const avisos = h('div', { class: 'revisao-avisos' });
+  anexar(avisos,
+    teste ? h('p', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Ambiente de testes: '), 'a nota será emitida sem validade jurídica.') : null,
     erros,
     // Não impede a emissão, mas a pessoa precisa saber antes de tocar em "Emitir nota".
-    validacao.avisos?.length ? h('div', { class: 'cartao cartao-alerta', role: 'note' }, validacao.avisos.map((a) => h('p', { style: 'margin:0' }, h('strong', {}, 'Atenção: '), a))) : null,
-    pendenciasCartao(eleg),
-    h('div', { class: 'cartao' },
-      h('p', { class: 'suave', style: 'margin:0' }, 'Valor do serviço'),
-      h('p', { class: 'valor-grande', style: 'margin:4px 0 0' }, moeda(nota.valor))),
-    h('div', { class: 'cartao' }, h('dl', { class: 'dados' },
-      linha('Emitente (você)', `${perfil.perfil.nome || ''} ${perfil.perfil.documentoFormatado}`, h('br'), h('span', { class: 'suave' }, `${perfil.perfil.municipio?.nome || ''} - ${perfil.perfil.municipio?.uf || ''} · ${{ 2: 'MEI', 3: 'ME/EPP (Simples Nacional)', 1: perfil.perfil.apuracao === 'real' ? 'Lucro Real' : 'Lucro Presumido' }[perfil.perfil.opSimpNac] || ''}`)),
-      // Por procuração, quem assina e envia é o certificado do escritório, em nome da empresa.
-      perfil.certificado?.procurador ? linha('Assinatura', 'Por procuração eletrônica', h('br'), h('span', { class: 'suave' }, `Certificado do escritório: ${perfil.certificado.titular || ''}`)) : null,
-      linha('Cliente (tomador)', t ? `${t.nome}` : '—', t ? h('br') : null, t ? h('span', { class: 'suave' }, `${t.tipo} ${t.documentoExibicao}`) : null,
-        end?.cep ? h('span', { class: 'suave', style: 'display:block' }, `${end.logradouro}, ${end.numero}${end.complemento ? ` ${end.complemento}` : ''} · ${end.bairro} · CEP ${cep(end.cep)}`) : null),
-      r.substituicao?.chave ? linha('Substitui', `NFS-e nº ${r.substituicao.nNfse || '—'}: ao emitir esta, a Receita cancela a original.`) : null,
-      linha('Serviço (lista nacional)', nota.servicoNacional ? `${codigoServico(nota.servicoNacional.codigo)} — ${nota.servicoNacional.descricao}` : '—'),
-      linha('Descrição na nota', h('span', { style: 'white-space:pre-wrap;font-weight:400' }, r.descricao || '—')),
-      linha('Competência', data(r.competencia)),
-      linha('Local da prestação', nota.localPrestacao ? `${nota.localPrestacao.nome} - ${nota.localPrestacao.uf}` : '—'),
-      nota.servicoNacional?.grupoExigido === 'obra' ? linha('Obra', textoObra(r.obra)) : null,
-      // Serviço sobre imóvel no Presumido/Real: o imóvel vai no grupo IBS/CBS (E0932).
-      validacao.exigencias?.ibscbs?.grupo?.imovel || validacao.erros?.some((e) => e.campo === 'imovel') ? linha('Imóvel (IBS/CBS)', textoObra(r.obra)) : null,
-      linha('Tributação', ...textoTributacao(perfil.perfil, r, validacao.exigencias, nota.valor)),
-      r.cTribMun ? linha('Código municipal', r.cTribMun) : null,
-      r.cNBS ? linha('Código NBS', r.cNBS) : null)),
-    // Fora do rodapé: o caminho alternativo, no fim do conteúdo.
-    semCertificado ? null : assistida,
-    !pode ? h('p', { class: 'suave centro' }, 'O rascunho continua salvo. Nada foi enviado à Receita.') : null,
-    // No rodapé fixo, só a ação principal desta tela.
-    h('div', { class: 'rodape-fixo' }, semCertificado ? assistida : botao));
+    validacao.avisos?.length ? h('div', { class: 'cartao cartao-alerta', role: 'note' }, validacao.avisos.map((a) => h('p', {}, h('strong', {}, 'Atenção: '), a))) : null,
+    pendenciasCartao(eleg));
+  const corpo = h('div', { class: 'revisao' }, avisos,
+    h('div', { class: 'revisao-mesa' }, folha, resumo, acao, outro));
+  const leitura = pode && !semCertificado ? exigirLeitura({ folha, botao, rotulo, acao }) : null;
+  let enviando = false;
 
   botao.addEventListener('click', async () => {
+    if (enviando) return; // nunca dois envios do mesmo rascunho
+    if (botao.getAttribute('aria-disabled') === 'true') { leitura.levar(); return; }
+    // O botão muda de "Falta ver" para "Emitir nota" durante a rolagem: um toque (ou Enter) dado nesse instante não emite.
+    if (leitura?.acabouDeLigar()) return;
     conferirContexto(ctx);
+    enviando = true;
+    leitura?.parar();
     botao.disabled = true;
+    botao.setAttribute('aria-busy', 'true');
+    botao.textContent = 'Enviando à Receita…';
     limparAvisoErro(); // a recusa da tentativa anterior não fica por cima desta
-    const espera = h('div', { role: 'alert', 'aria-busy': 'true', tabindex: '-1' }, carregando('Enviando para a Receita… Não feche o aplicativo.'));
-    corpo.replaceChildren(espera);
-    espera.focus({ preventScroll: true }); // o botão saiu da tela: o foco não cai no topo da página
+    // Enquanto a resposta não chega, nenhum outro caminho de emissão nem de edição na tela.
+    editar.remove();
+    outro.remove();
+    folha.querySelector('.nota-cab > .selo')?.replaceWith(seloSituacao('enviando'));
+    folha.querySelector('.carimbo-lugar')?.replaceWith(lugarDoCarimbo('enviando'));
+    const espera = h('p', { class: 'revisao-espera', role: 'alert', 'aria-busy': 'true', tabindex: '-1' }, 'Enviando para a Receita… Não feche o aplicativo.');
+    acao.append(espera);
+    corpo.classList.add('enviando');
+    espera.focus({ preventScroll: true }); // o botão desligou: o foco não cai no topo da página
     estado.emitindo = true; // até a resposta da Receita, o app não troca de empresa
     try {
       const res = await api('POST', `/api/notas/${id}/emitir`, { versao: nota.versao, revisao: validacao.revisao });
       conferirContexto(ctx);
       estado.ultimoResultado = res.nota;
       if (res.nota.situacao !== 'rascunho' && res.nota.situacao !== 'rejeitada') await removerLocal(id);
+      // Confirmada de verdade (nem demonstração nem ambiente de testes): o carimbo desce antes de abrir o resultado.
+      if (res.nota.situacao === 'emitida' && !res.nota.homologacao && !emDemonstracao() && estado.demo === false && corpo.isConnected) {
+        await baterCarimbo(folha, peca, () => { botao.textContent = 'Emitida'; espera.textContent = 'A Receita confirmou a sua NFS-e.'; }).catch(() => {});
+        conferirContexto(ctx);
+      }
     } catch (e) {
       if (e instanceof ErroApi && [403, 409, 422].includes(e.status)) {
         avisoErro(e.message);
@@ -194,5 +350,5 @@ export async function tela({ id }) {
     ir(`/nota/${id}/resultado`, { substituir: true });
   });
 
-  return { titulo: 'Revisão', tarefa: true, voltar: true, aba: 'emitir', node: corpo };
+  return { titulo: 'Revisão', tarefa: true, voltar: true, aba: 'emitir', node: corpo, abertura: { tipo: 'trabalho', titulo: 'Confira a nota', acoes: [editar], classe: 'abertura-nota' } };
 }

@@ -92,6 +92,13 @@ try {
   const servico = (await post('/api/servicos', { apelido: 'Teste', cTribNac: '010101', descricao: 'Serviço de teste', valorPadrao: '150,00' })).servico;
   const nota = (await post('/api/notas', { rascunho: { clienteId: cliente.id, servicoId: servico.id } })).nota;
   await page.goto(`${base}/#/nota/${nota.id}/revisao`);
+  // No celular, "Emitir nota" só liga depois que a nota inteira passou pela tela: desligado, ele diz o que falta ver e
+  // leva até lá (também pelo teclado). Ligado, um toque repetido logo em seguida não emite.
+  const emitir = page.locator('.revisao-emitir');
+  await page.getByRole('button', { name: /^Falta ver: / }).waitFor();
+  assert.equal(await emitir.getAttribute('aria-disabled'), 'true');
+  for (let i = 0; i < 20 && await emitir.getAttribute('aria-disabled') === 'true'; i++) { await emitir.press('Enter'); await page.waitForTimeout(400); }
+  await page.waitForTimeout(1000);
   await page.getByRole('button', { name: 'Emitir nota', exact: true }).click();
   await page.getByRole('heading', { name: 'Emitida (simulação)', exact: true }).waitFor();
   // Enviar ao cliente em um toque: WhatsApp (mensagem curta e PDF) ou e-mail.
@@ -188,7 +195,7 @@ try {
   assert.equal(await campoValor.inputValue(), '150,00', 'sem valor digitado, entra o de costume do serviço');
   await campoValor.fill('');
   await campoValor.pressSequentially('1.300', { delay: 60 });
-  await page.getByText('R$ 1.300,00').waitFor();
+  await page.locator('.formulario').getByText('R$ 1.300,00').waitFor();
   await page.getByRole('button', { name: 'Teste', exact: true }).click(); // tocar de novo no serviço não troca o valor digitado
   assert.equal(await campoValor.inputValue(), '1.300');
   const idValor = page.url().split('/nota/')[1];

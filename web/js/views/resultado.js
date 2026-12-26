@@ -1,7 +1,11 @@
-import { h, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, situacaoSelo, codigoServico, campo, avisoErro, limparAvisoErro } from '../ui.js';
+import { h, anexar, moeda, dataHora, chaveFormatada, aviso, icone, ICONES, codigoServico, campo, avisoErro, limparAvisoErro, folha, folhaDaNota, seloSituacao, desenhoSituacao, emDemonstracao } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade, comEmpresa } from '../api.js';
 import { ir, estado } from '../app.js';
+import { comCache } from '../store.js';
 import { destinoDoErro } from '../corrigir.js';
+import { textoObra, linhasRetencoes, enderecoEmLinha } from './revisao.js';
+
+const CELULAR = window.matchMedia('(max-width: 56.1875em)');
 
 // Abre o PDF numa nova aba; se o servidor recusar (ex.: XML ainda não obtido),
 // fecha a aba e mostra a mensagem aqui, em vez de uma página de erro.
@@ -55,7 +59,7 @@ function botaoWhatsapp(n) {
   }
   const porLink = () => window.open(`https://wa.me/${celular || ''}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
   return h('button', {
-    class: 'btn btn-primario btn-grande', type: 'button',
+    class: 'btn btn-primario', type: 'button',
     onclick: async () => {
       if (!comPdf) { porLink(); return; }
       const blob = await pdf;
@@ -113,12 +117,12 @@ function blocoCorrigir(n) {
       recarregar();
     } catch (err) {
       if (err instanceof ErroApi && err.dados?.campos) { cMotivo.erro(err.dados.campos.cMotivo); cDesc.erro(err.dados.campos.xMotivo); }
-      erroCanc.replaceChildren(h('strong', {}, err.message), err.dados?.erros?.length ? h('ul', {}, err.dados.erros.map((x) => h('li', {}, x.mensagem, x.codigo ? ` (${x.codigo})` : '', x.proximoPasso ? h('span', { class: 'suave', style: 'display:block' }, `O que fazer: ${x.proximoPasso}`) : null))) : null);
+      erroCanc.replaceChildren(h('strong', {}, err.message), err.dados?.erros?.length ? h('ul', {}, err.dados.erros.map((x) => h('li', {}, x.mensagem, x.codigo ? ` (${x.codigo})` : '', x.proximoPasso ? h('span', { class: 'nota-sub' }, `O que fazer: ${x.proximoPasso}`) : null))) : null);
       erroCanc.hidden = false;
     } finally { btnCanc.disabled = false; btnCanc.textContent = 'Cancelar esta NFS-e'; }
   } }, cMotivo, cDesc, h('label', { class: 'caixa', for: `cancelar-${n.id}` }, certeza, h('span', {}, 'Entendo que o cancelamento é definitivo: a NFS-e deixa de valer na Receita.')), erroCanc, btnCanc);
 
-  return h('section', { class: 'corrigir-nota' },
+  return h('div', { class: 'folha-parte corrigir-nota' },
     h('h3', {}, 'Corrigir esta nota'),
     h('details', {}, h('summary', {}, 'Substituir nota'),
       h('p', { class: 'suave' }, 'Para corrigir valor, descrição, cliente ou tributos: o app cria uma nota nova com os mesmos dados para você ajustar. Ao emitir a nova, a Receita cancela esta automaticamente (cancelamento por substituição).'),
@@ -131,8 +135,7 @@ function blocoCorrigir(n) {
 // O que o app enviou à Receita e a prova do cancelamento, para quem precisar comprovar (só existe nas notas do app).
 function arquivosDoApp(n) {
   const link = (arquivo, texto) => h('a', { class: 'btn btn-texto', href: comEmpresa(`/api/notas/${n.id}/${arquivo}`), download: '' }, icone(ICONES.baixar), texto);
-  const links = [n.documentos?.dps ? link('dps.xml', 'Baixar DPS enviada') : null, n.documentos?.eventoCancelamento ? link('cancelamento.xml', 'Baixar XML do cancelamento') : null].filter(Boolean);
-  return links.length ? h('div', { class: 'acoes-par' }, links) : null;
+  return [n.documentos?.dps ? link('dps.xml', 'Baixar DPS enviada') : null, n.documentos?.eventoCancelamento ? link('cancelamento.xml', 'Baixar XML do cancelamento') : null];
 }
 
 function botaoClonar(n) {
@@ -150,157 +153,248 @@ function botaoClonar(n) {
   }, icone(ICONES.clonar), 'Clonar esta nota');
 }
 
+const linkDanfse = (n) => h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe');
+const linkXml = (n) => h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML');
+
 // Depois de emitir, a próxima ação vem primeiro: enviar ao cliente; PDF e XML ao lado; dados depois.
-function blocoEmitida(n, detalhe) {
-  return [
+function acoesDaEmitida(n, detalhe) {
+  return h('div', { class: 'nota-acoes' },
     // Enviar ao cliente em um toque: WhatsApp (mensagem curta e o PDF) ou e-mail (PDF e XML, texto editável).
-    h('div', { class: 'acoes-par acoes-envio' }, botaoWhatsapp(n),
-      h('a', { class: 'btn btn-grande', href: `#/notas/${n.id}/email` }, icone(ICONES.email), 'E-mail')),
-    n.emails?.length ? h('p', { class: 'suave em-ja-enviado' }, icone(ICONES.email),
-      `Enviada por e-mail em ${dataHora(n.emails[0].enviadoEm)} para ${n.emails[0].para.join(', ')}${n.emails.length > 1 ? ` (e mais ${n.emails.length - 1} envio${n.emails.length > 2 ? 's' : ''})` : ''}.`) : null,
-    h('div', { class: 'acoes-par' },
-      n.documentos?.danfse ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe') : null,
-      n.documentos?.xml !== undefined ? h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML') : null),
+    botaoWhatsapp(n),
+    h('a', { class: 'btn', href: `#/notas/${n.id}/email` }, icone(ICONES.email), 'E-mail'),
+    n.documentos?.danfse ? linkDanfse(n) : null,
+    n.documentos?.xml !== undefined ? linkXml(n) : null,
     // Repetir a nota do mês é rotina: fica à vista, sem rolar até o fim do detalhe.
-    detalhe ? botaoClonar(n) : null,
-    h('p', { class: 'suave' }, compartilhaArquivo()
-      ? '"WhatsApp" envia o DANFSe (PDF) com uma mensagem curta: escolha a conversa do cliente. "E-mail" manda o PDF e o XML.'
-      : 'Neste aparelho, o WhatsApp leva uma mensagem curta com o link para conferir a nota; o PDF não vai junto (use "Ver DANFSe" para anexar). "E-mail" manda o PDF e o XML.'),
-    n.homologacao ? h('p', { class: 'cartao cartao-alerta' }, 'Ambiente de testes: esta nota não tem validade jurídica, e o DANFSe traz esse aviso.') : null,
-    h('dl', { class: 'dados cartao' },
-      h('div', {}, h('dt', {}, 'Número da NFS-e'), h('dd', {}, n.nNfse || '—')),
-      h('div', {}, h('dt', {}, 'Emitida em'), h('dd', {}, dataHora(n.emitidaEm))),
-      detalhe ? null : h('div', {}, h('dt', {}, 'Cliente'), h('dd', {}, n.clienteNome || '—')),
-      detalhe ? null : h('div', {}, h('dt', {}, 'Valor'), h('dd', {}, moeda(n.valor))),
-      h('div', {}, h('dt', {}, 'Chave de acesso'), h('dd', { class: 'chave' }, chaveFormatada(n.chaveAcesso)),
-        h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: async () => { await navigator.clipboard?.writeText(n.chaveAcesso); aviso('Chave copiada.'); } }, icone(ICONES.copiar), 'Copiar chave'))),
-    arquivosDoApp(n),
-    n.documentos?.consultaPublica ? h('a', { class: 'btn btn-texto', href: n.documentos.consultaPublica, target: '_blank', rel: 'noopener' }, icone(ICONES.abrir), 'Conferir na Consulta Pública') : null,
-    n.substitui ? h('p', { class: 'cartao' }, 'Esta nota substitui a ', n.substitui.notaId ? h('a', { href: `#/notas/${n.substitui.notaId}` }, `NFS-e nº ${n.substitui.nNfse || ''}`) : `NFS-e nº ${n.substitui.nNfse || ''}`, ` (${n.substitui.motivo || 'substituição'}).`) : null,
-    detalhe ? blocoCorrigir(n) : null,
-  ];
+    detalhe ? botaoClonar(n) : null);
 }
 
-function montar(n, { detalhe = false } = {}) {
-  const icones = { emitida: '✓', rejeitada: '✕', pendente: '…', enviando: '…', rascunho: '!', cancelada: '✕' };
+// O que foi junto no rascunho enviado. O regime e a alíquota do perfil podem ter mudado depois: aqui só o que está na nota.
+function tributacaoEnviada(n) {
+  const r = n.rascunho;
+  if (!r || n.canal) return null; // trazida de fora: o app não montou essa tributação
+  const sob = (...x) => h('span', { class: 'nota-sub' }, ...x);
+  const pct = (v) => `${Number(v).toFixed(2).replace('.', ',')}%`;
+  return [h('b', {}, r.issRetido ? 'ISS retido pelo cliente.' : 'ISS não retido.'),
+    r.issRetido && r.pAliq ? sob(`Alíquota do ISS informada: ${pct(r.pAliq)}`) : null,
+    r.pTotTribSN ? sob(`Tributos aproximados (Simples): ${pct(r.pTotTribSN)}`) : null,
+    ...linhasRetencoes(r, n.valor, sob)];
+}
+
+// A folha da nota depois do envio: cliente, valor, competência e o lugar do carimbo no alto.
+function folhaDoResultado(n, perfil, naoConferida) {
+  const r = n.rascunho || {};
+  const t = n.tomadorExibicao;
+  const sub = n.substitui;
+  const situacao = n.situacao === 'enviando' ? 'pendente' : n.situacao;
+  const nac = n.servicoNacional || n.servico;
+  const local = !n.canal || r.localPrestacaoIbge ? n.localPrestacao : null;
+  const el = folhaDaNota({
+    emitente: perfil ? { nome: perfil.nome || perfil.documentoFormatado, documento: perfil.documentoFormatado, local: perfil.municipio ? `${perfil.municipio.nome} - ${perfil.municipio.uf}` : '' } : null,
+    cliente: t ? { nome: t.nome, documento: `${t.tipo} ${t.documentoExibicao}`, endereco: enderecoEmLinha(t.endereco) } : n.clienteNome ? { nome: n.clienteNome } : null,
+    substitui: sub ? h('span', {}, 'Esta nota substitui a ', sub.notaId ? h('a', { class: 'nota-link', href: `#/notas/${sub.notaId}` }, `NFS-e nº ${sub.nNfse || ''}`) : `NFS-e nº ${sub.nNfse || ''}`, ` (${sub.motivo || 'substituição'}).`) : null,
+    servico: nac ? `${codigoServico(nac.codigo)} — ${nac.descricao}` : null,
+    descricao: n.descricao,
+    competencia: n.competencia,
+    local: local ? `${local.nome} - ${local.uf}` : null,
+    obra: r.obra && nac ? textoObra(r.obra) : null,
+    tributacao: tributacaoEnviada(n),
+    cTribMun: r.cTribMun,
+    cNbs: r.cNBS,
+    valor: n.valor,
+    teste: n.homologacao,
+  }, situacao, { rotulo: n.situacao === 'emitida' && n.canal ? n.rotulo : n.situacao === 'cancelada' ? n.rotulo : n.situacao === 'enviando' ? 'Enviando' : undefined });
+  // Nota trazida de fora: o que o app não sabe não aparece como campo vazio.
+  if (!tributacaoEnviada(n)) el.querySelector('[data-campo="tributacao"]')?.remove();
+  if (n.canal && !local) el.querySelector('[data-campo="local"]')?.remove();
+  if (!perfil) el.querySelector('[data-campo="emitente"]')?.remove();
+  // XML trazido pela pessoa e não conferido com a Receita: nada de marca de nota confirmada.
+  if (naoConferida) {
+    el.querySelector('.carimbo-lugar')?.replaceChildren(h('img', { src: '/img/marca-vazia.svg', alt: 'Lugar do carimbo, vazio', width: '132', height: '132' }), h('b', { class: 'carimbo-palavra' }, 'Não conferida'));
+    el.querySelector('.nota-cab > .selo')?.replaceWith(seloSituacao('simulacao', `${n.rotulo} · não conferida`));
+  }
+  return el;
+}
+
+// Número, chave e DPS uma vez só, com os arquivos, a correção e o registro: o que não está na folha.
+function folhaDeApoio(n, detalhe) {
+  const par = (rotulo, valor, classe) => h('div', {}, h('dt', {}, rotulo), h('dd', { class: classe }, valor));
+  const temNumero = ['emitida', 'cancelada'].includes(n.situacao);
+  const dados = h('dl', { class: 'dados' },
+    temNumero ? [par('Número da NFS-e', n.nNfse || '—', 'apoio-numero'), n.situacao === 'emitida' ? par('Emitida em', dataHora(n.emitidaEm)) : null] : null);
+  const chave = temNumero ? h('div', { class: 'apoio-chave' }, h('dl', { class: 'dados' }, par('Chave de acesso', chaveFormatada(n.chaveAcesso), 'chave')),
+    n.situacao === 'emitida' ? h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: async () => { await navigator.clipboard?.writeText(n.chaveAcesso); aviso('Chave copiada.'); } }, icone(ICONES.copiar), 'Copiar chave') : null) : null;
+  const dps = n.dps ? h('dl', { class: 'dados' }, par('DPS (identificação do envio)', `Série ${n.dps.serie} · nº ${n.dps.numero}`)) : null;
+  const links = [...arquivosDoApp(n), n.situacao === 'emitida' && n.documentos?.consultaPublica ? h('a', { class: 'btn btn-texto', href: n.documentos.consultaPublica, target: '_blank', rel: 'noopener' }, icone(ICONES.abrir), 'Conferir na Consulta Pública') : null].filter(Boolean);
+  const nomes = { envio: 'Envio', reenvio: 'Reenvio da mesma DPS', consulta_dps: 'Consulta da DPS', consulta_nfse: 'Consulta da NFS-e' };
+  const registro = n.historicoEnvio?.length ? h('details', { class: 'folha-parte apoio-registro' }, h('summary', {}, 'Registro de comunicação com a Receita'),
+    h('ul', { class: 'lista-simples' }, n.historicoEnvio.map((c) => h('li', { class: 'suave' },
+      `${dataHora(c.criado_em)} · ${nomes[c.operacao] || c.operacao}: ${c.resultado}${c.codigos ? ` (${c.codigos})` : ''}`)))) : null;
+  const corpo = temNumero || dps || links.length ? h('div', { class: 'folha-corpo' }, temNumero ? dados : null, chave, dps, links.length ? h('div', { class: 'apoio-arquivos' }, links) : null) : null;
+  const corrigir = detalhe && n.situacao === 'emitida' ? blocoCorrigir(n) : null;
+  if (!corpo && !corrigir && !registro) return null;
+  return h('section', { class: 'folha apoio-da-nota', 'aria-label': 'Número, arquivos e registro da nota' }, corpo, corrigir, registro);
+}
+
+// Motivo, o que fazer e o caminho de correção, antes da folha.
+function folhaDoMotivo(n) {
+  const ctxErro = { notaId: n.id, clienteId: n.rascunho?.clienteId, porProcuracao: !!estado.conta?.empresaPorProcuracao };
+  return h('div', { class: `folha motivo motivo-${n.situacao}` },
+    n.erros?.length ? h('ul', { class: 'lista-simples' }, n.erros.map((e) => {
+      const d = destinoDoErro(e, ctxErro);
+      return h('li', {}, desenhoSituacao(n.situacao === 'rejeitada' ? 'rejeitada' : 'rascunho'),
+        h('div', {}, h('strong', {}, e.mensagem), e.proximoPasso ? h('p', {}, h('b', {}, 'O que fazer: '), e.proximoPasso) : null,
+          // Direto ao campo que corrige: o endereço do cliente, o certificado, a alíquota…
+          d ? h('a', { class: 'erro-corrigir', href: d.href }, `${d.rotulo} ›`) : null,
+          e.codigo && e.codigo !== 'NAO_ENVIADA' ? h('p', { class: 'suave' }, `Código oficial ${e.codigo}${e.oficial && e.oficial !== e.mensagem ? `: ${e.oficial}` : ''}`) : null));
+    })) : null,
+    h('a', { class: 'btn btn-primario', href: `#/nota/${n.id}` }, n.situacao === 'rejeitada' ? 'Corrigir e enviar de novo' : 'Abrir rascunho'));
+}
+
+function botaoVerificar(n) {
+  let consultando = false;
+  const texto = h('span', {}, 'Verificar situação agora');
+  return h('button', {
+    class: 'btn btn-primario btn-grande', type: 'button', dataset: { foco: 'verificar' },
+    onclick: async (ev) => {
+      if (consultando) return;
+      consultando = true;
+      const b = ev.currentTarget;
+      limparAvisoErro();
+      b.setAttribute('aria-busy', 'true');
+      texto.textContent = 'Consultando a Receita…';
+      try {
+        const r = await api('POST', `/api/notas/${n.id}/verificar`, {});
+        if (r.nota.situacao === 'pendente') aviso('Ainda sem confirmação. Tentaremos de novo automaticamente.');
+        // A tela inteira muda com a situação (título, carimbo, ações).
+        estado.ultimoResultado = r.nota;
+        if (b.isConnected) recarregar();
+      } catch (e) {
+        avisoErro(e instanceof ErroApi ? e.message : 'Não foi possível consultar agora.');
+        consultando = false;
+        b.removeAttribute('aria-busy');
+        texto.textContent = 'Verificar situação agora';
+      }
+    },
+  }, icone(ICONES.atualizar), texto);
+}
+
+// No celular a frase e as ações da Emitida descem para baixo da cena (no computador ficam na parede, acima da folha).
+function frasesEAcoes(frase, acoes) {
+  const topo = h('div', { class: 'nota-topo' }, CELULAR.matches ? [frase, acoes] : null); // no alto da coluna da folha
+  const mudar = () => {
+    if (!topo.isConnected) { CELULAR.removeEventListener('change', mudar); return; }
+    for (const [id, no] of [['abertura-frase', frase], ['abertura-acoes', acoes]]) {
+      const alvo = document.getElementById(id);
+      if (CELULAR.matches) topo.append(no); else alvo.append(no);
+      alvo.hidden = !alvo.childNodes.length;
+    }
+  };
+  CELULAR.addEventListener('change', mudar);
+  return { topo, abertura: CELULAR.matches ? {} : { frase, acoes: [acoes] } };
+}
+
+function montar(n, { detalhe = false, perfil = null } = {}) {
+  const demo = emDemonstracao();
+  const naoConferida = n.situacao === 'emitida' && n.canal === 'emissor_nacional' && n.importadaConferida === false;
   const titulos = {
-    emitida: n.canal === 'emissor_nacional' ? 'Emitida no Emissor Nacional' : n.canal === 'sincronizada' ? 'Emitida fora do app' : estado.demo ? 'Emitida (simulação)' : 'Emitida',
+    emitida: n.canal === 'emissor_nacional' ? 'Emitida no Emissor Nacional' : n.canal === 'sincronizada' ? 'Emitida fora do app' : demo ? 'Emitida (simulação)' : 'Emitida',
     cancelada: n.cancelamento?.tipo === 'substituicao' ? 'Substituída' : 'Cancelada',
     rejeitada: 'Rejeitada',
-    pendente: 'Pendente de confirmação',
-    enviando: 'Pendente de confirmação',
+    pendente: 'Não emita de novo.',
+    enviando: 'Não emita de novo.',
     rascunho: n.erros?.some((e) => e.codigo === 'NAO_ENVIADA') ? 'Não enviada' : 'Rascunho',
   };
   const orientacao = {
-    // XML trazido pela pessoa: o app não falou com a Receita sobre esta nota.
     // XML trazido pela pessoa ou vindo da Receita na sincronização: o app não emitiu esta nota.
-    emitida: n.canal === 'emissor_nacional' || n.canal === 'sincronizada' ? n.aviso : 'A Receita confirmou a sua NFS-e. Envie ao cliente por WhatsApp ou e-mail.',
+    emitida: n.canal === 'emissor_nacional' || n.canal === 'sincronizada' ? n.aviso
+      : demo ? 'Demonstração: a Receita é simulada. Nada foi enviado de verdade, e esta nota não vale como nota fiscal.'
+        : 'A Receita confirmou a sua NFS-e. Envie ao cliente por WhatsApp ou e-mail.',
     cancelada: `${n.cancelamento ? n.aviso : 'Esta NFS-e foi cancelada na Receita. Ela não vale como nota fiscal e não entra nos totais.'} O XML e o DANFSe ficam guardados, com a marca "${n.cancelamento?.tipo === 'substituicao' ? 'SUBSTITUÍDA' : 'CANCELADA'}".`,
     rejeitada: 'A Receita recusou. Nenhuma nota fiscal foi emitida. Veja o motivo, corrija e envie de novo.',
-    pendente: 'A Receita não confirmou a tempo. A nota pode ter sido emitida ou não. NÃO emita de novo: vamos consultar a Receita antes de qualquer reenvio.',
+    pendente: 'A Receita não confirmou a tempo. A nota pode ter sido emitida ou não. Vamos consultar a Receita antes de qualquer reenvio.',
     enviando: 'Aguardando a resposta da Receita. Não emita de novo.',
     rascunho: n.erros?.some((e) => e.codigo === 'NAO_ENVIADA') ? 'Nada foi enviado à Receita. Esta nota ainda não foi emitida.' : 'Esta nota ainda não foi emitida.',
   };
-  const acoes = [];
-  if (n.situacao === 'emitida') acoes.push(...blocoEmitida(n, detalhe));
-  // Cancelada: os documentos continuam à mão para conferência, sem o atalho de enviar ao cliente.
+  const pendente = n.situacao === 'pendente' || n.situacao === 'enviando';
+  const parada = n.situacao === 'rejeitada' || n.situacao === 'rascunho';
+  const frase = h('div', { class: 'nota-frase', role: detalhe ? null : 'alert' },
+    // Antes das ações: quem vai mandar ao cliente precisa saber antes.
+    n.situacao === 'emitida' && n.homologacao ? h('p', { class: 'nota-aviso-teste' }, 'Ambiente de testes: esta nota não tem validade jurídica, e o DANFSe traz esse aviso.') : null,
+    h('p', {}, orientacao[n.situacao]));
+  const el = folhaDoResultado(n, perfil, naoConferida);
+
+  const antes = []; // o que vem antes da folha
+  const depois = []; // e depois dela
+  if (n.alertas?.length) antes.push(h('div', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Avisos da Receita:'), h('ul', {}, n.alertas.map((a) => h('li', {}, `${a.mensagem} (${a.codigo})`)))));
+  if (n.situacao === 'emitida') {
+    depois.push(
+      n.emails?.length ? h('p', { class: 'suave em-ja-enviado' }, icone(ICONES.email),
+        `Enviada por e-mail em ${dataHora(n.emails[0].enviadoEm)} para ${n.emails[0].para.join(', ')}${n.emails.length > 1 ? ` (e mais ${n.emails.length - 1} envio${n.emails.length > 2 ? 's' : ''})` : ''}.`) : null,
+      h('p', { class: 'suave' }, compartilhaArquivo()
+        ? '"WhatsApp" envia o DANFSe (PDF) com uma mensagem curta: escolha a conversa do cliente. "E-mail" manda o PDF e o XML.'
+        : 'Neste aparelho, o WhatsApp leva uma mensagem curta com o link para conferir a nota; o PDF não vai junto (use "Ver DANFSe" para anexar). "E-mail" manda o PDF e o XML.'));
+  }
   if (n.situacao === 'cancelada') {
     const c = n.cancelamento;
     if (c?.tipo === 'substituicao' && c.substituta) {
-      acoes.push(h('p', { class: 'cartao' }, 'Substituída pela ', h('a', { href: `#/notas/${c.substituta.id}` }, `NFS-e nº ${c.substituta.nNfse || ''}`), ` em ${dataHora(c.em)}${c.motivo ? ` (${c.motivo})` : ''}.`));
+      antes.push(h('p', { class: 'cartao' }, 'Substituída pela ', h('a', { href: `#/notas/${c.substituta.id}` }, `NFS-e nº ${c.substituta.nNfse || ''}`), ` em ${dataHora(c.em)}${c.motivo ? ` (${c.motivo})` : ''}.`));
     } else if (c?.tipo === 'cancelamento') {
-      acoes.push(h('p', { class: 'cartao' }, `Cancelada pelo app em ${dataHora(c.em)}. Motivo: ${c.motivo}${c.descricao ? ` — ${c.descricao}` : ''}.`));
+      antes.push(h('p', { class: 'cartao' }, `Cancelada pelo app em ${dataHora(c.em)}. Motivo: ${c.motivo}${c.descricao ? ` — ${c.descricao}` : ''}.`));
     }
-    acoes.push(h('div', { class: 'acoes-par' },
-      h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/danfse`), target: '_blank', rel: 'noopener', onclick: (e) => abrirDanfse(e, n) }, icone(ICONES.documento), 'Ver DANFSe'),
-      h('a', { class: 'btn', href: comEmpresa(`/api/notas/${n.id}/xml`), download: `NFSe-${n.chaveAcesso}.xml` }, icone(ICONES.baixar), 'Baixar XML')),
-    arquivosDoApp(n),
-    h('dl', { class: 'dados cartao' },
-      h('div', {}, h('dt', {}, 'Número da NFS-e'), h('dd', {}, n.nNfse || '—')),
-      h('div', {}, h('dt', {}, 'Chave de acesso'), h('dd', { class: 'chave' }, chaveFormatada(n.chaveAcesso)))));
   }
-  if (n.situacao === 'rejeitada' || n.situacao === 'rascunho') {
-    if (n.erros?.length) {
-      const ctxErro = { notaId: n.id, clienteId: n.rascunho?.clienteId, porProcuracao: !!estado.conta?.empresaPorProcuracao };
-      acoes.push(h('div', { class: 'cartao cartao-erro' }, h('ul', { class: 'lista-simples' }, n.erros.map((e) => {
-        const d = destinoDoErro(e, ctxErro);
-        return h('li', { style: 'margin:8px 0' },
-          h('strong', {}, e.mensagem), e.proximoPasso ? h('p', { style: 'margin:4px 0' }, 'O que fazer: ', e.proximoPasso) : null,
-          // Direto ao campo que corrige: o endereço do cliente, o certificado, a alíquota…
-          d ? h('a', { class: 'erro-corrigir', href: d.href }, `${d.rotulo} ›`) : null,
-          e.codigo && e.codigo !== 'NAO_ENVIADA' ? h('p', { class: 'suave', style: 'margin:0' }, `Código oficial ${e.codigo}${e.oficial && e.oficial !== e.mensagem ? `: ${e.oficial}` : ''}`) : null);
-      }))));
-    }
-    acoes.push(h('a', { class: 'btn btn-primario', href: `#/nota/${n.id}` }, n.situacao === 'rejeitada' ? 'Corrigir e enviar de novo' : 'Abrir rascunho'));
-  }
-  if (n.situacao === 'pendente' || n.situacao === 'enviando') {
-    const b = h('button', {
-      class: 'btn btn-primario', type: 'button',
-      onclick: async () => {
-        b.disabled = true;
-        limparAvisoErro();
-        b.textContent = 'Consultando a Receita…';
-        try {
-          const r = await api('POST', `/api/notas/${n.id}/verificar`, {});
-          if (r.nota.situacao === 'pendente') aviso('Ainda sem confirmação. Tentaremos de novo automaticamente.');
-          // Troca o bloco inteiro: o novo botão precisa apontar para o bloco que está na tela.
-          raiz.replaceWith(montar(r.nota, { detalhe }));
-        } catch (e) {
-          avisoErro(e instanceof ErroApi ? e.message : 'Não foi possível consultar agora.');
-          b.disabled = false; b.textContent = 'Verificar situação agora';
-        }
-      },
-    }, icone(ICONES.atualizar), 'Verificar situação agora');
-    acoes.push(b, h('p', { class: 'suave' }, 'O Nota Sem Stress também verifica sozinho a cada poucos minutos.'));
-  }
-  if (n.alertas?.length) acoes.push(h('div', { class: 'cartao cartao-alerta' }, h('strong', {}, 'Avisos da Receita:'), h('ul', {}, n.alertas.map((a) => h('li', {}, `${a.mensagem} (${a.codigo})`)))));
+  // Na rejeitada o motivo e a correção vêm antes da folha.
+  if (parada) antes.push(folhaDoMotivo(n));
 
-  const extras = [];
-  if (detalhe) {
-    extras.push(h('h3', {}, 'Detalhes'), h('dl', { class: 'dados cartao' },
-      h('div', {}, h('dt', {}, 'Situação'), h('dd', {}, situacaoSelo(n))),
-      h('div', {}, h('dt', {}, 'Cliente'), h('dd', {}, n.tomadorExibicao ? `${n.tomadorExibicao.nome} (${n.tomadorExibicao.tipo} ${n.tomadorExibicao.documentoExibicao})` : '—')),
-      h('div', {}, h('dt', {}, 'Serviço'), h('dd', {}, n.servicoNacional ? `${codigoServico(n.servicoNacional.codigo)} — ${n.servicoNacional.descricao}` : '—')),
-      h('div', {}, h('dt', {}, 'Descrição'), h('dd', { style: 'white-space:pre-wrap;font-weight:400' }, n.descricao || '—')),
-      h('div', {}, h('dt', {}, 'Competência'), h('dd', {}, data(n.competencia))),
-      h('div', {}, h('dt', {}, 'Valor'), h('dd', {}, moeda(n.valor))),
-      n.dps ? h('div', {}, h('dt', {}, 'DPS (identificação do envio)'), h('dd', { class: 'chave' }, `Série ${n.dps.serie} · nº ${n.dps.numero}`)) : null));
-    if (n.historicoEnvio?.length) {
-      const nomes = { envio: 'Envio', reenvio: 'Reenvio da mesma DPS', consulta_dps: 'Consulta da DPS', consulta_nfse: 'Consulta da NFS-e' };
-      extras.push(h('details', {}, h('summary', {}, 'Registro de comunicação com a Receita'),
-        h('ul', { class: 'lista-simples' }, n.historicoEnvio.map((c) => h('li', { class: 'suave', style: 'margin:6px 0' },
-          `${dataHora(c.criado_em)} · ${nomes[c.operacao] || c.operacao}: ${c.resultado}${c.codigos ? ` (${c.codigos})` : ''}`)))));
-    }
-    // Na emitida o botão já está no alto, junto do PDF e do XML.
-    if (!['emitida', 'pendente', 'enviando'].includes(n.situacao)) extras.push(botaoClonar(n));
-  }
+  const apoio = [
+    folhaDeApoio(n, detalhe),
+    // Na emitida e na cancelada o botão já está no alto, junto do PDF e do XML.
+    detalhe && parada ? botaoClonar(n) : null,
+    detalhe ? null : h('a', { class: 'btn btn-texto', href: '#/' }, 'Voltar ao início'),
+  ].filter(Boolean);
 
-  const raiz = h('div', { class: `form-estreito r-${n.situacao === 'enviando' ? 'pendente' : n.situacao}` },
-    h('div', { class: 'resultado', role: detalhe ? undefined : 'alert' },
-      h('div', { class: 'resultado-icone', 'aria-hidden': 'true' }, icones[n.situacao]),
-      h('h2', {}, titulos[n.situacao]),
-      h('p', {}, orientacao[n.situacao])),
-    ...acoes, ...extras,
-    detalhe ? null : h('a', { class: 'btn btn-texto', href: '#/' }, 'Voltar ao início'));
-  return raiz;
+  let abertura;
+  let topo = null;
+  if (n.situacao === 'emitida') {
+    const partes = frasesEAcoes(frase, acoesDaEmitida(n, detalhe));
+    topo = partes.topo;
+    // A cena com a marca só com a confirmação da Receita, fora de demonstração e de testes.
+    abertura = { tipo: 'momento', cena: !demo && !n.homologacao && !naoConferida ? 'marca' : 'limpa', ...partes.abertura, classe: 'abertura-nota abertura-emitida' };
+  } else if (pendente) {
+    abertura = { tipo: 'momento', peca: 'ampulheta', frase, classe: 'abertura-nota abertura-pendente',
+      acoes: [botaoVerificar(n), h('p', { class: 'nota-verifica' }, 'O Nota Sem Stress também verifica sozinho a cada poucos minutos.')] };
+  } else if (n.situacao === 'rejeitada') {
+    abertura = { tipo: 'momento', frase, classe: 'abertura-nota abertura-rejeitada' };
+  } else {
+    abertura = { tipo: 'trabalho', frase, classe: 'abertura-nota',
+      acoes: n.situacao === 'cancelada' ? [linkDanfse(n), linkXml(n), detalhe ? botaoClonar(n) : null].filter(Boolean) : [] };
+  }
+  abertura.titulo = titulos[n.situacao];
+
+  const node = h('div', { class: `resultado r-${pendente ? 'pendente' : n.situacao}` },
+    h('div', { class: 'colunas colunas-resultado' },
+      anexar(h('div', { class: 'coluna' }), [topo], antes, el, depois),
+      h('div', { class: 'coluna coluna-apoio' }, apoio)));
+  return { node, abertura };
 }
+
+const perfilDaEmpresa = () => comCache('perfil', () => api('GET', '/api/perfil?leve=1')).then((x) => x.perfil).catch(() => estado.inicio?.perfil || null);
 
 export async function tela({ id }) {
   let n = estado.ultimoResultado?.id === id ? estado.ultimoResultado : null;
   if (!n) {
     try { n = (await api('GET', `/api/notas/${id}`)).nota; } catch (e) {
       if (e instanceof ErroApi && e.status === 0) {
-        return { titulo: 'Resultado', node: h('div', { class: 'cartao cartao-alerta', role: 'alert' }, h('h2', {}, 'Sem confirmação'), h('p', {}, 'A conexão caiu durante o envio. Não emita de novo. Quando a internet voltar, abra "Notas" para ver a situação.')) };
+        return { titulo: 'Resultado', node: h('div', { class: 'cartao cartao-alerta r-pendente', role: 'alert' }, h('h2', {}, 'Sem confirmação'), h('p', {}, 'A conexão caiu durante o envio. Não emita de novo. Quando a internet voltar, abra "Notas" para ver a situação.')) };
       }
       throw e;
     }
   }
   estado.ultimoResultado = null;
-  return { titulo: 'Resultado', aba: 'notas', node: montar(n) };
+  return { titulo: 'Resultado', aba: 'notas', ...montar(n, { perfil: await perfilDaEmpresa() }) };
 }
 
 export async function detalhe({ id }) {
-  const { nota } = await api('GET', `/api/notas/${id}`);
+  const [{ nota }, perfil] = await Promise.all([api('GET', `/api/notas/${id}`), perfilDaEmpresa()]);
   if (['rascunho'].includes(nota.situacao) && !nota.erros?.length) { ir(`/nota/${id}`, { substituir: true }); return null; }
-  return { titulo: nota.nNfse ? `NFS-e nº ${nota.nNfse}` : nota.situacao === 'rejeitada' ? 'Nota rejeitada' : nota.situacao === 'pendente' ? 'Nota pendente' : 'Nota', aba: 'notas', voltar: true, node: montar(nota, { detalhe: true }) };
+  return { titulo: nota.nNfse ? `NFS-e nº ${nota.nNfse}` : nota.situacao === 'rejeitada' ? 'Nota rejeitada' : nota.situacao === 'pendente' ? 'Nota pendente' : 'Nota', aba: 'notas', voltar: true, ...montar(nota, { detalhe: true, perfil }) };
 }
