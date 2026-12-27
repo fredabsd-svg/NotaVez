@@ -581,7 +581,8 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
   .menu-topo .marca-app img { width: 33px; height: 38px; }
   .menu-topo .marca-app span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .menu-topo .etiqueta { flex: 1; min-width: 0; min-height: 48px; padding: var(--e2) var(--e3); }
-  .menu-topo .etiqueta .ctx-nome { margin: 0; font-size: var(--t14); }
+  /* Nome comprido em até duas linhas: o CNPJ logo abaixo identifica a empresa, e sobra tela para a lista. */
+  .menu-topo .etiqueta .ctx-nome { margin: 0; font-size: var(--t14); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .menu-topo .etiqueta kbd { display: none; }
   .menu-topo .ctx-setas { align-self: center; }
 
@@ -640,13 +641,16 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
 
   .tabela.cartoes, .cartoes tbody { display: block; }
   .cartoes thead { display: none; }
-  .cartoes tbody tr[data-linha] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "cli cli val" "num data sit"; column-gap: var(--e2); align-items: center; padding: var(--e1) var(--e3) var(--e2); border-top: 1px solid var(--fio); }
+  /* Nome e valor em cima; número, data e situação embaixo. O que não couber desce para a linha seguinte, sem passar por cima. */
+  .cartoes tbody tr[data-linha] { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--e2); padding: var(--e1) var(--e3) var(--e2); border-top: 1px solid var(--fio); }
+  .cartoes tbody tr[data-linha]::before { content: ''; order: 2; flex: 0 0 100%; height: 0; }
   .cartoes tbody tr.grupo { display: block; }
   .cartoes tr.grupo th { display: block; padding: var(--e1) var(--e3); white-space: normal; }
   .cartoes td { display: block; height: auto; padding: 0 !important; border: 0; white-space: normal; }
-  .cartoes .col-cliente { grid-area: cli; } .cartoes .col-valor { grid-area: val; justify-self: end; } .cartoes .col-num { grid-area: num; } .cartoes .col-data { grid-area: data; } .cartoes .col-sit { grid-area: sit; justify-self: end; }
+  .cartoes tr[data-linha] > td { order: 3; min-width: 0; max-width: 100%; }
+  .cartoes tr[data-linha] > .col-cliente { order: 0; flex: 1 1 9rem; } .cartoes tr[data-linha] > .col-valor { order: 1; margin-left: auto; } .cartoes tr[data-linha] > .col-sit { margin-left: auto; }
+  .cartoes .col-sit .s-emitida { padding-right: 0; }
   .cartoes .col-desc, .cartoes .col-num:empty { display: none; }
-  .cartoes .col-num:empty + .col-data { grid-row: 2; grid-column: 1 / 3; }
   .cartoes .abre { min-height: 44px; }
 }
 /* Celular em pé: o momento (Emitida, Rejeitada, Enviando) usa o recorte próprio da cena, na largura toda, com o

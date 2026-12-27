@@ -420,6 +420,34 @@ try {
   await page.getByRole('heading', { name: 'Notas recentes' }).waitFor();
   await page.unroute('**/api/inicio');
   await page.goto(`${base}/#/notas`); // as notas da MEI: há emitida e cancelada
+  // Cartões da lista no celular: número de 13 dígitos e situação comprida não passam por cima da data, em nenhuma largura ou letra.
+  await page.locator('.cartoes tr[data-linha]').first().waitFor();
+  for (const [largura, letra] of [[360, 100], [390, 100], [390, 130], [412, 115], [412, 160], [600, 100]]) {
+    await page.setViewportSize({ width: largura, height: 844 });
+    const ruins = await page.evaluate((f) => {
+      document.documentElement.style.fontSize = `${f}%`;
+      const achados = [];
+      for (const tr of document.querySelectorAll('.cartoes tr[data-linha]')) {
+        const num = tr.querySelector('.col-num'); num.textContent = 'NFS-e nº 2026000000022';
+        const sit = tr.querySelector('.col-sit .situacao'); if (sit) sit.lastChild.textContent = 'Emitida (Emissor Nacional)'; // o rótulo mais comprido
+        // Só o texto que se vê: a área de toque do link é maior que o nome, de propósito.
+        const retangulos = [...tr.cells].filter((c) => c.getClientRects().length).flatMap((c) => {
+          const textos = document.createTreeWalker(c, NodeFilter.SHOW_TEXT); const saida = [];
+          while (textos.nextNode()) { const r = document.createRange(); r.selectNodeContents(textos.currentNode); for (const x of r.getClientRects()) if (x.width > 1 && x.height > 1) saida.push([c.className, x]); }
+          return saida;
+        });
+        const linha = tr.getBoundingClientRect();
+        retangulos.forEach(([a, x], i) => {
+          if (x.right > linha.right + 1) achados.push(`${a} sai da linha`);
+          for (const [b, y] of retangulos.slice(i + 1)) if (a !== b && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 3) achados.push(`${a} sobre ${b}`);
+        });
+      }
+      return achados;
+    }, letra);
+    assert.deepEqual(ruins, [], `lista de notas em ${largura} px com letra ${letra}%`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
   await page.locator('.linha-nota', { hasText: '820,00' }).waitFor();
   // Impresso: o menu sai, mas a folha diz de qual empresa é.
   await page.emulateMedia({ media: 'print' });

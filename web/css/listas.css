@@ -277,11 +277,15 @@ details.folha > summary { padding: 0 var(--e4); }
   /* Área de toque de 44 px sem aumentar a linha: o preenchimento e a margem se anulam, e o nome comprido não encavala. */
   .cartoes.densa .abre { min-height: 0; padding-block: 13px; margin-block: -13px; }
   .cartoes.densa tbody tr[data-linha] { padding-block: var(--e2); row-gap: 2px; min-height: 56px; }
-  /* Pendente com número: o selo comprido desce, para não cobrir a data. */
-  .cartoes.tabela-notas tbody tr.linha-pendente[data-linha]:has(.col-num:not(:empty)) { grid-template-areas: "cli cli val" "num data data" "sit sit sit"; }
-  .cartoes.tabela-tomadas tbody tr[data-linha] { grid-template-areas: "cli cli val" "doc doc doc" "num data sit"; }
-  .cartoes .col-doc { grid-area: doc; font-size: var(--t12); color: var(--quieto); }
+  /* CNPJ do fornecedor numa linha só dele, entre o nome e o número. */
+  .cartoes .col-doc { font-size: var(--t12); color: var(--quieto); }
+  .cartoes.tabela-tomadas tr[data-linha] > .col-doc { order: 2; flex: 0 0 100%; }
   .cartoes .col-valor .sob { font-weight: 400; }
+  /* Estas três continuam em grade (caixa de marcar, ou menos dados por linha). */
+  .cartoes:is(.tabela-nfe, .tabela-cadastro, .tabela-servicos) tbody tr[data-linha] { display: grid; align-items: center; column-gap: var(--e2); }
+  .cartoes:is(.tabela-nfe, .tabela-cadastro, .tabela-servicos) tbody tr[data-linha]::before { content: none; }
+  .cartoes:is(.tabela-nfe, .tabela-cadastro, .tabela-servicos) .col-valor { grid-area: val; justify-self: end; }
+  .cartoes.tabela-cadastro .col-doc { grid-area: doc; }
   .cartoes.tabela-nfe tbody tr[data-linha] { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "marca cli val" "marca prazo data" "marca sit sit"; row-gap: 2px; }
   .cartoes .col-marca { grid-area: marca; align-self: start; min-width: 44px; }
   .cartoes .tabela-nfe .col-cliente, .cartoes.tabela-nfe .col-cliente { grid-area: cli; }
@@ -308,7 +312,8 @@ details.folha > summary { padding: 0 var(--e4); }
 @media (max-width: 25em) { .ferramentas input[type="search"]::placeholder { font-size: var(--t13); } }
 /* Muito estreito ou letra em 200%: cada dado da linha na sua própria linha, sem encavalar. */
 @media (max-width: 22em) {
-  .cartoes.densa tbody tr[data-linha] { display: flex; flex-direction: column; align-items: flex-start; }
-  .cartoes.densa tbody tr[data-linha] > td { max-width: 100%; white-space: normal; }
+  .cartoes.densa tbody tr[data-linha] { display: flex; flex-flow: column nowrap; align-items: flex-start; }
+  .cartoes.densa tbody tr[data-linha]::before { content: none; }
+  .cartoes.densa tbody tr[data-linha] > td { flex: none; margin-left: 0; max-width: 100%; white-space: normal; }
   .cartoes.densa .col-valor { text-align: left; }
 }

@@ -220,6 +220,8 @@
 .em-ja-enviado { display: flex; gap: var(--e2); align-items: flex-start; margin: 0; }
 .apoio-da-nota { margin: 0; }
 .apoio-da-nota .apoio-numero { font-size: var(--t22); }
+/* Número de 13 dígitos: a linha inteira, para não partir ao meio. */
+.apoio-da-nota .dados > div:has(> .comprido) { grid-column: 1 / -1; }
 .apoio-da-nota .dados > div { border-bottom: 0; }
 .apoio-da-nota .dados:first-child { grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); column-gap: var(--e4); }
 .apoio-arquivos { display: flex; flex-direction: column; align-items: flex-start; }
@@ -228,7 +230,7 @@
 .corrigir-nota h3 { margin: var(--e1) 0; }
 .corrigir-nota details { border-top: 1px solid var(--fio); margin: 0; }
 .corrigir-nota form { display: block; }
-.corrigir-nota form .btn { width: 100%; justify-content: center; padding-inline: var(--e3); margin-top: var(--e3); }
+.corrigir-nota form .btn, .corrigir-nota > .btn { width: 100%; justify-content: center; padding-inline: var(--e3); margin-top: var(--e3); }
 .apoio-registro { margin: 0; padding: var(--e1) var(--e4); }
 .apoio-registro li { margin: var(--e2) 0; }
 .motivo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e3) var(--e5); margin: 0; padding: var(--e3) var(--e4) var(--e4); border-top: 4px solid var(--verm-cheio); }
