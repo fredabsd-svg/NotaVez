@@ -25,7 +25,7 @@ if (config.sincronizacaoHoras > 0) {
   setInterval(sincronizar, config.sincronizacaoHoras * 3600_000).unref();
 }
 
-// Rede de segurança da cópia para o OneDrive: a cada 15 minutos, retoma a conta que tem o que copiar.
+// Rede de segurança da cópia para o OneDrive: a cada 30 minutos, retoma a conta que tem o que copiar.
 const conferirOneDrive = () => app.ctx.filaOneDrive.verificar().catch((e) => app.log.error(e));
 setTimeout(conferirOneDrive, 60_000).unref();
-setInterval(conferirOneDrive, 15 * 60_000).unref();
+setInterval(conferirOneDrive, 30 * 60_000).unref();

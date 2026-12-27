@@ -27,7 +27,7 @@ function andamento(e, { conectar, tentar }) {
     em_dia: e.ultimaExportacaoEm ? `Última cópia em ${dataHora(e.ultimaExportacaoEm)}. Nota nova vai sozinha.` : 'Nota nova vai sozinha.',
     com_falha: 'Todo o resto foi copiado. O app tenta de novo sozinho.',
     parada: e.continuaEm && !/[Cc]onecte de novo/.test(e.ultimoErro || '') ? `O app tenta de novo sozinho depois de ${dataHora(e.continuaEm)}.` : null,
-    aguardando: 'A cópia começa sozinha em alguns minutos.',
+    aguardando: 'A cópia retoma sozinha em até uma hora.',
     pausada: 'Marque a opção abaixo para continuar de onde parou.',
   }[e.copia];
   const reconectar = /[Cc]onecte de novo/.test(e.ultimoErro || '');

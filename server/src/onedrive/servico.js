@@ -190,7 +190,7 @@ export function criarOneDrive({ db, repo, oauth, nfeRecebidas, dfe, fetch: busca
         });
       } catch {
         if (tentativa < 3 && sessao.limite - Date.now() > 5000) { await esperar(800 * tentativa); continue; }
-        throw interromper(sessao, new ErroOneDrive('O OneDrive não respondeu. A cópia continua sozinha em alguns minutos.', { esperarS: 60, doArquivo: true }));
+        throw interromper(sessao, new ErroOneDrive('O OneDrive não respondeu. A cópia continua sozinha.', { esperarS: 60, doArquivo: true }));
       }
       if (r.ok) return r.status === 204 ? null : await r.json().catch(() => null);
       const j = await r.json().catch(() => null);

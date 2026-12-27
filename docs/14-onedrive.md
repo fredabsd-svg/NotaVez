@@ -43,7 +43,7 @@ Nota Sem Stress/                              (pasta principal; o nome pode ser 
 conectar ou reativar ─┐
 nota emitida/cancelada├─► fila (só o id da conta) ─► copia por até 4 min ─► sobrou nota e andou? ─► fila de novo
 nota nova da Receita ─┤                                                  └► não andou? para
-a cada 15 min, se há  ┘
+a cada 30 min, se há  ┘
 pendência (rede de segurança)
 ```
 
@@ -75,13 +75,15 @@ OneDrive fica com o nome antigo, porque o app não apaga nem renomeia nada lá.
 
 | Limite do plano, por mês | Uso esperado |
 | --- | --- |
-| 5.000 execuções de agenda | cerca de 3.750 (a cada 15 min, mais a busca de hora em hora e uma diária) |
-| 4 h de CPU ativa | cerca de 24 ms por arquivo copiado (medido em produção: 799 arquivos em 19,5 s): 10 mil arquivos gastam 4 minutos. As agendas somam de 1 a 2 h |
+| 5.000 execuções de agenda | cerca de 2.260 (a cada 30 min, mais a busca de hora em hora e uma diária) |
+| 4 h de CPU ativa | cerca de 24 ms por arquivo copiado (medido em produção: 799 arquivos em 19,5 s): 10 mil arquivos gastam 4 minutos. As agendas somam cerca de 1 a 1,5 h |
 | 1 milhão de operações da fila | poucas milhares |
 
-O **banco** também conta: no plano gratuito do Neon são 100 CU-horas por mês (cerca de 400 horas ligado), e a rede de segurança o acorda a
-cada 15 minutos. Se o painel do Neon mostrar o limite perto, troque o agendamento `onedrive` no `vercel.json` para de hora em hora
-(`37 * * * *`): os disparos na hora continuam, só a retomada depois de uma falha demora mais.
+O **banco** também conta: no plano gratuito do Neon são 100 CU-horas por mês (cerca de 400 horas ligado), e ele só desliga depois de 5
+minutos parado. Por isso a rede de segurança confere a cada **30 minutos**, nos minutos 7 e 37: a do minuto 7 aproveita o banco já
+acordado pela busca de hora em hora. As agendas, sozinhas, gastam pela estimativa de 45 a 60 dessas 100 CU-horas; o uso do app
+soma por cima. Se o painel do Neon mostrar o limite perto, troque o agendamento `onedrive` no `vercel.json` para `7 * * * *`: os
+disparos na hora continuam, só a retomada depois de uma falha demora mais.
 
 ## Conexão
 

@@ -3,7 +3,7 @@
 //   pedir(conta) → mensagem {conta} → receber(): copia por até 4 minutos → sobrou nota e houve progresso? pedir de novo.
 //
 // - Quem pede: conectar ou reativar o OneDrive, nota emitida, cancelada ou trazida da Receita, e a rede de segurança (a cada
-//   15 minutos, `verificar`), que só publica se houver o que copiar.
+//   30 minutos, `verificar`), que só publica se houver o que copiar.
 // - Sem progresso, para: nada de laço infinito. A rede de segurança tenta de novo depois.
 // - No máximo uma mensagem esperando por conta (`na_fila_ate`), e uma cópia por vez (`exportando_ate`). A mesma mensagem
 //   entregue duas vezes não duplica nada: o que já foi copiado está registrado, e cada arquivo substitui o mesmo arquivo.
@@ -13,7 +13,7 @@ import { setTimeout as dormir } from 'node:timers/promises';
 import { agora } from '../db/banco.js';
 
 export const TOPICO = 'onedrive-copia';
-const NA_FILA_MS = 30 * 60_000; // mensagem publicada e ainda não recebida: depois disto, outra pode ser publicada
+const NA_FILA_MS = 20 * 60_000; // mensagem publicada e ainda não recebida: depois disto, outra pode ser publicada
 const ATRASO_MAXIMO_S = 900;    // espera maior que esta fica com a rede de segurança
 const ENTREGAS = 8;             // igual ao maxDeliveries do vercel.json
 const PUBLICAR_MS = 10_000;     // a fila que não responde não segura quem pediu

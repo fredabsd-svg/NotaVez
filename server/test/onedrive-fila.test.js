@@ -420,9 +420,9 @@ test('vercel.json: agenda e gatilho da fila de acordo com o que o código espera
   const v = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8'));
   assert.equal(v.crons, undefined, 'com os dois, tudo rodaria em dobro');
   assert.deepEqual(Object.fromEntries(Object.entries(v.schedules).map(([k, x]) => [k, [x.schedule, x.path, x.requestMethod]])), {
-    onedrive: ['*/15 * * * *', '/api/cron/onedrive', 'GET'], sincronizar: ['7 * * * *', '/api/cron/sincronizar', 'GET'], pendentes: ['17 11 * * *', '/api/cron/pendentes', 'GET'] });
+    onedrive: ['7,37 * * * *', '/api/cron/onedrive', 'GET'], sincronizar: ['7 * * * *', '/api/cron/sincronizar', 'GET'], pendentes: ['17 11 * * *', '/api/cron/pendentes', 'GET'] });
   // Hobby: 5.000 execuções por mês, agendadas ou manuais.
-  assert.ok(31 * (24 * 4 + 24 + 1) < 4000);
+  assert.ok(31 * (24 * 2 + 24 + 1) < 2500);
   const f = v.functions['api/onedrive-fila.mjs'];
   assert.equal(f.maxDuration, 300);
   assert.equal(f.includeFiles, v.functions['api/index.mjs'].includeFiles, 'o PDF depende destes arquivos');

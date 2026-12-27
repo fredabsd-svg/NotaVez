@@ -40,7 +40,7 @@
     { "source": "/(img|fontes)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=86400" }] }
   ],
   "schedules": {
-    "onedrive": { "schedule": "*/15 * * * *", "path": "/api/cron/onedrive", "requestMethod": "GET" },
+    "onedrive": { "schedule": "7,37 * * * *", "path": "/api/cron/onedrive", "requestMethod": "GET" },
     "sincronizar": { "schedule": "7 * * * *", "path": "/api/cron/sincronizar", "requestMethod": "GET" },
     "pendentes": { "schedule": "17 11 * * *", "path": "/api/cron/pendentes", "requestMethod": "GET" }
   }

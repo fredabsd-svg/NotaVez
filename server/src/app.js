@@ -266,7 +266,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     console.log(`[sincronização automática] ${JSON.stringify({ ...r, nfe })}`);
     return { ok: true, ...r, nfe };
   });
-  // Rede de segurança da cópia para o OneDrive (a cada 15 minutos): só confere se há o que copiar e publica na fila.
+  // Rede de segurança da cópia para o OneDrive (a cada 30 minutos, para não manter o banco acordado): só confere se há o que copiar e publica na fila.
   app.get('/api/cron/onedrive', async (req) => {
     if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
     const r = await app.ctx.filaOneDrive.verificar();
