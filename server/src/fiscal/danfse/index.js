@@ -17,7 +17,7 @@ import QRCode from 'qrcode';
 import { XMLParser } from 'fast-xml-parser';
 import { municipio } from '../tabelas.js';
 import * as D from './descricoes.js';
-import { chaveNfseValida } from '../../util/documentos.js';
+import { chaveNfseValida, defeitoDaChaveNfse } from '../../util/documentos.js';
 
 const CM = 72 / 2.54;
 const LOGO = readFileSync(new URL('./logo-nfse.png', import.meta.url));
@@ -346,12 +346,17 @@ function blocoPessoa(pg, titulo, p, y, { fone = true, im = true } = {}) {
  * @param {string} xml XML da NFS-e (NFSe/infNFSe) como devolvido pela Sefin Nacional
  * @param {{ marcaDagua?: string }} opcoes marca d'água diagonal (item 2.5): "CANCELADA",
  *   "SUBSTITUÍDA" ou, no modo demonstração, "SIMULAÇÃO"
+ * @param {string} opcoes.chave chave oficial informada pela Receita, usada só se a do XML vier fora do padrão
  * @returns {Promise<Buffer>}
  */
-export async function gerarDanfse(xml, { marcaDagua = null } = {}) {
+export async function gerarDanfse(xml, { marcaDagua = null, chave = null } = {}) {
   const inf = lerXmlNfse(xml);
   const c = montarConteudo(inf);
-  if (!chaveNfseValida(c.chave)) throw new Error('Chave de acesso ausente ou inválida no XML da NFS-e.');
+  // A chave é o identificador do XML. Fora do padrão, vale a que a Receita informou para esta nota; nunca uma montada aqui.
+  if (!chaveNfseValida(c.chave)) {
+    if (!chaveNfseValida(chave)) throw Object.assign(new Error(`${defeitoDaChaveNfse(c.chave)} Sem a chave certa, o PDF não pode ser gerado.`), { codigo: 'CHAVE_FORA_DO_PADRAO' });
+    c.chave = chave;
+  }
 
   const doc = new PDFDocument({
     size: 'A4', layout: 'portrait', margin: 0, autoFirstPage: true, compress: true,

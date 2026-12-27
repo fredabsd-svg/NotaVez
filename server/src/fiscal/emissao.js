@@ -84,7 +84,9 @@ function materialCertificado(certificado) {
   return lerCertificado(pfx, decifrar(certificado._senha));
 }
 
-export function criarServicoEmissao({ repo, fabricaCliente }) {
+export function criarServicoEmissao({ repo, fabricaCliente, aoMudarNota = () => {} }) {
+  // Nota de produção emitida ou cancelada: avisa quem copia as notas (OneDrive). Nunca segura nem derruba a emissão.
+  const avisar = (nota) => { if (nota?.ambiente === 'producao') aoMudarNota(nota.prestadorId); };
   const clientes = new Map();
   async function certificadoCompativel(prestador, certificado) {
     if (!certificado || (!certificado.procurador && certificado.documento !== prestador.documento)
@@ -250,8 +252,9 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
   async function concluirConfirmada(nota) {
     if (nota?.situacao !== 'emitida' || !nota.chaveAcesso) return nota;
     await concluirSubstituicao(nota);
-    if (!await repo.cancelamentoVisto(nota.prestadorId, nota.chaveAcesso) || !await repo.cancelarEmitida(nota.prestadorId, nota.chaveAcesso)) return nota;
-    return repo.notaPorId(nota.id);
+    const cancelada = await repo.cancelamentoVisto(nota.prestadorId, nota.chaveAcesso) && await repo.cancelarEmitida(nota.prestadorId, nota.chaveAcesso);
+    avisar(nota);
+    return cancelada ? repo.notaPorId(nota.id) : nota;
   }
 
   // ---------- Cancelamento (evento e101101) ----------
@@ -297,6 +300,7 @@ export function criarServicoEmissao({ repo, fabricaCliente }) {
       }
       if (r.tipo === 'registrado') {
         await repo.transicionar(nota.id, 'emitida', 'cancelada', { cancelamento: { tipo: 'cancelamento', em: new Date().toISOString(), cMotivo: String(cMotivo), xMotivo: motivo, eventoXml: r.eventoXml || null } });
+        avisar(nota);
         return await repo.notaPorId(nota.id);
       }
       const porProcuracao = !!prestador.usaProcuracao;

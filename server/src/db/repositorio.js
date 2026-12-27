@@ -511,9 +511,24 @@ export function criarRepositorio(db) {
     // Idempotente: a mesma chave baixada de novo não duplica.
     async salvarTomada(prestadorId, ambiente, t) {
       return (await db.run(`INSERT INTO notas_tomadas (id, prestador_id, ambiente, nsu, chave_cifrada, chave_indice, resumo_cifrado, n_nfse, competencia, emitida_em,
-        valor, valor_liquido, iss_retido, situacao, xml_cifrado, baixada_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+        valor, valor_liquido, iss_retido, situacao, xml_cifrado, baixada_em, chave_irregular) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
       novoId(), prestadorId, ambiente, t.nsu, cifrar(t.chaveAcesso), indiceCego(t.chaveAcesso), cifrar(t.resumo), t.nNfse, t.competencia, t.emitidaEm,
-      t.valor, t.valorLiquido, t.issRetido ? 1 : 0, t.situacao || 'normal', cifrar(t.xml), agora())).changes === 1;
+      t.valor, t.valorLiquido, t.issRetido ? 1 : 0, t.situacao || 'normal', cifrar(t.xml), agora(), t.chaveIrregular || 0)).changes === 1;
+    },
+    // Tomada cujo XML veio com a chave fora do padrão: 1 = procurar a oficial na próxima busca; 2 = nem a Receita informa.
+    marcarChaveIrregular: async (prestadorId, id, situacao = 1) => await db.run('UPDATE notas_tomadas SET chave_irregular = ? WHERE prestador_id = ? AND id = ? AND chave_irregular < ?', situacao, prestadorId, id, situacao),
+    tomadasComChaveIrregular: async (prestadorId, ambiente, limite) => (await db.all('SELECT id, nsu, chave_cifrada FROM notas_tomadas WHERE prestador_id = ? AND ambiente = ? AND chave_irregular = 1 ORDER BY nsu LIMIT ?', prestadorId, ambiente, limite))
+      .map((x) => ({ id: x.id, nsu: Number(x.nsu), chave: decifrar(x.chave_cifrada) })),
+    tomadaPorChave: async (prestadorId, ambiente, chave, nsu) => (await db.get('SELECT id FROM notas_tomadas WHERE prestador_id = ? AND ambiente = ? AND chave_indice = ? AND nsu = ?', prestadorId, ambiente, indiceCego(chave), nsu))?.id ?? null,
+    // A chave oficial entra no lugar da irregular, e os arquivos que falharam por causa dela voltam para a cópia do OneDrive.
+    // false: a nota já estava guardada também com a chave certa.
+    async corrigirChaveTomada(prestadorId, ambiente, id, chave) {
+      return await db.transacao(async () => {
+        if (await db.get('SELECT 1 FROM notas_tomadas WHERE prestador_id = ? AND ambiente = ? AND chave_indice = ? AND id <> ?', prestadorId, ambiente, indiceCego(chave), id)) return false;
+        await db.run('UPDATE notas_tomadas SET chave_cifrada = ?, chave_indice = ?, chave_irregular = 0 WHERE prestador_id = ? AND id = ?', cifrar(chave), indiceCego(chave), prestadorId, id);
+        await db.run("UPDATE onedrive_envios SET proxima_em = NULL WHERE prestador_id = ? AND origem = 'nfse_tomada' AND ref_id = ?", prestadorId, id);
+        return true;
+      });
     },
     cancelarTomada: async (prestadorId, ambiente, chave) => (await db.run("UPDATE notas_tomadas SET situacao = 'cancelada' WHERE prestador_id = ? AND ambiente = ? AND chave_indice = ? AND situacao <> 'cancelada'",
       prestadorId, ambiente, indiceCego(chave))).changes === 1,

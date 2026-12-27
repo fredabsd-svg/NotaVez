@@ -63,7 +63,7 @@ const corta = (v, n) => (v === null || v === undefined ? null : String(v).slice(
 const emMs = (iso) => (iso ? Date.parse(iso) : null);
 const violacaoUnica = (e) => e?.code === '23505' || /duplicate key|unique constraint/i.test(String(e?.message || ''));
 
-export function criarNfeRecebidas({ db, repo, acbr, sefaz, consultarCnpj, conferirCadeia }) {
+export function criarNfeRecebidas({ db, repo, acbr, sefaz, consultarCnpj, conferirCadeia, aoMudarNota = () => {} }) {
   // ------------------------------------------------------------------ configuração por empresa
   const linha = (prestadorId) => db.get('SELECT * FROM nfe_distribuicao WHERE prestador_id = ?', prestadorId);
 
@@ -588,7 +588,13 @@ export function criarNfeRecebidas({ db, repo, acbr, sefaz, consultarCnpj, confer
 
   // Lê da ACBr os documentos novos (por NSU, com retomada), baixa os XMLs que faltam e atualiza as manifestações.
   // Nunca pede nova consulta à SEFAZ: só lê o que a ACBr já distribuiu (não consome créditos).
-  async function sincronizar(prestador, { forcar = false, prazoMs = 40_000, limiteXml = 30 } = {}) {
+  // Trouxe nota ou XML: a cópia para o OneDrive começa sozinha.
+  async function sincronizar(prestador, opcoes) {
+    const r = await lerNotas(prestador, opcoes);
+    if (r.documentosNovos || r.xmlsBaixados) aoMudarNota(prestador.id);
+    return r;
+  }
+  async function lerNotas(prestador, { forcar = false, prazoMs = 40_000, limiteXml = 30 } = {}) {
     const base = { situacao: 'concluida', documentosNovos: 0, xmlsBaixados: 0, xmlsComFalha: 0, manifestacoesAtualizadas: 0, certificadoAtualizado: false };
     const atual = await linha(prestador.id);
     if (!pronta(atual)) throw invalido('Ative a busca de NF-e recebidas desta empresa antes de atualizar.');
@@ -743,6 +749,7 @@ export function criarNfeRecebidas({ db, repo, acbr, sefaz, consultarCnpj, confer
         return { status: 'concluido', codigoStatus: null, motivo: null, documentos: lida.documentosNovos, sincronizacao: lida };
       }
       const x = await direto.porChave(prestador, l, alvo);
+      if (x.recebidos) aoMudarNota(prestador.id);
       await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'nfe_recebidas.busca_sefaz', entidade: 'prestador', entidadeId: prestador.id, detalhes: { tipo: 'cons-chave', codigoStatus: x.cStat } });
       return { status: x.cStat === 138 ? 'concluido' : 'erro', codigoStatus: x.cStat, motivo: x.motivo, documentos: x.recebidos, sincronizacao: null };
     }

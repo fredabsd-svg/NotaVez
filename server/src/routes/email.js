@@ -75,6 +75,7 @@ export async function rotasEmail(app) {
       const r = await emailOAuth.concluir({ provedor, token, state: q.state, code: q.code });
       if (r.provedor === 'onedrive') {
         await app.ctx.onedrive.conectar(r.usuarioId, { conta: r.conta, nome: r.nome, refreshToken: r.refreshToken }, req.ip);
+        await app.ctx.filaOneDrive.pedir(r.usuarioId); // o histórico inteiro começa a ser copiado agora, sozinho
         return ir({ conexao: 'ok' });
       }
       await email.conectarOAuth(r.usuarioId, { provedor, conta: r.conta, nome: r.nome, refreshToken: r.refreshToken }, req.ip);

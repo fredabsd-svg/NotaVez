@@ -55,7 +55,7 @@ export const TABELAS = [
   // E-mails enviados com cada nota (depois de notas: aponta para elas).
   { nome: 'notas_emails', escopo: 'empresa', ordem: 'id', ignorar: [],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('nota_id', T, true), col('dados_cifrados', CJ, true), col('enviado_em', T, true)] },
-  { nome: 'notas_tomadas', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice'],
+  { nome: 'notas_tomadas', escopo: 'empresa', ordem: 'id', ignorar: ['chave_indice', 'chave_irregular'],
     colunas: [col('id', T, true), col('prestador_id', T, true), col('ambiente', T, true), col('nsu', I, true), col('chave_cifrada', C, true),
       col('resumo_cifrado', CJ, true), col('n_nfse'), col('competencia'), col('emitida_em'), col('valor'), col('valor_liquido'),
       col('iss_retido', I, true, 0), col('situacao', T, true, 'normal'), col('xml_cifrado', C, true), col('baixada_em', T, true)],

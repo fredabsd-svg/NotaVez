@@ -45,8 +45,9 @@ const configuracao = (url, op) => op.method === 'PUT' && url.endsWith('/distnfe'
 const manifestacao = (url, op) => op.method === 'POST' && url.endsWith('/distribuicao/nfe/manifestacoes');
 
 let app; let db; let nfe; let od;
+const fila = []; // mensagens da cópia para o OneDrive (nada roda sozinho aqui)
 before(async () => {
-  app = await criarApp({ banco: ':memory:', logger: false, servirWeb: false, fetchAcbr, fetchGraph, fetchEmailOAuth: fetchLogin,
+  app = await criarApp({ banco: ':memory:', logger: false, servirWeb: false, publicarNaFila: async (m) => { fila.push(m); }, fetchAcbr, fetchGraph, fetchEmailOAuth: fetchLogin,
     emailOAuth: { microsoft: { clientId: 'x', clientSecret: 'y', tenant: 'common' }, google: { clientId: 'x', clientSecret: 'y' } },
     consultarCnpj: async () => ({ email: 'contato@empresa.test', endereco: { cep: '01001000', municipioIbge: '3550308', logradouro: 'RUA A', numero: '1', bairro: 'CENTRO' } }) });
   ({ db, nfeRecebidas: nfe, onedrive: od } = app.ctx);
@@ -524,7 +525,7 @@ test('um arquivo que o OneDrive recusa (403) espera sozinho; a permissão negada
   await db.run('DELETE FROM onedrive_envios');
   let tentativas = 0; nuvem.recusar = () => { tentativas++; return 403; };
   assert.equal((await od.exportarConta(usuarioId)).parou, true);
-  assert.equal(tentativas, 1);
+  assert.equal(tentativas, 2, 'um pode ser só o arquivo; dois, é a conta');
   assert.match((await od.estado(usuarioId)).ultimoErro, /recusou a gravação/);
 });
 
@@ -534,7 +535,7 @@ test('rodízio: a rodada seguinte começa pela empresa depois da última atendid
   for (const p of ps) for (let i = 1; i <= 3; i++) await tomada(p, i);
   await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
   const umaNota = () => { let fim = false; nuvem.aoGravar = (c) => { if (c.endsWith('.pdf')) fim = true; }; const agora = Date.now; const ate = agora() + 60_000;
-    Date.now = () => (fim ? ate + 1 : agora()); return od.exportarConta(usuarioId, { ateMs: ate }).finally(() => { Date.now = agora; nuvem.aoGravar = null; }); };
+    Date.now = () => (fim ? ate + 1 : agora()); return od.exportarConta(usuarioId, { ateMs: ate, paralelo: 1 }).finally(() => { Date.now = agora; nuvem.aoGravar = null; }); };
   assert.equal((await umaNota()).restantes, true);
   assert.deepEqual([noOneDrive(/\/UM - /).length, noOneDrive(/\/DOIS - /).length], [2, 0]);
   await db.run('UPDATE onedrive_config SET exportando_ate = NULL');
@@ -554,7 +555,11 @@ test('milhares de NF-e já copiadas: uma consulta por empresa (não uma por nota
   for (const k of ['get', 'all']) db[k] = (...a) => { consultas++; return originais[k](...a); };
   try { assert.equal((await od.exportarConta(usuarioId)).arquivos, 0); } finally { Object.assign(db, originais); }
   assert.ok(consultas < 15, `${consultas} consultas`);
-  assert.equal((await od.exportarConta(usuarioId, { ateMs: Date.now() - 1 })).restantes, true);
+  assert.equal((await od.exportarConta(usuarioId, { ateMs: Date.now() - 1 })).restantes, false, 'nada a copiar: não sobra nada');
+  acbr.novaNota(p.documento, { numero: 7100 });
+  await nfe.sincronizar(p, { forcar: true, limiteXml: 100 });
+  const semTempo = await od.exportarConta(usuarioId, { ateMs: Date.now() - 1 });
+  assert.deepEqual([semTempo.arquivos, semTempo.restantes], [0, true], 'o prazo vale antes de cada empresa');
 });
 
 test('outra conta Microsoft: tudo é copiado de novo; a mesma conta: não; a cópia em andamento da conexão antiga para', async () => {
@@ -642,15 +647,20 @@ test('token do OneDrive recusado no meio da rodada: renova uma vez e continua, s
   assert.equal(guardado.refreshToken, `rt-${nuvem.acessos}`, 'o último refresh token fica guardado');
 });
 
-test('rodada do OneDrive: antes da cópia, lê as NF-e recebidas, com parte do tempo', async () => {
+test('NF-e recebidas: lidas na rotina "sincronizar" (a do OneDrive não lê mais nada), e a nota nova pede a cópia sozinha', async () => {
   const { usuarioId } = await conta();
   const p = await empresa(usuarioId);
   acbr.novaNota(p.documento, { numero: 91 });
   await od.conectar(usuarioId, { conta: 'a@x', nome: 'A', refreshToken: 'rt' });
-  const r = await app.inject({ url: '/api/cron/onedrive', headers: { authorization: 'Bearer segredo-do-cron' } });
-  assert.equal(r.statusCode, 200, r.body);
-  assert.equal(r.json().nfe.concluidas, 1);
-  assert.equal(noOneDrive(/NF-e 91 .*resumo\.xml$/).length, 1, 'a nota lida agora já vai na mesma rodada');
+  const cron = async (rota) => { const r = await app.inject({ url: `/api/cron/${rota}`, headers: { authorization: 'Bearer segredo-do-cron' } }); assert.equal(r.statusCode, 200, r.body); return r.json(); };
+  fila.length = 0;
+  assert.deepEqual(await cron('onedrive'), { ok: true, contas: 0, publicadas: 0 });
+  assert.deepEqual(fila, []);
+  assert.equal((await cron('sincronizar')).nfe.concluidas, 1);
+  await new Promise((r) => { setTimeout(r, 20); });
+  assert.deepEqual(fila, [{ conta: usuarioId }]);
+  await app.ctx.filaOneDrive.receber(fila[0]);
+  assert.equal(noOneDrive(/NF-e 91 .*resumo\.xml$/).length, 1);
 });
 
 // ------------------------------------------------------------------------------------------------ e-mail

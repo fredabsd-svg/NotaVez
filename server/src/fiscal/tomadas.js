@@ -11,11 +11,13 @@ import { ErroApp } from '../util/erros.js';
 import { config } from '../config.js';
 import { lerNfseImportada, manterVinculos } from './assistida.js';
 import { mesmaDps } from './conferencia.js';
+import { chaveNfseValida } from '../util/documentos.js';
 
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, htmlEntities: true });
 const txt = (v) => (v === undefined || v === null ? null : String(typeof v === 'object' ? v['#text'] ?? '' : v).trim() || null);
 const LOTES_POR_SINCRONIZACAO = 20;
 const INTERVALO_MINIMO_MS = 60_000;
+const CHAVES_POR_BUSCA = 5; // notas com a chave fora do padrão conferidas de novo a cada busca (uma consulta cada)
 // Função com tempo máximo (300 s na Vercel): a busca de uma empresa pedida na tela também para antes.
 const PRAZO_BUSCA_FUNCAO_MS = 240_000;
 // Cancelamento, cancelamento por substituição, deferido por análise fiscal e de ofício (pelo município).
@@ -73,7 +75,7 @@ const esperar = (ms) => new Promise((r) => { setTimeout(r, ms).unref?.(); });
 // `registrar`: recebe os eventos de auditoria (nota trazida da Receita, nota cancelada no portal).
 // `pausaEntreEmpresasMs`: intervalo entre empresas nas buscas em lote (o ADN limita o consumo).
 // `intervaloMinimoMs`: tempo mínimo entre duas buscas da mesma empresa.
-export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausaEntreEmpresasMs = 1500, intervaloMinimoMs = INTERVALO_MINIMO_MS }) {
+export function criarServicoTomadas({ repo, emissao, registrar = () => {}, aoMudarNota = () => {}, pausaEntreEmpresasMs = 1500, intervaloMinimoMs = INTERVALO_MINIMO_MS }) {
   const emAndamento = new Map();
   const ultimaTentativa = new Map();
 
@@ -123,6 +125,7 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
     const resultado = { novas: 0, canceladas: 0, emitidas: 0, emitidasCanceladas: 0, ilegiveis: 0, lidos: 0 };
     // `incompleta`: parou antes do fim da fila; as telas não podem dar a busca como completa.
     let incompleta = false;
+    let chavesCorrigidas = 0;
     let duracao = 0;
     for (let lote = 0; lote < LOTES_POR_SINCRONIZACAO; lote++) {
       // Sem folga para mais um lote: a posição já está gravada e a próxima busca continua daqui.
@@ -179,10 +182,20 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
         }
         let n;
         try { n = resumoNfse(d.xml); } catch { n = null; }
+        // A chave é o identificador do XML. Se ele veio vazio ou fora do padrão, vale a que a Receita manda junto do documento.
+        if (n && !chaveNfseValida(n.chaveAcesso)) {
+          // Este mesmo documento (NSU) já guardado com a irregular, porque a fila foi relida: só troca a chave, sem criar outra.
+          // Só o identificador igual não basta: ele pode se repetir em notas diferentes.
+          const antiga = chaveNfseValida(d.chaveAcesso) && n.chaveAcesso ? await repo.tomadaPorChave(prestador.id, ambiente, n.chaveAcesso, d.nsu) : null;
+          if (antiga && await usarChaveOficial(prestador, ambiente, antiga, d.chaveAcesso)) { chavesCorrigidas += 1; continue; }
+          if (chaveNfseValida(d.chaveAcesso)) n.chaveAcesso = d.chaveAcesso; else n.chaveIrregular = 2;
+        }
         if (!n?.chaveAcesso) { ilegiveis.push(d.nsu); continue; }
         // A empresa é a tomadora: nota recebida de um fornecedor.
         if (n.tomador?.documento === prestador.documento) {
           if (await repo.salvarTomada(prestador.id, ambiente, { ...n, nsu: d.nsu, xml: d.xml })) resultado.novas += 1;
+          // Sem chave válida, e o identificador já é de outra nota: não dá para guardar as duas. Fica registrado, não some calado.
+          else if (n.chaveIrregular && !await repo.tomadaPorChave(prestador.id, ambiente, n.chaveAcesso, d.nsu)) ilegiveis.push(d.nsu);
         } else if (n.resumo.emitente?.documento === prestador.documento) {
           // A empresa é a emitente: nota emitida por ela (pelo app ou fora dele).
           const situacao = await registrarEmitida(prestador, d.xml);
@@ -202,9 +215,37 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, pausa
       duracao = Date.now() - inicioLote;
       if (lote === LOTES_POR_SINCRONIZACAO - 1) incompleta = true;
     }
+    chavesCorrigidas += await acharChaves(prestador, ambiente, ateMs);
+    // Nota nova, cancelada ou com a chave corrigida: a cópia para o OneDrive começa sozinha.
+    if (ambiente === 'producao' && (resultado.novas || resultado.canceladas || resultado.emitidas || resultado.emitidasCanceladas || chavesCorrigidas)) aoMudarNota(prestador.id);
     // O CPF/CNPJ de quem consultou é só para conferência interna: não sai na resposta da rota.
     const { certificado, ...posicao } = await repo.distribuicao(prestador.id, ambiente, prestador.documento);
     return { ...resultado, incompleta, ...posicao };
+  }
+
+  // Tomadas guardadas com a chave fora do padrão (o app usava só o identificador do XML): lê de novo o documento na Receita, pelo
+  // NSU dele, e fica com a chave oficial que vem junto. Se nem ela servir, a nota não é procurada outra vez.
+  async function acharChaves(prestador, ambiente, ateMs) {
+    let corrigidas = 0;
+    for (const t of await repo.tomadasComChaveIrregular(prestador.id, ambiente, CHAVES_POR_BUSCA)) {
+      if (Date.now() + 15_000 > ateMs) break;
+      const r = await emissao.distribuirDfe(prestador, t.nsu - 1).catch(() => null);
+      if (r?.tipo !== 'ok') break; // a Receita não respondeu: fica para a próxima busca
+      const d = r.documentos.find((x) => x.nsu === t.nsu);
+      let doXml = null;
+      try { doXml = resumoNfse(d?.xml)?.chaveAcesso; } catch { /* documento ilegível */ }
+      // Tem de ser o mesmo documento: mesmo NSU e o mesmo identificador irregular.
+      const certa = d && doXml === t.chave && chaveNfseValida(d.chaveAcesso) ? d.chaveAcesso : null;
+      if (certa && await usarChaveOficial(prestador, ambiente, t.id, certa)) corrigidas++; else await repo.marcarChaveIrregular(prestador.id, t.id, 2);
+    }
+    return corrigidas;
+  }
+  async function usarChaveOficial(prestador, ambiente, id, chave) {
+    if (!await repo.corrigirChaveTomada(prestador.id, ambiente, id, chave)) return false;
+    // Cancelamento que chegou citando a chave certa, quando a nota ainda estava com a outra.
+    if (await repo.cancelamentoVisto(prestador.id, chave)) await repo.cancelarTomada(prestador.id, ambiente, chave);
+    await registrar({ usuarioId: prestador.usuarioId, prestadorId: prestador.id, acao: 'tomada.chave_corrigida', entidade: 'tomada', entidadeId: id });
+    return true;
   }
 
   // Uma sincronização por empresa por vez, e no máximo uma por minuto (o ADN limita o consumo).

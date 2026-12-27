@@ -34,9 +34,10 @@ const api = async (method, url, payload) => {
   assert.equal(r.statusCode, 200, `${method} ${url}: ${JSON.stringify(corpo)}`);
   return corpo;
 };
+const pedidos = []; // mensagens publicadas na fila da cópia
 before(async () => {
   sefaz = await iniciarSefazEmissaoSimulada(cert);
-  app = await criarApp({ banco: ':memory:', logger: false, servirWeb: false, consultarCnpj: async () => ({ razaoSocial: 'EMPRESA', endereco: {} }), fetchGraph, fetchEmailOAuth,
+  app = await criarApp({ banco: ':memory:', logger: false, servirWeb: false, publicarNaFila: async (m) => { pedidos.push(m); }, consultarCnpj: async () => ({ razaoSocial: 'EMPRESA', endereco: {} }), fetchGraph, fetchEmailOAuth,
     emailOAuth: { microsoft: { clientId: 'c', clientSecret: 's', tenant: 'common' } },
     sefazDfe: { ...sefaz.opcoes, relogio: () => new Date(base + Date.now() - inicio), respTec: { cnpj: '11444777000161', contato: 'Suporte', email: 'suporte@exemplo.com.br', fone: '6332150000' } } });
   await api('POST', '/api/conta/cadastrar', { email: 'od@exemplo.com', senha: 'senha-segura-1' });
@@ -65,7 +66,7 @@ async function emitir(modelo, ambiente = 'producao', serie = 1) {
   assert.equal(n.situacao, 'emitida', JSON.stringify(n.erros));
   return n;
 }
-const enviar = async () => (await api('POST', '/api/onedrive/enviar', {})).resultado;
+const enviar = async () => app.ctx.onedrive.exportarConta((await app.ctx.db.get('SELECT usuario_id AS u FROM onedrive_config LIMIT 1')).u, { ateMs: Date.now() + 50_000 });
 const aviso = async () => (await api('GET', '/api/inicio')).oneDrive;
 const notas = {};
 
@@ -110,10 +111,26 @@ test('carta de correção depois da cópia: a nota volta, com a carta ao lado', 
   assert.equal((await enviar()).arquivos, 0);
 });
 
+test('emitir, cancelar e corrigir pedem a cópia sozinhos; nota de teste não', async () => {
+  const passou = async (f) => { await app.ctx.db.run('UPDATE onedrive_config SET na_fila_ate = NULL'); pedidos.length = 0; await f(); await new Promise((r) => { setTimeout(r, 30); }); return pedidos.length; };
+  let n;
+  assert.equal(await passou(async () => { n = await emitir('65', 'producao', 7); }), 1);
+  assert.equal(await passou(() => api('POST', `/api/dfe/documentos/${n.id}/cancelar`, { confirmado: true, justificativa: 'Pedido registrado em duplicidade' })), 1);
+  assert.equal(await passou(() => api('POST', `/api/dfe/documentos/${notas['55'].id}/corrigir`, { confirmado: true, texto: 'Peso bruto correto: 13 kg' })), 1);
+  assert.equal(await passou(() => emitir('65', 'homologacao', 8)), 0);
+  await api('PUT', '/api/dfe/configuracao/65', { ativa: true, emitente: EMITENTE, ambiente: 'producao', serie: 7, dados: {} });
+  await enviar();
+});
+
 test('conexão desfeita ou cópia parada há mais de um dia: o Início avisa; pausada pela pessoa, não', async () => {
   const ontem = new Date(Date.now() - 25 * 3600_000).toISOString();
   await app.ctx.db.run('UPDATE onedrive_config SET ultima_exportacao_em = ? WHERE usuario_id = ?', ontem, usuario);
+  assert.equal(await aviso(), null, 'sem nada a copiar, um dia sem cópia é normal');
+  const { run, all } = app.ctx.db;
+  const guardados = await all('SELECT * FROM onedrive_envios');
+  await run("DELETE FROM onedrive_envios WHERE origem = 'cte'");
   assert.deepEqual(await aviso(), { estado: 'parada', desde: ontem });
+  for (const g of guardados.filter((x) => x.origem === 'cte')) await run('INSERT INTO onedrive_envios (prestador_id, origem, ref_id, arquivo, situacao, enviado_em) VALUES (?,?,?,?,?,?)', g.prestador_id, g.origem, g.ref_id, g.arquivo, g.situacao, g.enviado_em);
   await api('PUT', '/api/onedrive', { ativo: false });
   assert.equal(await aviso(), null);
   await api('PUT', '/api/onedrive', { ativo: true });
