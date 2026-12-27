@@ -248,7 +248,7 @@ function gruposNaoReproduzidos(dps) {
     [tem(mun.exigSusp), 'exigibilidade do ISS suspensa'],
     [tem(mun.BM), 'benefício municipal'],
     [txt(mun.tpRetISSQN) === '3', 'ISS retido pelo intermediário'],
-    [tem(ibs.dest) || !['0', null].includes(txt(ibs.indDest)) || tem(ibs.valores?.gReeRepRes) || tem(ibsTrib.gIBSCBS?.gTribRegular) || tem(ibsTrib.gIBSCBS?.gDif)
+    [tem(ibs.dest) || tem(dps.dest) || !['0', null].includes(txt(ibs.indDest)) || !['0', null].includes(txt(dps.indDest)) || tem(ibs.valores?.gReeRepRes) || tem(ibsTrib.gIBSCBS?.gTribRegular) || tem(ibsTrib.gIBSCBS?.gDif)
       || tem(ibs.tpOper) || tem(ibs.gRefNFSe) || tem(ibs.tpEnteGov) || tem(ibsTrib.gIBSCBS?.cCredPres), 'grupos especiais do IBS/CBS'],
   ].filter(([ha]) => ha).map(([, nome]) => nome);
 }

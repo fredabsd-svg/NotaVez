@@ -50,7 +50,7 @@ export const semAcento = (s) => String(s || '').normalize('NFD').replace(/[\u030
 export const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 export const dataHora = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 export const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
-export const chaveFormatada = (c) => (c ? c.replace(/(\d{4})(?=\d)/g, '$1 ') : '');
+export const chaveFormatada = (c) => (c ? c.replace(/(.{4})(?=.)/g, '$1 ') : '');
 // "2026-11" → "novembro de 2026" (ou "nov", na forma curta dos gráficos).
 export const nomeMes = (m, { curto = false } = {}) => {
   const [a, mm] = String(m || '').split('-').map(Number);

@@ -83,6 +83,13 @@ const recarregar = () => window.dispatchEvent(new HashChangeEvent('hashchange'))
 
 // Corrigir uma NFS-e emitida: substituir (nota nova corrigida; a Receita cancela esta) ou cancelar (definitivo).
 function blocoCorrigir(n) {
+  // Chave no formato novo da Receita (letras no fim): o pedido que o app envia ainda não a aceita.
+  if (n.soNoEmissor) {
+    return h('div', { class: 'folha-parte corrigir-nota' }, h('h3', {}, 'Corrigir esta nota'),
+      h('p', {}, 'Para cancelar ou substituir esta NFS-e, use o Emissor Nacional. A chave dela está no formato novo da Receita, que o app ainda não envia nesses pedidos.'),
+      h('p', { class: 'suave' }, 'Depois, o app reconhece sozinho na próxima busca.'),
+      h('a', { class: 'btn', href: n.soNoEmissor, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir o Emissor Nacional'));
+  }
   // Substituir
   const sMotivo = campo({ rotulo: 'Motivo da substituição', valor: '99', opcoes: MOTIVOS_SUBST });
   const sDesc = campo({ rotulo: 'O que está sendo corrigido', area: true, valor: '', ajuda: 'De 15 a 255 caracteres (obrigatório em "Outros"). Ex.: valor corrigido conforme medição aprovada.', atributos: { maxlength: 255, rows: 3 } });
@@ -220,7 +227,7 @@ function folhaDeApoio(n, detalhe) {
   const par = (rotulo, valor, classe) => h('div', {}, h('dt', {}, rotulo), h('dd', { class: classe }, valor));
   const temNumero = ['emitida', 'cancelada'].includes(n.situacao);
   const dados = h('dl', { class: 'dados' },
-    temNumero ? [par('Número da NFS-e', n.nNfse || '—', 'apoio-numero'), n.situacao === 'emitida' ? par('Emitida em', dataHora(n.emitidaEm)) : null] : null);
+    temNumero ? [par('Número da NFS-e', n.nNfse || '—', `apoio-numero${String(n.nNfse || '').length > 9 ? ' comprido' : ''}`), n.situacao === 'emitida' ? par('Emitida em', dataHora(n.emitidaEm)) : null] : null);
   const chave = temNumero ? h('div', { class: 'apoio-chave' }, h('dl', { class: 'dados' }, par('Chave de acesso', chaveFormatada(n.chaveAcesso), 'chave')),
     n.situacao === 'emitida' ? h('button', { class: 'btn btn-pequeno btn-texto', type: 'button', onclick: async () => { await navigator.clipboard?.writeText(n.chaveAcesso); aviso('Chave copiada.'); } }, icone(ICONES.copiar), 'Copiar chave') : null) : null;
   const dps = n.dps ? h('dl', { class: 'dados' }, par('DPS (identificação do envio)', `Série ${n.dps.serie} · nº ${n.dps.numero}`)) : null;

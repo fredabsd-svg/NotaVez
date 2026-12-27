@@ -4,8 +4,12 @@
 export const somenteDigitos = (s) => String(s ?? '').replace(/\D/g, '');
 export const normalizarCnpj = (s) => String(s ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 
-// Chave de acesso da NFS-e: 50 posições, com a inscrição do emitente nas posições 10 a 23 (o CNPJ pode ter letras).
-export const chaveNfseValida = (c) => /^\d{9}[0-9A-Z]{14}\d{27}$/.test(String(c ?? ''));
+// Chave de acesso da NFS-e: 50 posições, com a inscrição do emitente nas posições 10 a 23 (o CNPJ pode ter letras). No leiaute
+// 1.02 (NT 009 v1.02, item 2.17; produção desde 08/12/2026) o fim mudou: série da DPS (5), código de 4 posições que pode ter
+// letras e o dígito verificador. É o padrão oficial do esquema 1.02, e as chaves anteriores também cabem nele.
+export const chaveNfseValida = (c) => /^\d{9}[0-9A-Z]{14}\d{22}[0-9A-Z]{4}\d$/.test(String(c ?? ''));
+// Com letra no código final: só o leiaute 1.02 da Receita aceita esta chave num pedido (o app ainda envia no 1.01).
+export const chaveSoDoLeiaute102 = (c) => chaveNfseValida(c) && /[A-Z]/.test(String(c).slice(45, 49));
 // O que há de errado com uma chave fora do padrão, em português simples (nada da chave em si).
 export function defeitoDaChaveNfse(c) {
   const s = String(c ?? '');

@@ -71,6 +71,10 @@ documento, pelo número dele (NSU), e troca a chave. Se nem a Receita informar u
 copiado, e a tela diz qual nota ficou sem PDF. Quando a chave é trocada, o PDF sai com a chave certa no nome; o XML que já estava no
 OneDrive fica com o nome antigo, porque o app não apaga nem renomeia nada lá.
 
+Desde 08/12/2026 a chave pode ter **letras no fim** (leiaute 1.02 da Receita). Ela é válida: as notas que uma versão anterior recusou por
+isso são aceitas na busca seguinte, e o PDF volta sozinho para a cópia. A mesma busca relê a fila da empresa uma vez, para trazer as
+notas emitidas fora do app com essa chave, que antes eram puladas.
+
 ### Consumo no plano Hobby
 
 | Limite do plano, por mês | Uso esperado |

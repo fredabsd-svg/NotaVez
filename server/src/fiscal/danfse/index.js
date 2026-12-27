@@ -142,11 +142,18 @@ export function montarConteudo(inf) {
   const ret1 = String(pc.tpRetPisCofins ?? '') === '1';
   const competencia = String(dps.dCompet || '');
 
+  // Leiaute 1.02 (NT 009): destinatário na raiz do infDPS, e deduções/reduções com nome novo (ajuste da base de cálculo).
+  const dest = dps.dest ?? ibsDps?.dest;
+  const indDest = dps.indDest ?? ibsDps?.indDest;
+  const deducaoCalc = vNfse.vCalcDR ?? vNfse.vCalcAjusteBCISSQN;
+  const deducaoDps = vDps.vDedRed ?? vDps.vAjusteBC;
+  const reembolso = ibs?.valores?.vCalcReeRepRes ?? ibs?.valores?.vCalcAjusteBCIBSCBS;
+
   // Destinatário (NT 004/008): grupo dest; sem ele, com IBS/CBS e indDest = 0 → o próprio tomador.
   let destinatario = null;
   let destinatarioAviso = 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e';
-  if (ibsDps?.dest) destinatario = pessoa(ibsDps.dest);
-  else if (ibsDps && String(ibsDps.indDest ?? '0') === '0' && dps.toma) destinatarioAviso = 'O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO';
+  if (dest) destinatario = pessoa(dest);
+  else if (ibsDps && String(indDest ?? '0') === '0' && dps.toma) destinatarioAviso = 'O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO';
 
   const ufEmit = emit.enderNac?.UF || municipio(dps.cLocEmi)?.uf;
   const item99 = String(cTribNac || '').startsWith('99');
@@ -196,10 +203,10 @@ export function montarConteudo(inf) {
       linha3: [
         reticencias(D.tpBM[vNfse.tpBM], 37),
         moeda(vNfse.vCalcBM ?? tribMun.BM?.vRedBCBM),
-        moeda(somar(vNfse.vCalcDR ?? vDps.vDedRed?.vDR, ibs?.valores?.vCalcReeRepRes)),
+        moeda(somar(deducaoCalc ?? deducaoDps?.vDR ?? deducaoDps?.vAjusteBCISSQN, reembolso)),
         moeda(vDps.vDescCondIncond?.vDescIncond),
       ],
-      mostrarLinha3: [vNfse.tpBM, vNfse.vCalcBM, tribMun.BM, vNfse.vCalcDR, vDps.vDedRed, vDps.vDescCondIncond?.vDescIncond].some((x) => !vazio(x)),
+      mostrarLinha3: [vNfse.tpBM, vNfse.vCalcBM, tribMun.BM, deducaoCalc, deducaoDps, vDps.vDescCondIncond?.vDescIncond].some((x) => !vazio(x)),
       bc: moeda(vNfse.vBC), aliquota: percentual(vNfse.pAliqAplic),
       retencao: D.tpRetISSQN[tribMun.tpRetISSQN] || t(tribMun.tpRetISSQN), apurado: moeda(vNfse.vISSQN),
     },
