@@ -490,6 +490,17 @@ export function criarRepositorio(db) {
       return tentativa;
     },
     // Fila lida por uma versão que deixava notas para trás: volta ao início uma única vez.
+    // Chaves que o app recusava e passou a aceitar (a regra mudou): deixam de ser irregulares, e o PDF volta para a cópia do OneDrive.
+    async aceitarChaves(prestadorId, valida) {
+      let n = 0;
+      for (const x of await db.all('SELECT id, chave_cifrada FROM notas_tomadas WHERE prestador_id = ? AND chave_irregular > 0', prestadorId)) {
+        if (!valida(decifrar(x.chave_cifrada))) continue;
+        await db.run('UPDATE notas_tomadas SET chave_irregular = 0 WHERE prestador_id = ? AND id = ?', prestadorId, x.id);
+        await db.run("UPDATE onedrive_envios SET proxima_em = NULL WHERE prestador_id = ? AND origem = 'nfse_tomada' AND ref_id = ?", prestadorId, x.id);
+        n += 1;
+      }
+      return n;
+    },
     reiniciarLeitura: async (prestadorId, ambiente, documento, versao = 2) => (await db.run('UPDATE distribuicao_dfe SET ultimo_nsu = 0, leitura = ? WHERE prestador_id = ? AND ambiente = ? AND documento_indice = ? AND leitura < ?',
       versao, prestadorId, ambiente, indiceCego(`nsu:${documento}`), versao)).changes === 1,
     // Nota emitida pela empresa e cancelada no portal: sai dos totais, mas continua no histórico com o XML.

@@ -120,12 +120,13 @@ export function criarServicoTomadas({ repo, emissao, registrar = () => {}, aoMud
     // trazer as notas que a empresa emitiu fora do app (as tomadas já guardadas não se repetem).
     // Versão 3: CNPJ com letras. As notas que ele emitiu fora do app eram puladas (a chave de acesso também tem letras).
     // Versão 4: o cancelamento de ofício (e305101) era ignorado; todas as filas são relidas uma vez.
-    const versaoLeitura = 4;
+    // Versão 5: chave no formato do leiaute 1.02 (letras no fim, desde 08/12/2026). As notas emitidas fora do app com ela eram puladas.
+    const versaoLeitura = 5;
     if (leitura < versaoLeitura && await repo.reiniciarLeitura(prestador.id, ambiente, prestador.documento, versaoLeitura)) ultimoNsu = 0;
     const resultado = { novas: 0, canceladas: 0, emitidas: 0, emitidasCanceladas: 0, ilegiveis: 0, lidos: 0 };
     // `incompleta`: parou antes do fim da fila; as telas não podem dar a busca como completa.
     let incompleta = false;
-    let chavesCorrigidas = 0;
+    let chavesCorrigidas = await repo.aceitarChaves(prestador.id, chaveNfseValida);
     let duracao = 0;
     for (let lote = 0; lote < LOTES_POR_SINCRONIZACAO; lote++) {
       // Sem folga para mais um lote: a posição já está gravada e a próxima busca continua daqui.

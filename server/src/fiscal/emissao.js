@@ -19,7 +19,13 @@ import { explicar, explicarPorProcuracao, MOTIVOS_NAO_ENVIADA, DPS_DE_OUTRO_SIST
 import { mesmaDps } from './conferencia.js';
 import { ErroApp, invalido } from '../util/erros.js';
 import { caractereRecusado } from '../util/texto.js';
+import { chaveSoDoLeiaute102 } from '../util/documentos.js';
 
+// Chave no formato novo da Receita (letras no fim): a DPS no leiaute 1.01, que o app envia, não a aceita como nota substituída.
+export function conferirChaveSubstituida(chave) {
+  if (!chaveSoDoLeiaute102(chave)) return;
+  throw new ErroApp(409, 'A NFS-e a substituir tem a chave no formato novo da Receita (com letras no fim), e o app ainda não substitui esse tipo. Faça a substituição no Emissor Nacional: o app traz a nota nova sozinho na próxima busca.', { codigo: 'SUBSTITUIR_NO_EMISSOR' });
+}
 
 // Transição da NT 009: dois leiautes com a mesma versão "1.01". O preferido vem da data de troca do ambiente
 // (ambientes.json › leiauteNt009Desde) ou do último que a Receita aceitou neste processo. Se a Receita recusar
@@ -231,6 +237,7 @@ export function criarServicoEmissao({ repo, fabricaCliente, aoMudarNota = () => 
     if (!s) return;
     const original = await repo.notaPorChave(prestador.id, s.chave);
     if (!original || original.id === nota.id) throw new ErroApp(422, 'A NFS-e a substituir não foi encontrada nesta empresa.', { erros: [{ campo: 'substituicao', mensagem: 'A NFS-e a substituir não foi encontrada nesta empresa.', regra: 'Regra' }] });
+    conferirChaveSubstituida(original.chaveAcesso);
     if (original.situacao !== 'emitida') throw new ErroApp(409, `A NFS-e nº ${original.nNfse || ''} não está mais emitida (situação: ${original.situacao}): não dá para substituí-la.`.replace('nº  ', ''));
     if ((original.ambiente || prestador.ambiente) !== prestador.ambiente) throw new ErroApp(409, 'A NFS-e a substituir é de outro ambiente da Receita (testes × produção).');
   }
@@ -266,6 +273,10 @@ export function criarServicoEmissao({ repo, fabricaCliente, aoMudarNota = () => 
       if (!nota) throw new ErroApp(404, 'Nota não encontrada.');
       if (nota.situacao === 'cancelada') throw new ErroApp(409, 'Esta NFS-e já está cancelada.');
       if (nota.situacao !== 'emitida' || !nota.chaveAcesso) throw new ErroApp(409, 'Só dá para cancelar uma NFS-e emitida.');
+      // Chave no formato novo da Receita: o pedido no leiaute 1.01, que o app envia, não a aceita. Nada é tentado às cegas.
+      if (chaveSoDoLeiaute102(nota.chaveAcesso)) {
+        throw new ErroApp(409, 'Esta NFS-e tem a chave no formato novo da Receita (com letras no fim), e o app ainda não cancela esse tipo. Cancele no Emissor Nacional: o app reconhece o cancelamento sozinho na próxima busca.', { codigo: 'CANCELAR_NO_EMISSOR' });
+      }
       const motivo = String(xMotivo ?? '').replace(/\s+/g, ' ').trim();
       const erros = {};
       if (!MOTIVOS_CANCELAMENTO[cMotivo]) erros.cMotivo = 'Escolha o motivo do cancelamento.';

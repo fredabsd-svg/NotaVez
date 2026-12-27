@@ -3,7 +3,8 @@ import { hojeBrasilia } from '../fiscal/dps.js';
 import { servicoNacional, municipio } from '../fiscal/tabelas.js';
 import { ambientesSefin, config } from '../config.js';
 import { gerarDanfse } from '../fiscal/danfse/index.js';
-import { formatarDocumento } from '../util/documentos.js';
+import { conferirChaveSubstituida } from '../fiscal/emissao.js';
+import { formatarDocumento, chaveSoDoLeiaute102 } from '../util/documentos.js';
 import { caractereRecusado } from '../util/texto.js';
 import { ErroApp, naoEncontrado, invalido } from '../util/erros.js';
 import { auditar } from '../security/auditoria.js';
@@ -90,6 +91,8 @@ export async function resumoNota(repo, prestador, n, completo = false) {
       ? { aviso: `Esta NFS-e foi cancelada pelo app (${MOTIVOS_CANCELAMENTO[n.cancelamento.cMotivo] || 'motivo informado'}). Ela não vale como nota fiscal e não entra nos totais.` } : {}),
     importadaConferida: n.canal === 'emissor_nacional' ? n.importadaConferida : undefined,
     canal: n.canal,
+    // Chave no formato novo (letras no fim): cancelar e substituir, por enquanto, só no Emissor Nacional (endereço dele).
+    soNoEmissor: chaveSoDoLeiaute102(n.chaveAcesso) ? amb.emissorNacional : undefined,
     clienteNome: r.tomador?.nome || null,
     valor: n.valor,
     competencia: n.competencia,
@@ -488,6 +491,7 @@ export async function rotasNotas(app) {
     const o = await repo.nota(p.id, req.params.id);
     if (!o) throw naoEncontrado('Nota');
     if (o.situacao !== 'emitida' || !o.chaveAcesso) throw new ErroApp(409, 'Só dá para substituir uma NFS-e emitida.');
+    conferirChaveSubstituida(o.chaveAcesso);
     const cMotivo = String(req.body?.cMotivo ?? '');
     const xMotivo = String(req.body?.xMotivo ?? '').replace(/\s+/g, ' ').trim();
     const erros = {};
