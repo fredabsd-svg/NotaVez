@@ -134,7 +134,7 @@ export async function tela(_, query = {}) {
       // Depois de recuperar a conta, é aqui que se vê para onde as cópias estão indo.
       onedrive?.estado?.conectado ? h('p', {}, 'Conectado à conta ', h('strong', {}, onedrive.estado.conta || 'Microsoft'),
         onedrive.estado.ativo ? '. O envio está ligado.' : '. O envio está desligado.', ' Não reconhece? Desconecte.') : null,
-      h('p', {}, 'De hora em hora, o XML e o PDF das notas de todas as empresas vão para o seu OneDrive, numa pasta por empresa, tipo de nota e mês.'),
+      h('p', {}, 'O XML e o PDF das notas de todas as empresas vão sozinhos para o seu OneDrive, numa pasta por empresa, tipo de nota e mês.'),
       h('a', { class: 'btn', href: '#/onedrive' }, 'Abrir Salvar no OneDrive')),
     parte('Backup e Restauração',
       h('p', {}, 'Baixe uma cópia completa e cifrada de tudo desta conta (empresas, certificados, notas e XML, clientes, serviços e configurações) e restaure quando precisar.'),

@@ -40,7 +40,7 @@ const CORRECAO = [15, 1000];
 const limpo = (v, n = 60) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const digitos = (v) => String(v ?? '').replace(/\D/g, '');
 
-export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = null, enderecos = null, timeoutMs = 40_000, relogio = () => new Date(), respTec = config.respTec, producaoLiberada = config.producaoLiberada }) {
+export function criarServicoDfe({ db, repo, consultarCnpj, aoMudarNota = () => {}, ligada = true, ca = null, enderecos = null, timeoutMs = 40_000, relogio = () => new Date(), respTec = config.respTec, producaoLiberada = config.producaoLiberada }) {
   const modeloOuErro = (codigo) => { const m = modeloDe(String(codigo)); if (!m) throw naoEncontrado('Tipo de nota'); return m; };
 
   // ------------------------------------------------------------------ dados da empresa e configuração de cada modelo
@@ -280,6 +280,7 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
     await db.run(`UPDATE dfe_documentos SET situacao = 'emitida', protocolo = ?, autorizado_em = ?, xml_autorizado_cifrado = ?, erros_json = NULL, processamento_ate = NULL, proxima_verificacao_em = NULL, atualizado_em = ?
       WHERE id = ? AND situacao IN ('enviando', 'pendente')`, protocolo.numero, protocolo.em ? new Date(protocolo.em).toISOString() : agora(), cifrar(m.juntar(xml, protocolo.xml)), agora(), d.id);
     await auditar(db, { usuarioId: null, prestadorId: d.prestador_id, acao: 'dfe.autorizado', entidade: 'dfe', entidadeId: d.id, detalhes: { modelo: m.codigo, cStat: protocolo.cStat } });
+    if (d.ambiente === 'producao') aoMudarNota(d.prestador_id);
   }
   const protocoloVale = (p, chave) => p && AUTORIZADA.has(p.cStat) && p.numero && p.xml && p.chave === chave;
 
@@ -445,6 +446,7 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
       await db.run("UPDATE dfe_documentos SET situacao = 'cancelada', cancelamento_cifrado = ?, atualizado_em = ? WHERE id = ?",
         cifrar({ ...base, situacao: 'registrado', protocolo: x.protocolo, em: x.em ? new Date(x.em).toISOString() : agora(), cStat: x.cStat, xml: m.juntarEvento ? m.juntarEvento(pedido.xmlEvento, x.xml) : pedido.xmlEvento }), agora(), id);
       await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'dfe.cancelado', entidade: 'dfe', entidadeId: id, detalhes: { cStat: x.cStat } });
+      if (d.ambiente === 'producao') aoMudarNota(prestador.id);
       return publico(await linhaDoc(prestador.id, id), { completo: true });
     });
   }
@@ -498,6 +500,7 @@ export function criarServicoDfe({ db, repo, consultarCnpj, ligada = true, ca = n
       }
       await gravar({ ...base, situacao: 'registrada', protocolo: x.protocolo, em: x.em ? new Date(x.em).toISOString() : agora(), xml: m.juntarEvento(pedido.xmlEvento, x.xml) });
       await auditar(db, { usuarioId, prestadorId: prestador.id, acao: 'dfe.corrigido', entidade: 'dfe', entidadeId: id, detalhes: { sequencia, cStat: x.cStat } });
+      if (d.ambiente === 'producao') aoMudarNota(prestador.id);
       return publico(await linhaDoc(prestador.id, id), { completo: true });
     });
   }

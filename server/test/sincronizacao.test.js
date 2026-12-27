@@ -28,13 +28,17 @@ before(async () => {
 });
 after(async () => { await app.close(); await sefin.fechar(); });
 
+let visitante = 0;
 function sessao() {
   let cookie = '';
-  return async (method, url, payload, headers = {}) => {
-    const r = await app.inject({ method, url, payload, remoteAddress: '192.0.2.88', headers: { cookie, ...(method !== 'GET' ? { 'x-notavez': '1' } : {}), ...headers } });
+  const remoteAddress = `192.0.2.${88 + Math.floor(visitante++ / 8)}`; // o limite de cadastros é por endereço
+  const api = async (method, url, payload, headers = {}) => {
+    const r = await app.inject({ method, url, payload, remoteAddress, headers: { cookie, ...(method !== 'GET' ? { 'x-notavez': '1' } : {}), ...headers } });
     if (r.headers['set-cookie']) cookie = [r.headers['set-cookie']].flat().map((c) => c.split(';')[0]).join('; ');
     return { status: r.statusCode, body: r.headers['content-type']?.includes('json') ? r.json() : r.body };
   };
+  api.cookie = () => cookie;
+  return api;
 }
 const pfx = (c) => ({ pfxBase64: c.pfx.toString('base64'), senha: c.senha, consentimento: true });
 const mesPassado = () => { const d = new Date(`${hojeBrasilia().slice(0, 7)}-15T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 10); };
@@ -433,15 +437,80 @@ test('de hora em hora: rodízio pela consulta mais antiga, pula quem está em di
   assert.equal(semTempo.faltaram, total);
 });
 
-test('vercel.json: busca na Receita de hora em hora, com agendamentos diários (aceitos no plano Hobby)', async () => {
+test('vercel.json: busca na Receita de hora em hora, por um agendamento só', async () => {
   const { readFileSync } = await import('node:fs');
-  const { crons } = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8'));
-  const horas = crons.filter((c) => c.path === '/api/cron/sincronizar').map((c) => {
-    const [minuto, hora, ...resto] = c.schedule.split(' ');
-    assert.deepEqual(resto, ['*', '*', '*'], `uma vez por dia: ${c.schedule}`);
-    assert.match(minuto, /^\d+$/);
-    return Number(hora);
+  const { crons, schedules } = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8'));
+  assert.equal(crons, undefined);
+  assert.equal(schedules.sincronizar.schedule, '7 * * * *');
+});
+
+// ---------- chave da nota tomada fora do padrão no XML ----------
+const comIdentificador = (d, id) => { d.xml = d.xml.replace(/(<infNFSe[^>]*\sId=")[^"]*"/, `$1${id}"`); return d; };
+const ultima = () => sefin.estado.distribuicao.at(-1);
+
+test('XML da tomada com identificador fora do padrão: vale a chave que a Receita manda junto, e o PDF sai com ela', async () => {
+  const { api, h, empresaId } = await contaComEmpresa('chave-envelope@exemplo.com');
+  sefin.adicionarTomada({ tomador: EMPRESA, nome: 'FORNECEDOR A' });
+  const { chave } = comIdentificador(ultima(), `NFS${ultima().chave.slice(0, 47)}`);
+  assert.equal((await api('POST', '/api/notas/sincronizar', {}, h)).body.novas, 1);
+  const [t] = (await api('GET', '/api/tomadas', undefined, h)).body.tomadas;
+  assert.equal(t.chaveAcesso, chave);
+  const pdf = await app.inject({ url: `/api/tomadas/${t.id}/danfse?empresa=${empresaId}`, headers: { cookie: (await api.cookie()) } });
+  assert.equal(pdf.statusCode, 200);
+  assert.equal((await app.ctx.db.get('SELECT chave_irregular AS c FROM notas_tomadas WHERE id = ?', t.id)).c, 0);
+});
+
+for (const [caso, lida] of [['a fila é relida', false], ['a fila já passou dela', true]]) {
+  test(`tomada já guardada com a chave errada, e ${caso}: fica com a oficial, sem duplicar; cancelamento que tinha passado vale`, async () => {
+    const { empresaId } = await contaComEmpresa(`chave-guardada-${lida}@exemplo.com`);
+    const { db, repo, tomadas } = app.ctx;
+    const p = await repo.prestador(empresaId);
+    sefin.adicionarTomada({ tomador: EMPRESA, nome: 'FORNECEDOR B' });
+    const d = ultima(); const curta = d.chave.slice(0, 47);
+    comIdentificador(d, `NFS${curta}`);
+    if (lida) { await tomadas.sincronizar(p); await db.run('DELETE FROM notas_tomadas WHERE prestador_id = ?', empresaId); }
+    // Como o app fazia: guardava o identificador do XML, sem olhar a chave da Receita.
+    await repo.salvarTomada(empresaId, p.ambiente, { nsu: d.nsu, chaveAcesso: curta, resumo: { emitente: { nome: 'FORNECEDOR B' } }, nNfse: '1', competencia: '2026-12-01', xml: d.xml });
+    const { id } = await db.get('SELECT id FROM notas_tomadas WHERE prestador_id = ?', empresaId);
+    await db.run("INSERT INTO onedrive_envios (prestador_id, origem, ref_id, arquivo, enviado_em, tentativas, proxima_em) VALUES (?, 'nfse_tomada', ?, 'pdf', '2026-12-01', 3, '2099-01-01')", empresaId, id);
+    await repo.anotarCancelamento(empresaId, d.chave);
+    await repo.marcarChaveIrregular(empresaId, id);
+    const antes = sefin.estado.consultasDistribuicao.length;
+    assert.equal((await tomadas.sincronizar(p)).novas, 0, 'a mesma nota não entra duas vezes');
+    assert.ok(sefin.estado.consultasDistribuicao.length - antes <= 2, 'uma consulta a mais, só para a nota marcada');
+    const linhas = await db.all('SELECT id, chave_cifrada, chave_irregular, situacao FROM notas_tomadas WHERE prestador_id = ?', empresaId);
+    const { decifrar } = await import('../src/security/cripto.js');
+    assert.deepEqual(linhas.map((x) => [x.id, decifrar(x.chave_cifrada), x.chave_irregular, x.situacao]), [[id, d.chave, 0, 'cancelada']]);
+    assert.equal((await db.get('SELECT proxima_em AS x FROM onedrive_envios WHERE ref_id = ?', id)).x, null, 'o PDF volta para a cópia');
   });
-  assert.deepEqual(horas.sort((a, b) => a - b), Array.from({ length: 24 }, (_, i) => i), 'uma rodada em cada hora do dia');
-  assert.ok(crons.length <= 100, 'limite de 100 agendamentos por projeto');
+}
+
+test('identificador repetido em duas notas diferentes: cada uma fica com a sua chave oficial, e nenhuma se perde', async () => {
+  const { empresaId } = await contaComEmpresa('chave-repetida@exemplo.com');
+  const { db, repo, tomadas } = app.ctx;
+  const p = await repo.prestador(empresaId);
+  sefin.adicionarTomada({ tomador: EMPRESA, nome: 'ALFA' }); const alfa = comIdentificador(ultima(), 'NFS57');
+  // ALFA já estava guardada só com o "57" do XML; BETA chega depois, com o mesmo "57".
+  await repo.salvarTomada(empresaId, p.ambiente, { nsu: alfa.nsu, chaveAcesso: '57', resumo: { emitente: { nome: 'ALFA' } }, nNfse: '57', competencia: '2026-12-01', xml: alfa.xml });
+  sefin.adicionarTomada({ tomador: EMPRESA, nome: 'BETA' }); const beta = comIdentificador(ultima(), 'NFS57');
+  await tomadas.sincronizar(p);
+  const { decifrar } = await import('../src/security/cripto.js');
+  const l = (await db.all('SELECT nsu, chave_cifrada FROM notas_tomadas WHERE prestador_id = ? ORDER BY nsu', empresaId)).map((x) => [Number(x.nsu), decifrar(x.chave_cifrada)]);
+  assert.deepEqual(l, [[alfa.nsu, alfa.chave], [beta.nsu, beta.chave]]);
+});
+
+test('nem a Receita informa uma chave válida: nada é inventado, e a nota não é procurada de novo a cada busca', async () => {
+  const { empresaId } = await contaComEmpresa('chave-sem-jeito@exemplo.com');
+  const { db, repo, tomadas } = app.ctx;
+  sefin.adicionarTomada({ tomador: EMPRESA, nome: 'FORNECEDOR C' });
+  const d = ultima(); const curta = d.chave.slice(0, 47);
+  comIdentificador(d, `NFS${curta}`); d.chave = curta;
+  const p = await repo.prestador(empresaId);
+  await tomadas.sincronizar(p);
+  const l = await db.get('SELECT id, chave_irregular FROM notas_tomadas WHERE prestador_id = ?', empresaId);
+  assert.equal(l.chave_irregular, 2);
+  const { gerarDanfse } = await import('../src/fiscal/danfse/index.js');
+  await assert.rejects(gerarDanfse(d.xml, { chave: curta }), (e) => e.codigo === 'CHAVE_FORA_DO_PADRAO' && /tem 47 posições/.test(e.message) && !e.message.includes(curta));
+  await repo.marcarChaveIrregular(empresaId, l.id);
+  assert.equal((await repo.tomadasComChaveIrregular(empresaId, p.ambiente, 5)).length, 0);
 });

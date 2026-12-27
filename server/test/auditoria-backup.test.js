@@ -253,17 +253,15 @@ test('A051: NF-e cancelada pelo emitente vai de novo, com um arquivo CANCELADA',
   assert.equal((await od.exportarConta(c.usuarioId)).arquivos, 0);
 });
 
-test('A161, A162 e A348: lote cheio é avisado, e XML de nota nova passa na frente de PDF que espera', async () => {
+test('A161, A162 e A348: mais notas que um lote vão na mesma rodada, e XML de nota nova passa na frente de PDF que espera', async () => {
   const c = await contaComOneDrive('lote@exemplo.test', '45723174000110');
   for (let i = 0; i < 601; i++) await documentoNfe(c.empresaId, i);
   const semDanfe = () => { throw Object.assign(new Error('sem créditos'), { motivo: 'creditos', extra: { motivo: 'creditos' } }); };
   const od = oneDrive({ pdf: semDanfe });
   const r = await od.exportarConta(c.usuarioId, { ateMs: Date.now() + 500_000 });
-  assert.equal(r.restantes, true);
+  assert.deepEqual([r.falhas, r.restantes], [601, false], 'todos os DANFE foram tentados e esperam a próxima tentativa');
   const xmls = () => app.ctx.db.get("SELECT count(*)::int n FROM onedrive_envios WHERE prestador_id = ? AND arquivo = 'xml' AND situacao IS NOT NULL", c.empresaId);
-  assert.equal((await xmls()).n, 600);
-  await od.exportarConta(c.usuarioId, { ateMs: Date.now() + 500_000 });
-  assert.equal((await xmls()).n, 601, 'a última entra mesmo com 600 PDF pendentes');
+  assert.equal((await xmls()).n, 601, 'lote atrás de lote na mesma rodada: a última entra mesmo com 600 PDF pendentes');
 });
 
 test('A285: empresa removida durante a cópia não derruba a rodada', async () => {

@@ -75,13 +75,15 @@ async function fetchGraph(url, op = {}) {
 }
 
 let sefin; let app;
+const fila = []; // mensagens publicadas (nada roda sozinho neste teste)
+const copiar = async () => app.ctx.onedrive.exportarConta((await app.ctx.db.get("SELECT id FROM usuarios WHERE email = 'onedrive@exemplo.com'")).id, { ateMs: Date.now() + 50_000 });
 before(async () => {
   sefin = await iniciarSefinSimulada({ caPem: cert.caPem, caChavePem: cert.caChavePem, certClientePem: cert.certPem });
   ambientesSefin.producao_restrita.sefin = sefin.baseUrl;
   ambientesSefin.producao_restrita.parametros = sefin.baseParametros;
   Object.assign(process.env, acbr.env);
   app = await criarApp({ banco: ':memory:', logger: false, servirWeb: false, fabricaCliente: (o) => criarClienteSefin({ ...o, ca: sefin.ca }),
-    emailOAuth: CREDENCIAIS, fetchEmailOAuth: fetchLogin, fetchGraph, fetchAcbr: acbr.fetch,
+    emailOAuth: CREDENCIAIS, fetchEmailOAuth: fetchLogin, fetchGraph, fetchAcbr: acbr.fetch, publicarNaFila: async (m, o) => { fila.push({ ...m, ...o }); },
     consultarCnpj: async () => ({ razaoSocial: 'EMPRESA TESTE', email: 'contato@empresa.test', endereco: { cep: '01001000', municipioIbge: '3550308', logradouro: 'RUA A', numero: '1', bairro: 'CENTRO' } }) });
 });
 after(async () => { await app.close(); await sefin.fechar(); });
@@ -135,6 +137,8 @@ test('conectar o OneDrive: mesmo app e mesmo endereço de retorno da Microsoft; 
   assert.equal(ret.headers.location, '/#/onedrive?conexao=ok');
   const e = (await api('GET', '/api/onedrive')).body.estado;
   assert.equal(e.conectado, true);
+  assert.equal(fila.length, 1, 'conectou: a cópia do histórico já foi pedida, sem botão');
+  assert.deepEqual(Object.keys(fila[0]).sort(), ['atrasoS', 'conta']);
   assert.equal(e.conta, 'contador@escritorio.test');
   // O e-mail de envio das notas não foi tocado.
   assert.equal((await api('GET', '/api/email/config')).body.config.configurado, false);
@@ -180,9 +184,8 @@ test('copia XML e PDF por empresa › tipo › mês: NFS-e prestada, NFS-e tomad
   assert.equal((await api('POST', `/api/nfe/recebidas/${doc1.id}/manifestar`, { tipoEvento: '210210' })).status, 200);
   await api('POST', '/api/nfe/recebidas/atualizar', {});
 
-  const r = await api('POST', '/api/onedrive/enviar', {});
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.resultado.falhas, 0, JSON.stringify(r.body));
+  const r = await copiar();
+  assert.equal(r.falhas, 0, JSON.stringify(r));
   assert.deepEqual(arquivosEm('NFS-e Prestadas'), [
     `${raiz}/${pastaEmpresa}/NFS-e Prestadas/${mes}/NFS-e 1 - ${chaveNota}.pdf`, `${raiz}/${pastaEmpresa}/NFS-e Prestadas/${mes}/NFS-e 1 - ${chaveNota}.xml`]);
   assert.deepEqual(arquivosEm('NFS-e Tomadas'), [
@@ -205,12 +208,12 @@ test('copia XML e PDF por empresa › tipo › mês: NFS-e prestada, NFS-e tomad
 
 test('rodar de novo não reenvia nada; nota cancelada depois é enviada de novo (substituindo); resumo que virou completa também', async () => {
   const puts = ms.puts;
-  const r = await api('POST', '/api/onedrive/enviar', {});
-  assert.equal(r.body.resultado.arquivos, 0);
+  const r = await copiar();
+  assert.equal(r.arquivos, 0);
   assert.equal(ms.puts, puts);
   await app.ctx.db.run("UPDATE notas SET situacao = 'cancelada' WHERE id = ?", notaId);
-  const r2 = await api('POST', '/api/onedrive/enviar', {});
-  assert.equal(r2.body.resultado.arquivos, 2, 'XML e PDF da cancelada, nos mesmos nomes');
+  const r2 = await copiar();
+  assert.equal(r2.arquivos, 2, 'XML e PDF da cancelada, nos mesmos nomes');
   assert.equal(arquivosEm('NFS-e Prestadas').length, 2);
 });
 
@@ -218,8 +221,8 @@ test('OneDrive que não cria pastas sozinho: o app cria uma a uma e grava', asyn
   ms.semPastasAutomaticas = true;
   await app.ctx.db.run('UPDATE onedrive_config SET pasta_raiz = ?', 'Notas do Escritório');
   await app.ctx.db.run("DELETE FROM onedrive_envios WHERE origem = 'nfse_tomada'");
-  const r = await api('POST', '/api/onedrive/enviar', {});
-  assert.equal(r.body.resultado.falhas, 0, JSON.stringify(r.body));
+  const r = await copiar();
+  assert.equal(r.falhas, 0, JSON.stringify(r));
   assert.ok(ms.arquivos.has(`Notas do Escritório/${pastaEmpresa}/NFS-e Tomadas/${mes}/NFS-e 77 - ${'3'.repeat(50)}.xml`));
   assert.ok(ms.pastas.has(`Notas do Escritório/${pastaEmpresa}/NFS-e Tomadas/${mes}`));
   ms.semPastasAutomaticas = false;
@@ -237,6 +240,5 @@ test('conexão expirada: a cópia para e a tela pede para conectar de novo; desc
   ms.refreshRecusado = false;
   assert.equal((await api('DELETE', '/api/onedrive')).status, 200);
   assert.equal((await api('GET', '/api/onedrive')).body.estado.conectado, false);
-  const cron = await app.ctx.onedrive.exportarTodas({ ateMs: Date.now() + 20_000 });
-  assert.equal(cron.contas, 0);
+  assert.equal((await app.ctx.filaOneDrive.verificar()).contas, 0);
 });

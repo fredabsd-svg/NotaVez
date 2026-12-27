@@ -65,7 +65,11 @@ export async function rotasTomadas(app) {
     const p = exigirPrestador(req);
     const t = await repo.tomada(p.id, req.params.id);
     if (!t) throw naoEncontrado('Nota tomada');
-    const pdf = await gerarDanfse(await repo.xmlTomada(p.id, t.id), { marcaDagua: config.demo ? 'SIMULAÇÃO' : t.situacao === 'cancelada' ? 'CANCELADA' : null });
+    const pdf = await gerarDanfse(await repo.xmlTomada(p.id, t.id), { chave: t.chaveAcesso, marcaDagua: config.demo ? 'SIMULAÇÃO' : t.situacao === 'cancelada' ? 'CANCELADA' : null }).catch(async (e) => {
+      if (e.codigo !== 'CHAVE_FORA_DO_PADRAO') throw e;
+      await repo.marcarChaveIrregular(p.id, t.id); // a próxima busca na Receita procura a chave oficial
+      throw new ErroApp(422, `${e.message} O XML continua disponível.`);
+    });
     return reply.header('Content-Type', 'application/pdf')
       .header('Content-Disposition', `${req.query?.baixar === '1' ? 'attachment' : 'inline'}; filename="DANFSe-${t.chaveAcesso}.pdf"`).send(pdf);
   });

@@ -6,6 +6,12 @@ export const normalizarCnpj = (s) => String(s ?? '').toUpperCase().replace(/[^0-
 
 // Chave de acesso da NFS-e: 50 posições, com a inscrição do emitente nas posições 10 a 23 (o CNPJ pode ter letras).
 export const chaveNfseValida = (c) => /^\d{9}[0-9A-Z]{14}\d{27}$/.test(String(c ?? ''));
+// O que há de errado com uma chave fora do padrão, em português simples (nada da chave em si).
+export function defeitoDaChaveNfse(c) {
+  const s = String(c ?? '');
+  if (!s) return 'O XML desta nota veio sem a chave de acesso.';
+  return s.length === 50 ? 'A chave de acesso no XML desta nota tem letra ou sinal fora do lugar.' : `A chave de acesso no XML desta nota tem ${s.length} posições, e o padrão da Receita são 50.`;
+}
 
 export function cpfValido(valor) {
   const c = somenteDigitos(valor);

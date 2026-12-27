@@ -30,6 +30,8 @@ import { criarSefaz } from './nfe/sefaz.js';
 import { criarNfeRecebidas } from './nfe/recebidas.js';
 import { criarOneDrive } from './onedrive/servico.js';
 import { rotasOneDrive } from './routes/onedrive.js';
+import { criarFilaOneDrive, publicarNaVercel } from './onedrive/fila.js';
+import { emSegundoPlano } from './util/segundo-plano.js';
 import { criarServicoIa } from './ia/servico.js';
 import { criarServicoEmail } from './email/servico.js';
 import { criarOAuthEmail } from './email/oauth.js';
@@ -47,6 +49,8 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   entregarRecuperacao = criarEntregaRecuperacao(), contaPublica = config.contaPublica, proxiesConfiaveis = config.proxiesConfiaveis,
   assetlinksArquivo = config.assetlinksArquivo, consultarCnpj = criarConsultaCnpj(), consultarCep = criarConsultaCep(), govbr = config.govbr, pausaEntreEmpresasMs, intervaloSincronizacaoMs, chamarIa, listarModelosIa, vigiaIaMs, sondasBackup,
   enviarEmail, emailRedeLocal, emailOAuth = config.emailOAuth, fetchEmailOAuth, fetchAcbr, fetchGraph,
+  // Fila da cópia para o OneDrive: na Vercel, o Vercel Queues; sem ela (null), o mesmo laço neste processo.
+  publicarNaFila = config.serverless ? publicarNaVercel : null,
   // SEFAZ das NF-e recebidas (busca direta). Nos testes, em desenvolvimento e na demonstração, só com uma simulada: nada vai à SEFAZ de verdade.
   sefazNfe = { ligada: !config.dev && !config.demo },
   // SEFAZ da emissão de NFC-e, CT-e e NFCom: a mesma regra.
@@ -59,7 +63,9 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   // A resposta a quem pede o link é sempre a mesma (não revela contas): sem este registro, o envio quebrado
   // passaria despercebido. Só o fato, sem e-mail, token ou a mensagem do SMTP.
   const auth = criarAutenticacao(db, { entregarRecuperacao, relatarFalhaEntrega: () => console.error('[recuperacao] falha ao entregar o link por e-mail ou webhook: confira a configuração de envio') });
-  const emissao = criarServicoEmissao({ repo, fabricaCliente });
+  // Nota emitida, cancelada ou trazida da Receita: a cópia para o OneDrive começa sozinha, sem segurar quem emitiu.
+  const aoMudarNota = (prestadorId) => { emSegundoPlano(app.ctx.filaOneDrive.pedirDaEmpresa(prestadorId), 'onedrive'); };
+  const emissao = criarServicoEmissao({ repo, fabricaCliente, aoMudarNota });
   const limites = criarLimites(db);
 
   // O log nunca leva a URL: a busca de clientes, /api/cnpj/:cnpj e o retorno do OAuth põem CPF, CNPJ, nomes e
@@ -69,7 +75,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     ...(typeof logger === 'object' ? logger : {}) }, bodyLimit: 1024 * 1024, trustProxy: proxiesConfiaveis });
   await app.register(cookie);
 
-  const tomadas = criarServicoTomadas({ repo, emissao, registrar: (evento) => auditar(db, evento), ...(pausaEntreEmpresasMs !== undefined ? { pausaEntreEmpresasMs } : {}),
+  const tomadas = criarServicoTomadas({ repo, emissao, aoMudarNota, registrar: (evento) => auditar(db, evento), ...(pausaEntreEmpresasMs !== undefined ? { pausaEntreEmpresasMs } : {}),
     ...(intervaloSincronizacaoMs !== undefined ? { intervaloMinimoMs: intervaloSincronizacaoMs } : {}) });
   app.decorate('ctx', { db, repo, auth, emissao, tomadas, limites, consultarCnpj, contaPublica, conferirCadeia, govbr: criarGovBr(db, govbr) });
   // Assistente de IA da conta: usado no chat, na revisão do cadastro em lote e no texto do e-mail das notas.
@@ -78,11 +84,14 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   app.ctx.emailOAuth = criarOAuthEmail({ db, credenciais: emailOAuth, ...(fetchEmailOAuth ? { fetch: fetchEmailOAuth } : {}) });
   // NF-e recebidas (mercadorias), direto na SEFAZ ou pela ACBr API: busca, XML, DANFE e manifestação do destinatário.
   app.ctx.acbr = criarAcbr({ db, ...(fetchAcbr ? { fetch: fetchAcbr } : {}) });
-  app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, sefaz: criarSefaz(sefazNfe), consultarCnpj, conferirCadeia });
+  app.ctx.nfeRecebidas = criarNfeRecebidas({ db, repo, acbr: app.ctx.acbr, sefaz: criarSefaz(sefazNfe), consultarCnpj, conferirCadeia, aoMudarNota });
   // Emissão direta na SEFAZ: NFC-e, CT-e e NFCom.
-  app.ctx.dfe = criarServicoDfe({ db, repo, consultarCnpj, ...sefazDfe });
-  // Cópia das notas (XML e PDF) no OneDrive da conta, de hora em hora.
+  app.ctx.dfe = criarServicoDfe({ db, repo, consultarCnpj, aoMudarNota, ...sefazDfe });
+  // Cópia das notas (XML e PDF) no OneDrive da conta: sozinha, pela fila.
   app.ctx.onedrive = criarOneDrive({ db, repo, oauth: app.ctx.emailOAuth, nfeRecebidas: app.ctx.nfeRecebidas, dfe: app.ctx.dfe, ...(fetchGraph ? { fetch: fetchGraph } : {}) });
+  app.ctx.filaOneDrive = criarFilaOneDrive({ db, onedrive: app.ctx.onedrive, publicar: publicarNaFila, concluida: () => app.ctx.tarefaConcluida('onedrive'),
+    tempoMs: Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000 });
+  app.ctx.aoMudarNota = aoMudarNota;
   app.ctx.email = criarServicoEmail(app.ctx, { ...(enviarEmail ? { enviar: enviarEmail } : {}), permitirRedeLocal: emailRedeLocal ?? (config.dev || config.demo), oauth: app.ctx.emailOAuth });
 
   // Decide pela rota que o roteador escolheu, não pelo texto da URL: o roteador
@@ -213,7 +222,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
   app.ctx.tarefaConcluida = (nome) => db.run('INSERT INTO tarefas_agendadas (nome, concluida_em) VALUES (?,?) ON CONFLICT (nome) DO UPDATE SET concluida_em = excluded.concluida_em', nome, agora())
     .catch((e) => console.error(`[tarefas] não anotei ${nome}: ${e.message}`));
 
-  // Tarefas agendadas (Vercel Cron): conferir notas pendentes e buscar na Receita as notas de todas as
+  // Tarefas agendadas ("schedules" do vercel.json): conferir notas pendentes e buscar na Receita as notas de todas as
   // empresas. Num servidor contínuo (npm start) elas rodam sozinhas em segundo plano (index.js).
   const cronAutorizado = (req) => {
     const esperado = Buffer.from(`Bearer ${config.cronSegredo}`);
@@ -239,7 +248,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     await app.ctx.tarefaConcluida('pendentes');
     return { ok: true };
   });
-  // De hora em hora (24 agendamentos diários no vercel.json: o plano Hobby aceita cada um uma vez por dia).
+  // De hora em hora.
   app.get('/api/cron/sincronizar', async (req) => {
     if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
     // Para antes do tempo máximo da função; as empresas que faltarem ficam para a próxima rodada (rodízio).
@@ -248,25 +257,21 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     // Notas sem resposta da Receita são conferidas de hora em hora, e não só uma vez por dia (/api/cron/pendentes).
     await emissao.verificarPendentes({ ateMs: Date.now() + 30_000 }).then(() => app.ctx.tarefaConcluida('pendentes'), (e) => console.error(`[pendentes] ${e.message}`));
     await app.ctx.dfe.verificarPendentes({ ateMs: Date.now() + 30_000 }).catch((e) => console.error(`[pendentes sefaz] ${e.message}`));
-    // NFS-e (Receita) primeiro, com até 3/4 do tempo; depois as NF-e recebidas (na SEFAZ ou na ACBr, sem consumir créditos).
-    const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + (fim - Date.now()) * 0.75, recenteMs: 30 * 60_000 });
+    // NFS-e (Receita) primeiro, com até 60% do tempo; depois as NF-e recebidas (na SEFAZ ou na ACBr, sem consumir créditos),
+    // com o resto: esta é a única leitura automática delas. As notas novas pedem a cópia para o OneDrive na hora.
+    const r = await tomadas.sincronizarTodas({ ateMs: Date.now() + (fim - Date.now()) * 0.6, recenteMs: 30 * 60_000 });
     const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: fim }).catch((e) => ({ erro: e.message }));
     await anotarRodadas({ notas: r, nfe });
     // Só contagens no log (nada de CNPJ ou nome).
     console.log(`[sincronização automática] ${JSON.stringify({ ...r, nfe })}`);
     return { ok: true, ...r, nfe };
   });
-  // Cópia das notas no OneDrive das contas conectadas (de hora em hora, em horário próprio no vercel.json). Antes, com até
-  // 45% do tempo, mais uma leitura das NF-e recebidas: na outra rodada elas só têm o tempo que a NFS-e deixa.
+  // Rede de segurança da cópia para o OneDrive (a cada 30 minutos, para não manter o banco acordado): só confere se há o que copiar e publica na fila.
   app.get('/api/cron/onedrive', async (req) => {
     if (!cronAutorizado(req)) throw new ErroApp(401, 'Não autorizado.');
-    const inicio = Date.now();
-    const tempo = Number(process.env.NOTAVEZ_CRON_SEGUNDOS || 240) * 1000;
-    const nfe = await app.ctx.nfeRecebidas.sincronizarTodas({ ateMs: inicio + tempo * 0.45 }).catch((e) => ({ erro: e.message }));
-    const r = await app.ctx.onedrive.exportarTodas({ ateMs: inicio + tempo });
-    await anotarRodadas({ nfe, onedrive: r });
-    console.log(`[onedrive] ${JSON.stringify({ ...r, nfe })}`);
-    return { ok: true, ...r, nfe };
+    const r = await app.ctx.filaOneDrive.verificar();
+    if (r.contas) console.log(`[onedrive] rede de segurança ${JSON.stringify(r)}`);
+    return { ok: true, ...r };
   });
   // Endereço pelo CEP (ex.: endereço da obra). Só com login, com teto por conta: não vira um repassador aberto.
   app.get('/api/cep/:cep', async (req) => {
@@ -308,6 +313,7 @@ export async function criarApp({ banco = config.bancoArquivo, fabricaCliente = c
     app.setNotFoundHandler((_req, reply) => reply.code(404).send({ erro: 'Rota não encontrada.' }));
   }
 
-  app.addHook('onClose', async () => { emissao.fecharClientes(); await db.fechar(); });
+  // A cópia que roda neste processo para no próximo arquivo, antes de o banco fechar.
+  app.addHook('onClose', async () => { emissao.fecharClientes(); await app.ctx.filaOneDrive.parar(); await db.fechar(); });
   return app;
 }

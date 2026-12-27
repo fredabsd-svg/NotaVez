@@ -685,3 +685,12 @@ CREATE TABLE IF NOT EXISTS dfe_produtos (
   atualizado_em TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_dfe_produtos_codigo ON dfe_produtos(prestador_id, modelo, codigo);
+
+-- Cópia no OneDrive pela fila: até quando há uma mensagem publicada para esta conta (evita publicar outra) e, quando a
+-- Microsoft pede para esperar, falta espaço ou a conexão caiu, até quando não insistir.
+ALTER TABLE onedrive_config ADD COLUMN IF NOT EXISTS na_fila_ate TEXT;
+ALTER TABLE onedrive_config ADD COLUMN IF NOT EXISTS esperar_ate TEXT;
+-- Por que este arquivo falhou da última vez (mostrado na tela).
+ALTER TABLE onedrive_envios ADD COLUMN IF NOT EXISTS erro_cifrado TEXT;
+-- Tomada cujo XML veio com o identificador fora do padrão: 1 = procurar a chave oficial na Receita; 2 = nem ela tem.
+ALTER TABLE notas_tomadas ADD COLUMN IF NOT EXISTS chave_irregular INTEGER NOT NULL DEFAULT 0;

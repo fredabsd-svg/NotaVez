@@ -184,7 +184,7 @@ function avisoDaEmissao(dados) {
 function avisoDoOneDrive(o) {
   if (!o || (o.estado === 'desconectado' && semAvisoDoOneDrive())) return null;
   return h('a', { class: 'alerta-linha', href: '#/onedrive' }, h('span', {}, o.estado === 'desconectado'
-    ? 'As notas ainda não estão sendo guardadas no OneDrive. Conecte uma vez: o XML e o PDF de todas as empresas vão sozinhos, de hora em hora.'
+    ? 'As notas ainda não estão sendo guardadas no OneDrive. Conecte uma vez: o XML e o PDF de todas as empresas vão sozinhos.'
     : o.estado === 'reconectar' ? 'A cópia das notas no OneDrive parou: a conexão com a Microsoft expirou.'
       : `A cópia das notas no OneDrive está parada desde ${dataDeInstante(o.desde)}.`), h('b', { class: 'alerta-acao' }, o.estado === 'parada' ? 'Ver ›' : 'Conectar ›'));
 }

@@ -466,6 +466,7 @@ export async function rotasNotas(app) {
     // Conferida com a Receita: se ela substitui outra, a original sai dos totais; se já foi cancelada no portal, ela também.
     if (conferida) await emissao.concluirConfirmada(await repo.nota(p.id, id));
     const marcada = await marcarSubstituidas(p, id, { naoConferida: !conferida });
+    if (dados.ambiente === 'producao') app.ctx.aoMudarNota(p.id); // vai para o OneDrive
     return { nota: await resumoNota(repo, p, await repo.nota(p.id, id), true), assinatura: dados.assinatura, conferida,
       aviso: [avisoSubstituicao(atual, dados), marcada].filter(Boolean).join(' ') || null };
   });

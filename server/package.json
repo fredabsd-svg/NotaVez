@@ -25,6 +25,7 @@
     "@electric-sql/pglite": "^0.5.16",
     "@fastify/cookie": "^11.1.2",
     "@fastify/static": "^10.1.4",
+    "@vercel/queue": "^0.12.1",
     "fast-xml-parser": "^5.11.1",
     "fastify": "^5.12.5",
     "fflate": "^0.8.3",
