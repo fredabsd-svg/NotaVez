@@ -433,6 +433,49 @@ export function baixarArquivo(nome, conteudo, tipo) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+// ---------- abrir em outra aba ----------
+// O navegador pode não ter window.open (há extensão que o troca), lançar erro ou não abrir nada (pop-up bloqueado: devolve null
+// ou, com alguns bloqueadores, uma janela falsa). Toda tela abre abas por aqui: ou a aba abre, ou a pessoa recebe o arquivo ou
+// um aviso. Nunca fica em silêncio.
+function tentarAba(url) {
+  if (typeof window.open !== 'function') return { aba: null, semFuncao: true };
+  try {
+    const aba = window.open(url, '_blank');
+    if (!aba || aba.window !== aba) return { aba: null, semFuncao: false };
+    aba.opener = null; // a página aberta não alcança o app
+    return { aba, semFuncao: false };
+  } catch { return { aba: null, semFuncao: true }; }
+}
+// Alternativa sem window.open: um link comum. O navegador só o aceita logo depois do toque; passado esse tempo, devolve false.
+function abrirPorLink(url) {
+  if (navigator.userActivation?.isActive === false) return false;
+  const a = h('a', { href: url, target: '_blank', rel: 'noopener' });
+  document.body.append(a); a.click(); a.remove();
+  aviso('Aberto em outra aba. Se ela não apareceu, permita pop-ups deste site no navegador.', 7000);
+  return true;
+}
+
+// Endereço já conhecido (ex.: WhatsApp). Bloqueado, o aviso traz o link: o toque nele o navegador aceita.
+export function abrirAba(url, nome) {
+  const { aba, semFuncao } = tentarAba(url);
+  if (aba || (semFuncao && abrirPorLink(url))) return;
+  avisoErro(['O navegador não deixou abrir outra aba. ', h('a', { href: url, target: '_blank', rel: 'noopener', onclick: () => setTimeout(limparAvisoErro) }, nome)]);
+}
+
+// Arquivo que ainda vem do servidor. A aba abre já no toque: depois da espera, o navegador a bloquearia.
+// `buscar` devolve um File; se ele falhar (ex.: o servidor recusou), a aba vazia fecha e o erro volta para a tela mostrar.
+export async function abrirArquivoEmAba(buscar) {
+  const { aba, semFuncao } = tentarAba('');
+  let arquivo;
+  try { arquivo = await buscar(); } catch (e) { aba?.close(); throw e; }
+  const url = URL.createObjectURL(arquivo);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  if (aba) { aba.location.href = url; return; }
+  if (semFuncao && abrirPorLink(url)) return;
+  baixarArquivo(arquivo.name, arquivo, arquivo.type);
+  aviso('O navegador não deixou abrir outra aba. O arquivo foi baixado.', 7000);
+}
+
 // Desenha de novo a tela atual (ex.: depois de uma busca). `no`: algo da tela que pediu; se a pessoa já saiu dela,
 // nada acontece, para não apagar o que ela está digitando em outra.
 export function recarregarTela(no) {

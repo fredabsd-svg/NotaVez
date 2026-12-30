@@ -1,7 +1,7 @@
 // NF-e recebidas (mercadorias): notas que fornecedores emitiram contra o CNPJ da empresa ativa, trazidas direto da SEFAZ
 // (sem custo) ou pela ACBr API, conforme a escolha da empresa. Mostra o prazo de manifestação (90 dias da autorização; Ciência em 10) com contagem regressiva e cor,
 // e permite manifestar uma a uma ou em lote. Fica na aba "Tomadas", ao lado das NFS-e tomadas.
-import { h, campo, moeda, dataHora, chaveFormatada, aviso, icone, ICONES, plural, vazio, copiarTexto, recarregarTela, folha, tabela, alerta } from '../ui.js';
+import { h, campo, moeda, dataHora, chaveFormatada, aviso, icone, ICONES, plural, vazio, copiarTexto, recarregarTela, folha, tabela, alerta, abrirArquivoEmAba, baixarArquivo } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { ir } from '../app.js';
 import { maisAcoes, buscaRecolhivel, filtrosDaLista, ordemMantida } from './historico.js';
@@ -44,21 +44,15 @@ const seloPrazo = (n) => (n.diasRestantes === null || n.diasRestantes === undefi
   : h('span', { class: `prazo prazo-${n.faixaPrazo}`, title: n.limiteConclusiva ? `Prazo da manifestação conclusiva: até ${dia(n.limiteConclusiva)}` : undefined }, textoPrazo(n.diasRestantes)));
 
 async function baixar(url, nomePadrao, { abrir = false } = {}) {
-  // A aba é aberta já no toque: depois da espera pelo arquivo, o bloqueador de pop-up a impediria sem avisar.
-  const aba = abrir ? window.open('', '_blank') : null;
-  if (aba) aba.opener = null;
-  try {
+  const buscar = async () => {
     const r = await fetch(url, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
     if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || 'Não foi possível obter o arquivo agora.');
-    const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '')?.[1] || nomePadrao;
-    const link = URL.createObjectURL(await r.blob());
-    if (aba) aba.location.href = link;
-    else {
-      const a = h('a', { href: link, download: nome }); document.body.append(a); a.click(); a.remove();
-      if (abrir) aviso('O navegador não deixou abrir outra aba. O arquivo foi baixado.', 7000);
-    }
-    setTimeout(() => URL.revokeObjectURL(link), 60_000);
-  } catch (e) { aba?.close(); throw e; }
+    const conteudo = await r.blob();
+    return new File([conteudo], /filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '')?.[1] || nomePadrao, { type: conteudo.type });
+  };
+  if (abrir) { await abrirArquivoEmAba(buscar); return; }
+  const arquivo = await buscar();
+  baixarArquivo(arquivo.name, arquivo, arquivo.type);
 }
 
 // Alternância entre NFS-e tomadas e NF-e recebidas (mesma aba).

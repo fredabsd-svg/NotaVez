@@ -334,7 +334,28 @@ try {
   await page.locator('.linha-nota', { hasText: '820,00' }).getByText('Cancelada').waitFor();
   await page.locator('.linha-nota', { hasText: '820,00' }).click();
   await page.getByRole('heading', { name: 'Cancelada', exact: true }).waitFor();
-  await page.getByRole('link', { name: 'Ver DANFSe' }).waitFor();
+  // Navegador que não deixa abrir aba pelo window.open (extensão que o tira, pop-up bloqueado, erro): o PDF abre por outro
+  // caminho ou é baixado, e nunca fica em silêncio.
+  const semJanela = async (alvo) => {
+    await alvo.waitFor();
+    for (const modo of ['ausente', 'so-setter', 'bloqueado', 'erro']) {
+      await page.evaluate((m) => {
+        window.abrirDeVerdade ||= window.open;
+        document.getElementById('aviso').replaceChildren();
+        delete window.open;
+        if (m === 'ausente') window.open = undefined;
+        else if (m === 'so-setter') Object.defineProperty(window, 'open', { set() {}, configurable: true });
+        else window.open = m === 'erro' ? () => { throw new Error('bloqueado'); } : () => null;
+      }, modo);
+      const chegou = modo === 'bloqueado' ? page.waitForEvent('download') : ctx.waitForEvent('page');
+      await alvo.click(); await chegou;
+      if (modo === 'bloqueado') await page.getByText('O navegador não deixou abrir outra aba. O arquivo foi baixado.').waitFor();
+      for (const aba of ctx.pages()) if (aba !== page) await aba.close();
+    }
+    await page.evaluate(() => { delete window.open; window.open = window.abrirDeVerdade; document.getElementById('aviso').replaceChildren(); });
+    await page.bringToFront();
+  };
+  await semJanela(page.getByRole('link', { name: 'Ver DANFSe' }));
   // Troca rápida pela barra da empresa: painel sobre a tela, busca, e a pessoa continua na mesma área e no mesmo mês.
   const notaDaMei = page.url();
   assert.match(notaDaMei, /#\/notas\/[\w-]+$/);
@@ -488,6 +509,7 @@ try {
   assert.equal((await ctx.pages()).length >= 2, true, 'o DANFE abre em outra aba');
   await (await ctx.pages()).at(-1).close();
   await page.bringToFront();
+  await semJanela(page.getByRole('button', { name: 'Ver DANFE' }));
   // NF-e, NFC-e, CT-e e NFCom direto na SEFAZ: ligar, preencher, revisar, emitir, abrir o PDF e cancelar.
   const daTela = (rotulo) => page.getByLabel(rotulo).first();
   const cidadeEm = async (onde, nome) => { await onde.getByLabel('Cidade', { exact: true }).first().fill(nome); await onde.locator('li[role=option]').first().click(); };

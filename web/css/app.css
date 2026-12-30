@@ -498,6 +498,7 @@ main { display: block; position: relative; z-index: 2; min-width: 0; padding: va
 .aviso > div { margin-top: var(--e2); padding: var(--e3) var(--e5); border: 1px solid var(--latao-fio); border-radius: var(--r-botao); background: var(--parede); color: var(--na-parede); font-weight: 700; line-height: 1.4; box-shadow: var(--sombra-painel); animation: entra .18s ease-out; }
 .aviso > .aviso-fixo { pointer-events: auto; display: flex; align-items: center; gap: var(--e3); background: var(--verm-cheio); color: var(--sobre-verm); border-color: var(--borda-parede); }
 .aviso-fixo span { flex: 1; min-width: 0; }
+.aviso-fixo a { color: inherit; text-decoration: underline; white-space: nowrap; }
 .aviso-fechar { flex: none; min-height: 44px; padding: 0 var(--e3); background: transparent; color: inherit; border: 1.5px solid currentColor; border-radius: var(--r-botao); font: inherit; font-weight: 700; cursor: pointer; }
 @keyframes entra { from { opacity: 0; transform: translateY(6px); } }
 .carregando { text-align: center; margin: var(--e3) 0; padding: var(--e10) var(--e4); background: var(--papel); border-radius: var(--r-folha); box-shadow: var(--sombra); color: var(--quieto); }
