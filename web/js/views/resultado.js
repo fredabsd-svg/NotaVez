@@ -1,4 +1,4 @@
-import { h, anexar, moeda, dataHora, chaveFormatada, aviso, icone, ICONES, codigoServico, campo, avisoErro, limparAvisoErro, folha, folhaDaNota, seloSituacao, desenhoSituacao, emDemonstracao } from '../ui.js';
+import { h, anexar, moeda, dataHora, chaveFormatada, aviso, icone, ICONES, codigoServico, campo, avisoErro, limparAvisoErro, folha, folhaDaNota, seloSituacao, desenhoSituacao, emDemonstracao, abrirAba, abrirArquivoEmAba } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade, comEmpresa } from '../api.js';
 import { ir, estado } from '../app.js';
 import { comCache } from '../store.js';
@@ -10,18 +10,16 @@ const CELULAR = window.matchMedia('(max-width: 56.1875em)');
 // Abre o PDF numa nova aba; se o servidor recusar (ex.: XML ainda não obtido),
 // fecha a aba e mostra a mensagem aqui, em vez de uma página de erro.
 async function abrirDanfse(e, n) {
+  // Sem window.open (há extensão que o tira), o próprio link abre o PDF: por isso o retorno vem antes do preventDefault.
+  if (typeof window.open !== 'function') return;
   e.preventDefault();
-  const aba = window.open('', '_blank');
   try {
-    const r = await fetch(`/api/notas/${n.id}/danfse`, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
-    if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || 'Não foi possível gerar o DANFSe agora. Tente de novo em instantes.');
-    const url = URL.createObjectURL(await r.blob());
-    if (aba) aba.location.href = url; else location.href = url;
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch (err) {
-    aba?.close();
-    aviso(err.message);
-  }
+    await abrirArquivoEmAba(async () => {
+      const r = await fetch(`/api/notas/${n.id}/danfse`, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || 'Não foi possível gerar o DANFSe agora. Tente de novo em instantes.');
+      return new File([await r.blob()], `DANFSe-${n.chaveAcesso || n.id}.pdf`, { type: 'application/pdf' });
+    });
+  } catch (err) { aviso(err.message); }
 }
 
 // ----- WhatsApp -----
@@ -57,7 +55,7 @@ function botaoWhatsapp(n) {
     pdf = fetch(`/api/notas/${n.id}/danfse?preparo=1`, { credentials: 'same-origin', headers: cabecalhosIdentidade() })
       .then((r) => (r.ok ? r.blob() : null)).catch(() => null);
   }
-  const porLink = () => window.open(`https://wa.me/${celular || ''}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+  const porLink = () => abrirAba(`https://wa.me/${celular || ''}?text=${encodeURIComponent(texto)}`, 'Abrir o WhatsApp');
   return h('button', {
     class: 'btn btn-primario', type: 'button',
     onclick: async () => {

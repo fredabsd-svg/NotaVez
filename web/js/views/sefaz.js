@@ -1,7 +1,7 @@
 // Notas emitidas direto na SEFAZ: NFC-e (venda ao consumidor), CT-e (frete) e NFCom (internet e telefonia). Aqui está o que é
 // igual nas três: lista, configuração, revisão, resultado, cancelamento e produtos. O formulário de cada uma vem dos arquivos
 // sefaz-nfce.js, sefaz-cte.js e sefaz-nfcom.js.
-import { h, campo, moeda, dataHora, chaveFormatada, aviso, avisoErro, limparAvisoErro, icone, ICONES, plural, vazio, copiarTexto, recarregarTela, folha, tabela, alerta, buscaComSugestoes, situacaoSelo, lugarDoCarimbo, seloSituacao, lerValor } from '../ui.js';
+import { h, campo, moeda, dataHora, chaveFormatada, aviso, avisoErro, limparAvisoErro, icone, ICONES, plural, vazio, copiarTexto, recarregarTela, folha, tabela, alerta, buscaComSugestoes, situacaoSelo, lugarDoCarimbo, seloSituacao, lerValor, abrirArquivoEmAba, baixarArquivo } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { buscarMunicipio, municipioPorCodigo } from '../store.js';
 import { ir, estado } from '../app.js';
@@ -70,16 +70,17 @@ export function distribuirErros(erros, campos, lista) {
 const situacaoDaNota = (d) => ({ ...d, homologacao: d.ambiente === 'homologacao' });
 const seloTeste = (d) => (d.ambiente === 'homologacao' ? h('span', { class: 'marcador' }, 'Teste, sem valor fiscal') : null);
 async function abrirArquivo(url, nomePadrao, { abrir = false } = {}) {
-  const aba = abrir ? window.open('', '_blank') : null;
-  if (aba) aba.opener = null;
-  try {
+  const buscar = async () => {
     const r = await fetch(url, { credentials: 'same-origin', headers: cabecalhosIdentidade() });
     if (!r.ok) throw new Error((await r.json().catch(() => null))?.erro || 'Não foi possível obter o arquivo agora.');
-    const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '')?.[1] || nomePadrao;
-    const link = URL.createObjectURL(await r.blob());
-    if (aba) aba.location.href = link; else { const a = h('a', { href: link, download: nome }); document.body.append(a); a.click(); a.remove(); }
-    setTimeout(() => URL.revokeObjectURL(link), 60_000);
-  } catch (e) { aba?.close(); aviso(e.message, 7000); }
+    const conteudo = await r.blob();
+    return new File([conteudo], /filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '')?.[1] || nomePadrao, { type: conteudo.type });
+  };
+  try {
+    if (abrir) { await abrirArquivoEmAba(buscar); return; }
+    const arquivo = await buscar();
+    baixarArquivo(arquivo.name, arquivo, arquivo.type);
+  } catch (e) { aviso(e.message, 7000); }
 }
 
 // ----------------------------------------------------------------- lista

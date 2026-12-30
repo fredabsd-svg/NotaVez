@@ -1,6 +1,6 @@
 // Notas tomadas: NFS-e que fornecedores emitiram para a empresa ativa,
 // baixadas do Ambiente de Dados Nacional com o certificado da empresa.
-import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro, dataDeInstante, folha, tabela, alerta } from '../ui.js';
+import { h, campo, moeda, data, dataHora, chaveFormatada, aviso, icone, ICONES, plural, codigoServico, vazio, baixarCsv, valorCsv, recarregarTela, semAcento, avisoErro, limparAvisoErro, dataDeInstante, folha, tabela, alerta, abrirArquivoEmAba } from '../ui.js';
 import { api, ErroApi, cabecalhosIdentidade } from '../api.js';
 import { comCache } from '../store.js';
 import { ir, estado } from '../app.js';
@@ -250,14 +250,7 @@ export async function detalhe({ id }) {
             linha('Chave de acesso', chaveFormatada(t.chaveAcesso), 'largo chave'),
             linha('Baixada em', dataHora(t.baixadaEm))))),
         h('div', { class: 'coluna coluna-apoio' }, folha({ titulo: 'Arquivos' }, h('div', { class: 'folha-corpo acoes-registro' },
-          acao('Ver DANFSe', ICONES.documento, async () => {
-            const aba = window.open('', '_blank');
-            try {
-              const url = URL.createObjectURL(await baixar(t, 'danfse', { abrir: true }));
-              if (aba) aba.location.href = url; else location.href = url;
-              setTimeout(() => URL.revokeObjectURL(url), 60_000);
-            } catch (e) { aba?.close(); throw e; }
-          }),
+          acao('Ver DANFSe', ICONES.documento, () => abrirArquivoEmAba(() => baixar(t, 'danfse', { abrir: true }))),
           acao('Baixar XML', ICONES.baixar, () => baixar(t, 'xml')),
           navigator.share ? acao('Compartilhar', ICONES.compartilhar, compartilhar) : null,
           comArquivo ? h('p', { class: 'suave' }, '"Compartilhar" envia o PDF. Para mandar o XML, use "Baixar XML" e anexe o arquivo.') : null))))),
